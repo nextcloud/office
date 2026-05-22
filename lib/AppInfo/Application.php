@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\AppInfo;
 
+use OCA\Office\BackgroundJob\CleanupJob;
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Settings\Admin;
@@ -32,6 +33,7 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, AppMenuActionListener::class);
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, LoadNavigationEntryListener::class);
 		$context->registerSettings(Admin::class);
+		$context->registerJob(CleanupJob::class);
 
 		$context->registerService(TokenManager::class, static function ($c) {
 			return new TokenManager(
