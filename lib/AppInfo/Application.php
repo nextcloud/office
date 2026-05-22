@@ -6,6 +6,7 @@ namespace OCA\Office\AppInfo;
 
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
+use OCA\Office\Settings\Admin;
 use OCA\Office\TokenManager;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
@@ -30,6 +31,8 @@ final class Application extends App implements IBootstrap {
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, AppMenuActionListener::class);
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, LoadNavigationEntryListener::class);
+		$context->registerSettings(Admin::class);
+
 		$context->registerService(TokenManager::class, static function ($c) {
 			return new TokenManager(
 				$c->get(IRootFolder::class),
