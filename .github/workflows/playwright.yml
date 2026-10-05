@@ -45,6 +45,17 @@ jobs:
           npm ci
           npm run build
 
+      # No richdocuments release supports server master and @nextcloud/viewer
+      # (nextcloud/server#63954) yet, so test against its main branch.
+      - name: Build richdocuments main
+        run: |
+          git clone -q --depth=1 https://github.com/nextcloud/richdocuments.git "$RUNNER_TEMP/richdocuments"
+          cd "$RUNNER_TEMP/richdocuments"
+          composer install --no-dev
+          npm ci
+          npm run build
+          echo "RICHDOCUMENTS_PATH=$RUNNER_TEMP/richdocuments" >> "$GITHUB_ENV"
+
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
