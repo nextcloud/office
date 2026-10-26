@@ -7,6 +7,7 @@ namespace OCA\Office\AppInfo;
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
+use OCA\Office\Middleware\WopiProofMiddleware;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -27,6 +28,7 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, AppMenuActionListener::class);
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, LoadNavigationEntryListener::class);
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, LoadAdditionalScriptsListener::class);
+		$context->registerMiddleware(WopiProofMiddleware::class);
 	}
 
 	#[\Override]
