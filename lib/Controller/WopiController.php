@@ -16,6 +16,7 @@ use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Service\WopiAccess;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -49,6 +50,7 @@ class WopiController extends Controller {
 		private IUserManager $userManager,
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
+		private WopiUserScope $userScope,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -232,12 +234,9 @@ class WopiController extends Controller {
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 
-		$access = $this->resolveAccess($wopi);
+		$access = $this->resolveWriteAccess($wopi);
 		if (!$access instanceof WopiAccess) {
 			return $access;
-		}
-		if (!$access->canWrite) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 		$file = $access->file;
 
@@ -343,12 +342,9 @@ class WopiController extends Controller {
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 
-		$access = $this->resolveAccess($wopi);
+		$access = $this->resolveWriteAccess($wopi);
 		if (!$access instanceof WopiAccess) {
 			return $access;
-		}
-		if (!$access->canWrite) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 
 		$override = $this->request->getHeader('X-WOPI-Override');
@@ -515,6 +511,27 @@ class WopiController extends Controller {
 		$response->addHeader('X-WOPI-Lock', $currentLockId);
 		$response->addHeader('X-WOPI-LockFailureReason', $reason);
 		return $response;
+	}
+
+	/**
+	 * Like resolveAccess(), for a request that may write: refused unless the token can
+	 * write, and run as the token's editor, so the write is versioned and attributed.
+	 * Every write goes through here.
+	 */
+	private function resolveWriteAccess(Wopi $wopi): WopiAccess|JSONResponse {
+		try {
+			// Before the file is resolved, so it's resolved as the editor too.
+			$this->userScope->actAsEditor($wopi);
+		} catch (NotFoundException $e) {
+			$this->logger->info($e->getMessage(), ['fileId' => $wopi->getFileid()]);
+			return new JSONResponse([], Http::STATUS_NOT_FOUND);
+		}
+
+		$access = $this->resolveAccess($wopi);
+		if ($access instanceof WopiAccess && !$access->canWrite) {
+			return new JSONResponse([], Http::STATUS_FORBIDDEN);
+		}
+		return $access;
 	}
 
 	/**
