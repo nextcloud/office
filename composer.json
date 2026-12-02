@@ -39,7 +39,7 @@
 		"bamarni/composer-bin-plugin": "^1.8"
 	},
 	"require-dev": {
-		"phpseclib/phpseclib": "^3.0.55",
+		"phpseclib/phpseclib": "^3.0.58",
 		"roave/security-advisories": "dev-latest"
 	},
 	"config": {
