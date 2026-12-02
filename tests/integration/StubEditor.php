@@ -145,6 +145,12 @@ final class StubEditor {
 					<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.document">
 						<action name="edit" ext="docx" urlsrc="{$urlsrc}"/>
 					</app>
+					<app name="application/vnd.oasis.opendocument.text">
+						<action name="edit" ext="odt" urlsrc="{$urlsrc}"/>
+					</app>
+					<app name="application/vnd.oasis.opendocument.spreadsheet">
+						<action name="edit" ext="ods" urlsrc="{$urlsrc}"/>
+					</app>
 				</net-zone>
 				<proof-key value="" modulus="{$modulus}" exponent="{$exponent}" oldvalue="" oldmodulus="{$modulus}" oldexponent="{$exponent}"/>
 			</wopi-discovery>
