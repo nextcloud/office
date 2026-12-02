@@ -71,53 +71,6 @@ final class RecipientSaveScenarioTest extends ScenarioTestCase {
 		$this->assertOwnerVersionHas($file->getId(), self::fixture('template.odt'));
 	}
 
-	/**
-	 * Diagnostics, no verdict: after a recipient's WOPI save, what each user's version list holds, how
-	 * the listed ids compare with the file's mtime, and which author each operation's versions carry.
-	 */
-	#[DataProvider('profiles')]
-	public function testVersionDiagnostics(EditorProfile $profile): void {
-		$report = ['profile' => $profile->name];
-
-		$file = $this->upload($this->u1, 'template.odt', '/diag-recipient.odt');
-		$this->share($this->u1, ['path' => '/diag-recipient.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
-		sleep(1);
-		$editor = $this->open($this->u2, $file->getId(), $profile);
-		$editor->checkFileInfo();
-		$report['recipient_putfile'] = $editor->putFile(self::fixture('template.ods'))->getStatusCode();
-		$report['file_mtime_after'] = $this->userFolder($this->u1)->get('/diag-recipient.odt')->getMTime();
-		$report['owner_versions'] = $this->describeVersions($this->u1, $file->getId());
-		$report['recipient_versions'] = $this->describeVersions($this->u2, $file->getId());
-		$report['version_rows'] = $this->versionRows($file->getId());
-
-		$own = $this->upload($this->u1, 'template.odt', '/diag-owner.odt');
-		sleep(1);
-		$ownEditor = $this->open($this->u1, $own->getId(), $profile);
-		$ownEditor->checkFileInfo();
-		$report['owner_putfile'] = $ownEditor->putFile(self::fixture('template.ods'))->getStatusCode();
-		$report['owner_putfile_rows'] = $this->versionRows($own->getId());
-		$report['owner_putrelative'] = $ownEditor->putRelative(self::fixture('template.ods'), 'diag-saveas.odt')->getStatusCode();
-		$copy = $this->userFolder($this->u1)->nodeExists('/diag-saveas.odt') ? $this->userFolder($this->u1)->get('/diag-saveas.odt') : null;
-		$report['owner_putrelative_rows'] = $copy !== null ? $this->versionRows($copy->getId()) : 'no file';
-
-		$dav = $this->upload($this->u1, 'template.odt', '/diag-dav.odt');
-		sleep(1);
-		static::$http->put('/remote.php/dav/files/' . $this->u1 . '/diag-dav.odt', ['auth' => [$this->u1, self::PASSWORD], 'body' => self::fixture('template.ods')]);
-		$report['owner_webdav_put_rows'] = $this->versionRows($dav->getId());
-
-		fwrite(STDOUT, "\nVERSION-DIAG " . json_encode($report) . "\n");
-		$this->addToAssertionCount(1);
-	}
-
-	/** @return list<string> "<version id>=<status>:<bytes>[:matches-original]" */
-	private function describeVersions(string $uid, int $fileId): array {
-		return array_map(function (string $href) use ($uid): string {
-			$response = static::$http->get($href, ['auth' => [$uid, self::PASSWORD]]);
-			$body = (string)$response->getBody();
-			return basename($href) . '=' . $response->getStatusCode() . ':' . strlen($body) . ($body === self::fixture('template.odt') ? ':matches-original' : '');
-		}, $this->davVersions($uid, $fileId));
-	}
-
 	/** One of the versions the owner sees over WebDAV holds $content. */
 	private function assertOwnerVersionHas(int $fileId, string $content): void {
 		$versions = $this->davVersions($this->u1, $fileId);
