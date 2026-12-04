@@ -5,7 +5,7 @@ OC.L10N.register(
     "Spreadsheets" : "Табели",
     "Presentations" : "Презентации",
     "Diagrams" : "Дијаграми",
-    "Office" : "Канцеларија",
+    "Office" : "Office",
     "Shared" : "Споделено",
     "Shared by {owner}" : "Споделено од {owner}",
     "Create new" : "Креирај нова",
