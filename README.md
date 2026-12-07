@@ -150,7 +150,7 @@ Browser                  NC (WOPI host)                  Euro-Office (WOPI clien
 | `WopiProofMiddleware` / `WopiProofVerifier` | Require the editor's proof signature when discovery publishes keys |
 | `WopiAllowlistMiddleware` | Optional `wopi_allowlist` of editor addresses for the WOPI endpoints |
 | `TokenManager` | Creates and validates WOPI tokens; manages token TTL and guest vs user access |
-| `DiscoveryService` | Fetches and caches the editor's discovery XML; resolves MIME → action URL |
+| `DiscoveryService` | Stores the editor's discovery XML (fetched in the background by `RefreshDiscoveryJob`; Files pages never fetch, opening a file fetches once if nothing is stored); resolves MIME → action URL |
 | `ShareController` | Issues guest tokens for public share links |
 | `WopiMapper` / `WopiLockMapper` | Persistence for WOPI tokens and file locks |
 | `CleanupJob` | Background job — expires stale locks and tokens |
