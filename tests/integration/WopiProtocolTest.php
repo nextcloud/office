@@ -285,4 +285,24 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$body = json_decode((string)$response->getBody(), true);
 		$this->assertSame('renamed-integration-file.docx', $body['Name']);
 	}
+
+	public function testRenameFileRejectsANameTheServerForbids(): void {
+		$file = $this->createTestFile('rename-forbidden.docx');
+		$wopi = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+
+		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'rename-lock']]);
+		foreach (['..\\..\\evil', 'evil/name'] as $name) {
+			$response = static::$http->post($filesUrl, [
+				'headers' => [
+					'X-WOPI-Override' => 'RENAME_FILE',
+					'X-WOPI-RequestedName' => $name,
+					'X-WOPI-Lock' => 'rename-lock',
+				],
+			]);
+
+			$this->assertSame(400, $response->getStatusCode(), "should reject: $name");
+			$this->assertNotEmpty($response->getHeaderLine('X-WOPI-InvalidFileNameError'));
+		}
+	}
 }
