@@ -51,7 +51,7 @@ final class EditorControllerTest extends TestCase {
 		$urlGenerator->method('linkToRouteAbsolute')->willReturn('http://nc.local/index.php/apps/office/wopi/files/82');
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
-		$this->discoveryService->method('isAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
+		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
 		$this->discoveryService->method('getUrlSrc')->willReturn('http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>');
 
 		$this->controller = new EditorController(

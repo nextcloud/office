@@ -75,7 +75,7 @@ final class ShareControllerTest extends TestCase {
 		$urlGenerator->method('linkToRoute')->willReturn('/index.php/s/shareTok');
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
-		$this->discoveryService->method('isAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
+		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
 		$this->discoveryService->method('getUrlSrc')->willReturnCallback(fn (): ?string => $this->urlsrc);
 
 		$this->controller = new ShareController(

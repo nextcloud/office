@@ -58,7 +58,7 @@ final class EditorController extends Controller {
 				return new JSONResponse(['error' => 'File not found'], \OCP\AppFramework\Http::STATUS_NOT_FOUND);
 			}
 
-			if (!$this->discoveryService->isAvailable()) {
+			if (!$this->discoveryService->ensureAvailable()) {
 				return new JSONResponse(['error' => 'Editor server unavailable'], \OCP\AppFramework\Http::STATUS_SERVICE_UNAVAILABLE);
 			}
 
