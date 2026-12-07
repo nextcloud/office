@@ -15,6 +15,7 @@ use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use SimpleXMLElement;
 
 class DiscoveryService {
@@ -89,7 +90,10 @@ class DiscoveryService {
 			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
 		} catch (\Throwable $e) {
 			$localCache->set(self::FAILURE_CACHE_KEY, true, self::FAILURE_CACHE_TTL);
-			$this->logger->error('Failed to fetch WOPI discovery: ' . $e->getMessage(), ['exception' => $e]);
+			// Only an error while nothing works yet; with a stored copy the editor still opens, and
+			// the background job would otherwise log an error every 15 minutes during an outage.
+			$level = $this->get() === null ? LogLevel::ERROR : LogLevel::WARNING;
+			$this->logger->log($level, 'Failed to fetch WOPI discovery: ' . $e->getMessage(), ['exception' => $e]);
 			return false;
 		}
 

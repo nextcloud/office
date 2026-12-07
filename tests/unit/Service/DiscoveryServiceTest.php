@@ -20,6 +20,7 @@ use OCP\ICacheFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 final class DiscoveryServiceTest extends TestCase {
 	private IClientService&MockObject $clientService;
@@ -192,11 +193,20 @@ final class DiscoveryServiceTest extends TestCase {
 	public function testRefreshKeepsTheStoredDocumentAndRemembersTheFailure(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
 		$this->mockFetchFails();
-		$this->logger->expects($this->once())->method('error');
+		// The stored copy still works, so an outage doesn't log an error every job run.
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
 		$this->assertFalse($this->service->refresh());
 		$this->assertSame('<stored/>', $this->service->get());
 		$this->assertTrue($this->localCache->hasKey('discovery_failed'));
+	}
+
+	public function testRefreshLogsAnErrorWhileNothingIsStored(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchFails();
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::ERROR);
+
+		$this->assertFalse($this->service->refresh());
 	}
 
 	public function testADocumentFromAnotherEditorUrlIsNotUsed(): void {
@@ -229,7 +239,7 @@ final class DiscoveryServiceTest extends TestCase {
 	public function testRefreshDoesNotFetchWhenEditorUrlIsNotConfigured(): void {
 		$this->mockAppConfig([]);
 		$this->clientService->expects($this->never())->method('newClient');
-		$this->logger->expects($this->never())->method('error');
+		$this->logger->expects($this->never())->method('log');
 
 		$this->assertFalse($this->service->refresh());
 	}
