@@ -420,12 +420,14 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-RequestedName is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		// X-WOPI-RequestedName is UTF-7 encoded; decode to UTF-8.
+		// X-WOPI-RequestedName is UTF-7 encoded; decode to UTF-8. Invalid UTF-7 is refused, as
+		// decoding would turn it into '?' characters instead of failing.
+		$isUtf7 = mb_check_encoding($requestedName, 'UTF-7');
 		$newBaseName = (string)mb_convert_encoding($requestedName, 'UTF-8', 'UTF-7');
 
 		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
-		if (!$this->isAllowedName($newBaseName, $newName)) {
+		if (!$isUtf7 || !$this->isAllowedName($newBaseName, $newName)) {
 			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
 			$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
 			return $response;

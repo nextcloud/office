@@ -828,6 +828,34 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
 	}
 
+	public function testRenameFileValidatesTheDecodedUtf7Name(): void {
+		$this->forbiddenNames = ['Café.docx'];
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+
+		$controller = $this->controller([
+			'X-WOPI-Override' => 'RENAME_FILE',
+			'X-WOPI-RequestedName' => 'Caf+AOk-',
+		]);
+		$response = $controller->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
+		$this->assertSame(['Café.docx'], $this->validatedNames);
+	}
+
+	public function testRenameFileRejectsInvalidUtf7(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+
+		$controller = $this->controller([
+			'X-WOPI-Override' => 'RENAME_FILE',
+			'X-WOPI-RequestedName' => 'Report+ZZZZ-',
+		]);
+		$response = $controller->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
+		$this->assertSame([], $this->validatedNames, 'refused before decoding into a name');
+		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
+	}
+
 	public function testRenameFileValidatesTheFullNameWithExtension(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
