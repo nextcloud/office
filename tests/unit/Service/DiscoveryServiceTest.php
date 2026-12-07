@@ -190,7 +190,7 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testRefreshKeepsTheStoredDocumentAndRemembersTheFailure(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
 		$this->mockFetchFails();
 		$this->logger->expects($this->once())->method('error');
 
@@ -199,8 +199,27 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertTrue($this->localCache->hasKey('discovery_failed'));
 	}
 
+	public function testADocumentFromAnotherEditorUrlIsNotUsed(): void {
+		// wopi_url changed without the admin settings, e.g. with occ config:app:set.
+		$this->mimesAfterFetching($this->fixture('discovery-collabora.xml'));
+		$this->config['wopi_url'] = 'http://other-eo';
+		$this->clientService->expects($this->never())->method('newClient');
+
+		$this->assertNull($this->service->get());
+		$this->assertFalse($this->service->isAvailable());
+		$this->assertSame([], $this->service->getSupportedMimeTypes());
+	}
+
+	public function testRefreshStoresTheDocumentOfTheNewEditorUrl(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<fresh/>', 'discovery_url' => 'http://old-eo']);
+		$this->mockFetchReturns('<fresh/>');
+
+		$this->assertTrue($this->service->refresh());
+		$this->assertSame('<fresh/>', $this->service->get());
+	}
+
 	public function testRefreshDoesNotStoreAnUnparsableAnswer(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
 		$this->mockFetchReturns('<html>proxy error');
 
 		$this->assertFalse(@$this->service->refresh());

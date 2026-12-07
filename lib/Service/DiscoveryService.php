@@ -23,6 +23,9 @@ class DiscoveryService {
 	// fetches it in the background, the admin settings save and an explicit editor open fetch it
 	// only when nothing is stored yet. Lazy, so it's loaded only by the requests that read it.
 	private const string DISCOVERY_CONFIG = 'discovery';
+	// The editor URL the stored document came from: after `wopi_url` changes without the admin
+	// settings (occ), the old editor's document must not be used until the new one is fetched.
+	private const string DISCOVERY_URL_CONFIG = 'discovery_url';
 	// The mimetypes the file actions need on every Files page, parsed when the document is
 	// stored and kept next to it, so pages read a small value instead of the document.
 	private const string MIMES_CONFIG = 'supported_mimes';
@@ -53,11 +56,19 @@ class DiscoveryService {
 	}
 
 	/**
-	 * The stored discovery document, or null before the first successful fetch. Never fetches.
+	 * The stored discovery document, or null before the first successful fetch from the current
+	 * `wopi_url`. Never fetches.
 	 */
 	public function get(): ?string {
+		if (!$this->isFromCurrentEditor()) {
+			return null;
+		}
 		$xml = $this->appConfig->getValueString(Application::APP_ID, self::DISCOVERY_CONFIG, '', lazy: true);
 		return $xml === '' ? null : $xml;
+	}
+
+	private function isFromCurrentEditor(): bool {
+		return $this->appConfig->getValueString(Application::APP_ID, self::DISCOVERY_URL_CONFIG) === $this->getEditorUrl();
 	}
 
 	/**
@@ -86,6 +97,7 @@ class DiscoveryService {
 		if ($xml !== $this->get()) {
 			$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $xml, lazy: true);
 			$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, $this->parseMimeTypes($parsed));
+			$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_URL_CONFIG, $this->getEditorUrl());
 		}
 		return true;
 	}
@@ -107,6 +119,7 @@ class DiscoveryService {
 	public function resetCache(): void {
 		$this->appConfig->deleteKey(Application::APP_ID, self::DISCOVERY_CONFIG);
 		$this->appConfig->deleteKey(Application::APP_ID, self::MIMES_CONFIG);
+		$this->appConfig->deleteKey(Application::APP_ID, self::DISCOVERY_URL_CONFIG);
 		// Only clears this node; other nodes retry once their marker expires.
 		$this->cacheFactory->createLocal('office')->remove(self::FAILURE_CACHE_KEY);
 		// A different editor server has different keys.
@@ -174,6 +187,9 @@ class DiscoveryService {
 	 * @return list<string>
 	 */
 	public function getSupportedMimeTypes(): array {
+		if (!$this->isFromCurrentEditor()) {
+			return [];
+		}
 		$mimes = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
 		return array_values(array_filter($mimes, 'is_string'));
 	}
