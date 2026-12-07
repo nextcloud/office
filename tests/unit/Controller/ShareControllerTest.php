@@ -16,6 +16,7 @@ use OCA\Office\TokenManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
+use OCP\AppFramework\Services\IInitialState;
 use OCP\Constants;
 use OCP\Files\File;
 use OCP\Files\Folder;
@@ -34,6 +35,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class ShareControllerTest extends TestCase {
+	/** @var array<string, mixed> What the controller provided as initial state, by key. */
+	private array $initialState = [];
 	private IShare&MockObject $share;
 	private Node $node;
 	private ?string $urlsrc = 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>';
@@ -88,6 +91,7 @@ final class ShareControllerTest extends TestCase {
 			$this->discoveryService,
 			$urlGenerator,
 			$this->createMock(LoggerInterface::class),
+			$this->initialStateRecorder(),
 		);
 	}
 
@@ -118,6 +122,14 @@ final class ShareControllerTest extends TestCase {
 		$this->session->method('get')->with('public_link_authenticated')->willReturn(null);
 	}
 
+	private function initialStateRecorder(): IInitialState {
+		$initialState = $this->createMock(IInitialState::class);
+		$initialState->method('provideInitialState')->willReturnCallback(function (string $key, mixed $data): void {
+			$this->initialState[$key] = $data;
+		});
+		return $initialState;
+	}
+
 	public function testSharedEditorPageAllowsTheEditorUrlOrigin(): void {
 		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
 		$this->editorUrlResolves();
@@ -128,7 +140,9 @@ final class ShareControllerTest extends TestCase {
 		$policy = $response->getContentSecurityPolicy()->buildPolicy();
 		$this->assertMatchesRegularExpression('#frame-src [^;]*https://office\.example\.com:8443(;| |$)#', $policy);
 		$this->assertMatchesRegularExpression('#form-action [^;]*https://office\.example\.com:8443(;| |$)#', $policy);
-		$this->assertSame(1700036000000, $response->getParams()['accessTokenTtl']);
+		$this->assertSame(1700036000000, $this->initialState['editor']['accessTokenTtl']);
+		$this->assertSame('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123', $this->initialState['editor']['editorUrl']);
+		$this->assertSame([], $response->getParams(), 'the page data comes from the initial state');
 	}
 
 	public function testUnusableEditorUrlFailsInsteadOfRenderingABlockedPage(): void {

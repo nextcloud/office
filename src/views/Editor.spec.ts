@@ -1,13 +1,15 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadState } from '@nextcloud/initial-state'
 import Editor from './Editor.vue'
 
 function setEditorData(data: Record<string, unknown>) {
-	const el = document.createElement('script')
-	el.id = 'office-editor-data'
-	el.type = 'application/json'
-	el.textContent = JSON.stringify(data)
-	document.body.appendChild(el)
+	vi.mocked(loadState).mockImplementation((app: string, key: string) => {
+		if (app !== 'office' || key !== 'editor') {
+			throw new Error(`Unexpected initial state ${app}/${key}`)
+		}
+		return data
+	})
 }
 
 describe('Editor', () => {
