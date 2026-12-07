@@ -144,8 +144,8 @@ abstract class IntegrationTestCase extends TestCase {
 	 * The editor URL an /open response hands the browser.
 	 */
 	protected function editorUrlFrom(ResponseInterface $response): string {
-		$this->assertSame(1, preg_match('#<script id="office-editor-data" type="application/json">\s*(.*?)\s*</script>#s', (string)$response->getBody(), $match));
-		$data = json_decode($match[1], true);
+		$this->assertSame(1, preg_match('#<input type="hidden" id="initial-state-office-editor" value="([^"]*)">#', (string)$response->getBody(), $match));
+		$data = json_decode(base64_decode($match[1], true) ?: '', true);
 		$this->assertIsArray($data);
 		$this->assertIsString($data['editorUrl']);
 
