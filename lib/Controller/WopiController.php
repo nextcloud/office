@@ -26,6 +26,8 @@ use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\Files\File;
+use OCP\Files\IFilenameValidator;
+use OCP\Files\InvalidPathException;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
@@ -51,6 +53,7 @@ class WopiController extends Controller {
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
 		private WopiUserScope $userScope,
+		private IFilenameValidator $filenameValidator,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -420,15 +423,12 @@ class WopiController extends Controller {
 		// X-WOPI-RequestedName is UTF-7 encoded; decode to UTF-8.
 		$newBaseName = (string)mb_convert_encoding($requestedName, 'UTF-8', 'UTF-7');
 
-		// Reject names that contain path separators or null bytes (path traversal guard).
-		// basename() only treats '/' as a separator on non-Windows PHP, so a
-		// backslash is checked explicitly too - Windows-separator names have no
-		// legitimate use in a rename, and NC storage treats '\' as an ordinary
-		// character rather than a path component.
-		if ($newBaseName === '' || $newBaseName !== basename($newBaseName) || str_contains($newBaseName, "\0") || str_contains($newBaseName, '\\')) {
-			$resp = new JSONResponse([], Http::STATUS_BAD_REQUEST);
-			$resp->addHeader('X-WOPI-InvalidFileNameError', 'File name contains invalid characters');
-			return $resp;
+		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
+		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
+		if (!$this->isAllowedName($newBaseName, $newName)) {
+			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
+			$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
+			return $response;
 		}
 
 		// Lock check: an active lock must be matched by the client's X-WOPI-Lock.
@@ -439,9 +439,6 @@ class WopiController extends Controller {
 				return $this->lockConflict($existing->getLockId(), 'File is locked');
 			}
 		}
-
-		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
-		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
 
 		// Reject if a file with the requested name already exists in the same directory.
 		try {
@@ -474,6 +471,22 @@ class WopiController extends Controller {
 		}
 
 		return new JSONResponse(['Name' => $file->getName()]);
+	}
+
+	/**
+	 * The admin's file name rules (forbidden characters, names and extensions) apply to the
+	 * full name, extension included. They also cover path separators and control characters.
+	 */
+	private function isAllowedName(string $newBaseName, string $newName): bool {
+		if ($newBaseName === '') {
+			return false;
+		}
+		try {
+			$this->filenameValidator->validateFilename($newName);
+			return true;
+		} catch (InvalidPathException) {
+			return false;
+		}
 	}
 
 	private function lockOkResponse(): JSONResponse {

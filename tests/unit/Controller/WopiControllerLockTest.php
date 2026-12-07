@@ -23,9 +23,12 @@ use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\IFilenameValidator;
+use OCP\Files\InvalidCharacterInPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
+use OCP\Files\ReservedWordException;
 use OCP\Files\Storage\IStorage;
 use OCP\IAppConfig;
 use OCP\IRequest;
@@ -53,6 +56,11 @@ final class WopiControllerLockTest extends TestCase {
 	private array $scopeEvents = [];
 	/** @var list<string> Accounts the user scope finds; any other uid is a deleted account. */
 	private array $existingUids = ['admin', 'alice', 'bob'];
+	private IFilenameValidator&MockObject $filenameValidator;
+	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
+	private array $forbiddenNames = [];
+	/** @var list<string> Every name the controller asked the validator about. */
+	private array $validatedNames = [];
 
 	protected function setUp(): void {
 		$this->rootFolder = $this->createMock(IRootFolder::class);
@@ -88,6 +96,19 @@ final class WopiControllerLockTest extends TestCase {
 		});
 		$this->userScope = new WopiUserScope($userSession, $scopeUsers, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
 
+		// Behaves like the server's validator for what these tests touch: '/' and '\\' are always
+		// forbidden, as are control characters, plus whatever the admin forbade.
+		$this->filenameValidator = $this->createMock(IFilenameValidator::class);
+		$this->filenameValidator->method('validateFilename')->willReturnCallback(function (string $name): void {
+			$this->validatedNames[] = $name;
+			if (strpbrk($name, Constants::FILENAME_INVALID_CHARS) !== false || preg_match('/[\x00-\x1f]/', $name) === 1) {
+				throw new InvalidCharacterInPathException();
+			}
+			if (in_array($name, $this->forbiddenNames, true)) {
+				throw new ReservedWordException();
+			}
+		});
+
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
 		$this->lockManager->method('runInScope')->willReturnCallback(
@@ -114,6 +135,7 @@ final class WopiControllerLockTest extends TestCase {
 			$this->lockManager,
 			$this->logger,
 			$this->userScope,
+			$this->filenameValidator,
 		);
 	}
 
@@ -298,7 +320,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: false);
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $name === 'X-WOPI-Lock' ? 'eo-lock' : '');
-		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope) extends WopiController {
+		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope, $this->filenameValidator) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -794,12 +816,6 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	public function testRenameFileRejectsBackslashTraversal(): void {
-		// Fixed (was testRenameFileDoesNotRejectBackslashTraversal, documenting
-		// a gap): basename() only treats '/' as a path separator on non-Windows
-		// PHP builds, so a backslash-based name used to slip past the guard.
-		// WopiController now checks str_contains($newBaseName, '\\') explicitly
-		// alongside the slash/null-byte checks - see
-		// wopi-spec-matrix.php row RENAME-backslash-not-rejected-by-basename-guard.
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 
 		$controller = $this->controller([
@@ -807,6 +823,37 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-RequestedName' => '..\\..\\evil',
 		]);
 		$response = $controller->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
+		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
+	}
+
+	public function testRenameFileValidatesTheFullNameWithExtension(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$file = $this->fileForRename('Original.docx');
+		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
+		$parent = $this->createMock(Folder::class);
+		$parent->method('get')->willThrowException(new NotFoundException());
+		$parent->method('getPath')->willReturn('/admin/files');
+		$file->method('getParent')->willReturn($parent);
+		$this->mockFileLookup($file);
+
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['Renamed.docx'], $this->validatedNames);
+	}
+
+	public function testRenameFileRejectsANameTheAdminForbids(): void {
+		$this->forbiddenNames = ['Secret.docx'];
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$file = $this->fileForRename('Original.docx');
+		$file->expects($this->never())->method('move');
+		$this->mockFileLookup($file);
+
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Secret'])->executeOperation(82, 'tok123');
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
