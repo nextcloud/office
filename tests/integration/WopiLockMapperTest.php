@@ -122,6 +122,25 @@ final class WopiLockMapperTest extends TestCase {
 		$this->assertSame('', $this->locks->unlock(self::FILE_ID, 'a'));
 	}
 
+	public function testCleanupLeavesALockTakenOverAfterItWasListed(): void {
+		$this->setRow('a', time() - 1);
+		$expired = $this->locks->getExpiredLockIds();
+		$this->assertNotSame([], $expired);
+
+		$this->assertNull($this->locks->lock(self::FILE_ID, 'b'));
+		$this->locks->deleteExpiredByIds($expired);
+
+		$this->assertSame('b', $this->locks->findByFileId(self::FILE_ID)?->getLockId());
+	}
+
+	public function testCleanupDeletesAListedLockThatIsStillExpired(): void {
+		$this->setRow('a', time() - 1);
+
+		$this->locks->deleteExpiredByIds($this->locks->getExpiredLockIds());
+
+		$this->assertNull($this->locks->findByFileId(self::FILE_ID));
+	}
+
 	private function setRow(string $lockId, int $expiry): void {
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->insert('office_wopi_locks')

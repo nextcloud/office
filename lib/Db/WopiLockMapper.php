@@ -156,17 +156,19 @@ class WopiLockMapper extends QBMapper {
 	}
 
 	/**
-	 * Delete lock rows by their primary-key IDs.
+	 * Delete the lock rows with these primary-key IDs that are still expired: a LOCK may have
+	 * taken one over since getExpiredLockIds() read it.
 	 *
 	 * @param int[] $ids
 	 */
-	public function deleteByIds(array $ids): void {
+	public function deleteExpiredByIds(array $ids): void {
 		if (empty($ids)) {
 			return;
 		}
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete('office_wopi_locks')
-			->where($qb->expr()->in('id', $qb->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+			->where($qb->expr()->in('id', $qb->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+			->andWhere($qb->expr()->lt('expiry', $qb->createNamedParameter($this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
 }
