@@ -143,7 +143,7 @@ jobs:
         with:
           persist-credentials: false
           repository: nextcloud/activity
-          ref: ${{ needs.changes-and-matrix.outputs.server-max }}
+          ref: ${{ needs.changes-and-matrix.outputs.server-max == 'master' && 'main' || needs.changes-and-matrix.outputs.server-max }}
           path: apps/activity
 
       - name: Set up php ${{ needs.changes-and-matrix.outputs.php-max }}
