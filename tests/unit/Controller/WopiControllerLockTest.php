@@ -368,12 +368,39 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([], $this->scopeEvents);
 	}
 
-	public function testReadsSetNoActingUser(): void {
+	// --- acting user for reads ---
+
+	public function testCheckFileInfoRunsAsTheEditorBeforeResolvingTheFile(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->mockFileLookup($this->sharedFile());
 
 		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
-		$this->assertSame(['folder:admin'], $this->scopeEvents);
+		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+	}
+
+	public function testGetFileRunsAsTheEditorBeforeResolvingTheFile(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->mockFileLookup($this->sharedFile());
+
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->getFile(82, 'tok123')->getStatus());
+		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+	}
+
+	public function testLinkSessionReadRunsWithoutActingUser(): void {
+		$this->linkSession('bob');
+		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
+
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame([], $this->scopeEvents);
+	}
+
+	public function testDeletedEditorEndsCheckFileInfoBeforeTheFileIsResolved(): void {
+		$this->existingUids = [];
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->mockFileLookup($this->sharedFile());
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame([], $this->scopeEvents);
 	}
 
 	// --- Share-link sessions: access follows the live share ---
