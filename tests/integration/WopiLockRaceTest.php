@@ -145,6 +145,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** @param array<string, string> $headers */
 	private function send(IDBConnection $connection, int $fileId, string $token, array $headers): Response {
 		$request = $this->createMock(IRequest::class);
+		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => $name === 'access_token' ? $token : null);
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$controller = new WopiController(
 			'office',
@@ -159,7 +160,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(IFilenameValidator::class),
 		);
 
-		return $controller->executeOperation($fileId, $token);
+		return $controller->executeOperation($fileId);
 	}
 
 	private function insertLock(int $fileId, string $lockId, int $expiry): void {

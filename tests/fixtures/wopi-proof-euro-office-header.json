@@ -1,0 +1,14 @@
+{
+  "generatedBy": "Euro-Office wopiUtils.js prepareWopiRequest with access_header (token in X-Office-Access-Token, not in the URL), throwaway RSA keys",
+  "discovery": {
+    "modulus": "qtvkkpKxwJhvhD+UQEUCCdrBONcfYCpLYBkhwVPai321iTUcWMRFgFd+8CfMmbHbx1ZhJHVdG5MSfyJs9zq50lMWYwL9Xm6kGKwseNZqdKwF1y2Xy/z5FhkYkMYa5pPaDBbWYGXoys7t4+NVmSDjfEVXW1ibf6ibGdn7A15CAoKcxkWhFqX74Zmsf/gbogTR2RSVf4En++RPDYEWeaO4t4IinA8Snry6ig3C+KbwB89qX7zQjK2zYZwogTzygtmn2xjJuh0Qw6Frr+z8n6enHfpSECF69xurk/2BD+VoZjiy+lRCv+/rEnWvRUXu4CsgI1TjFuaOSjJ+8tiH4tutQw==",
+    "exponent": "AQAB",
+    "oldmodulus": "05oAhMM7+NR80XipUQJNsbBMB8IrvFvV/5kmDzQY0mWQ34OYfZn5LnJHMSWwsAetHohuKQPnOgc8QnBIXbfiGwhFSD5fyigYRw9d3VovgHrjiKYhri/XBYIT3vHNvgpFlks18GJvpCiWu3ft1x6MZF1TjO737LdAcPr424ryZzQCehdgO/rR84KIAbcxFsfzOU60RZSIvNqHUz/n9XEEdUhkKfO+vl4x5x0NU9zuBu+JfNmVyPfBgE4/8kMcEzbPYI5yXDJzVsL1meWvqWRZQ9n87KhGtf+bL+bY0uxU3/aKsv7PW6ffM1r+jCcJhK8xJzbpTMe0nE4o4qcP5KiL5Q==",
+    "oldexponent": "AQAB"
+  },
+  "accessToken": "tok-header-xyz",
+  "url": "http://nextcloud-internal:8080/index.php/apps/office/wopi/files/82/contents",
+  "timestamp": "639324459271730000",
+  "proofCurrentKey": "Ufzktvw8ZkL5eCAhhL+H/OPEZ3ditzWCvB49WnEkc0OVeG3JrF/kop62YZnCg6FuEflp4djlLXYef3jsSdLvsOLHOvKmgAKdNND8JziDrngTUsxVpn2TfFOmNYSDUryvx3VY2oswinUblqeDjKIh/Xu9cGGM+Bjcj3QjIheQLanuHd4slcjdasd+t5dUW7nKQrVVZ+LZhE4rnyMZVKZsIZEHL+LgZPlUyUC83F+/8I+5fs3zNPfuc6xpUfI0ghgegTYmcHejimnDGR6wryKr6Feutv6zZLexYSQLyHSmDTpb0u1YXddSDkpPTgeLSFxF0j3rXfwc7wDfGBLQrf9Ytw==",
+  "proofOldKey": "iEtSRm2RIhD+9Ny3yOGnbKHwmmBgIrDzdsRUZmmfrlZvE7hLBWVNQSie6JbU5FUuiUW6mlR4s5TzsCUwZeWbTAnUyHz97TFWB99YTonIskpSeXggPxChz/LcqQj+qaJK9QTlqp6/IPIjCPEGyBAzg5ezISHi+G7rIMSLnzJ84imBmwyjbjbMzk+di04Dy7f1tDF0FxvTfWTOtY61lSCgeCNWUs3upSCo15+q2K4+zS1yvw4clKmjrViapyXhNXb+FZQMBwfSwqptqH8ctdDbzRE8cyunTYxrcqkXwkmzUjJFXlPL3dsjDhcD7SYM/a0twRO2EERgRyLLY54EUoZdMg=="
+}

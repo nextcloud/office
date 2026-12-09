@@ -83,6 +83,8 @@ final class EditorControllerTest extends TestCase {
 		$this->discoveryService->method('buildEditorUrl')
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
 
+		$this->discoveryService->method('supportsAccessHeader')->willReturn(true);
+
 		$response = $this->controller->open(82);
 
 		$this->assertInstanceOf(TemplateResponse::class, $response);
@@ -92,6 +94,7 @@ final class EditorControllerTest extends TestCase {
 		$this->assertSame(1700036000000, $this->initialState['editor']['accessTokenTtl']);
 		$this->assertSame('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123', $this->initialState['editor']['editorUrl']);
 		$this->assertSame([], $response->getParams(), 'the page data comes from the initial state');
+		$this->assertTrue($this->initialState['editor']['accessHeader']);
 		$this->assertStringNotContainsString('eo-internal', $policy);
 	}
 
