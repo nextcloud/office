@@ -69,7 +69,10 @@ class WopiController extends Controller {
 	): JSONResponse {
 		try {
 			$wopi = $this->wopiMapper->getWopiForToken($access_token);
-			$access = $this->accessResolver->resolve($wopi);
+			$access = $this->resolveAccess($wopi);
+			if (!$access instanceof WopiAccess) {
+				return $access;
+			}
 			$file = $access->file;
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
@@ -515,18 +518,9 @@ class WopiController extends Controller {
 
 	/**
 	 * Like resolveAccess(), for a request that may write: refused unless the token can
-	 * write, and run as the token's editor, so the write is versioned and attributed.
-	 * Every write goes through here.
+	 * write. Every write goes through here.
 	 */
 	private function resolveWriteAccess(Wopi $wopi): WopiAccess|JSONResponse {
-		try {
-			// Before the file is resolved, so it's resolved as the editor too.
-			$this->userScope->actAsEditor($wopi);
-		} catch (NotFoundException $e) {
-			$this->logger->info($e->getMessage(), ['fileId' => $wopi->getFileid()]);
-			return new JSONResponse([], Http::STATUS_NOT_FOUND);
-		}
-
 		$access = $this->resolveAccess($wopi);
 		if ($access instanceof WopiAccess && !$access->canWrite) {
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
@@ -536,10 +530,15 @@ class WopiController extends Controller {
 
 	/**
 	 * The token's file and current rights, or the response to send when the file
-	 * or the share it was opened through is gone.
+	 * or the share it was opened through is gone. Run as the token's editor, so a
+	 * write is versioned and attributed, and storages that apply per-user rules
+	 * (group folders) apply the editor's to reads too. Every WOPI file access goes
+	 * through here.
 	 */
 	private function resolveAccess(Wopi $wopi): WopiAccess|JSONResponse {
 		try {
+			// Before the file is resolved, so it's resolved as the editor too.
+			$this->userScope->actAsEditor($wopi);
 			return $this->accessResolver->resolve($wopi);
 		} catch (NotFoundException $e) {
 			$this->logger->info($e->getMessage(), ['fileId' => $wopi->getFileid()]);
