@@ -17,14 +17,16 @@ use OCP\IUserManager;
 use OCP\IUserSession;
 
 /**
- * Makes a WOPI token's editor the acting user before a write.
+ * Makes a WOPI token's editor the acting user before the token's file is resolved.
  *
  * WOPI requests come from the editor server, with no login session. The versions app
  * computes the path it versions relative to the acting user's folder, falling back to
  * the owner's, and records the acting user as the version's author. With no acting
  * user, a save by someone the file is shared with resolves the file in their own
  * folder, outside the owner's: the owner's previous content is overwritten without
- * a version, and no save names an author.
+ * a version, and no save names an author. Group folders treat a request with no
+ * acting user as a share access and require the share permission to read, so reads
+ * need the editor too.
  */
 final class WopiUserScope {
 	public function __construct(
