@@ -64,7 +64,7 @@ final class PageControllerRoutesTest extends TestCase {
 		foreach ((new ReflectionMethod(PageController::class, 'index'))->getAttributes(FrontpageRoute::class) as $attribute) {
 			$requirement = $attribute->newInstance()->getRequirements()['path'] ?? null;
 			if ($requirement !== null) {
-				return '#^(?:' . $requirement . ')$#';
+				return '#^(?:' . $requirement . ')$#sD';
 			}
 		}
 		self::fail('PageController::index has no catch-all route');
