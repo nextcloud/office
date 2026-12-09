@@ -100,6 +100,31 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->clientService->method('newClient')->willReturn($client);
 	}
 
+	// --- supportsAccessHeader() ---
+
+	/** @return array<string, array{string, bool}> */
+	public static function accessHeaderDiscovery(): array {
+		return [
+			'announced' => ['<wopi-discovery accessHeader="true"><net-zone/></wopi-discovery>', true],
+			'not announced' => ['<wopi-discovery><net-zone/></wopi-discovery>', false],
+			'other value' => ['<wopi-discovery accessHeader="false"/>', false],
+			'only on a child element' => ['<wopi-discovery><net-zone accessHeader="true"/></wopi-discovery>', false],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('accessHeaderDiscovery')]
+	public function testSupportsAccessHeaderReadsTheDiscoveryRoot(string $xml, bool $expected): void {
+		$this->withDiscoveryXml($xml);
+
+		$this->assertSame($expected, $this->service->supportsAccessHeader());
+	}
+
+	public function testSupportsAccessHeaderIsFalseWithoutDiscovery(): void {
+		$this->cache->method('get')->willReturn(null);
+
+		$this->assertFalse($this->service->supportsAccessHeader());
+	}
+
 	// --- get() / fetch() / resetCache() ---
 
 	public function testGetReturnsCachedValueWithoutFetching(): void {

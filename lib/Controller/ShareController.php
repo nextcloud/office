@@ -195,6 +195,7 @@ final class ShareController extends Controller {
 			'editorUrl' => $editorUrl,
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
 			'accessTokenTtl' => $wopi->getExpiry() * 1000,
+			'accessHeader' => $this->discoveryService->supportsAccessHeader(),
 			'postMessageOrigin' => $wopi->getServerHost(),
 			'fileName' => $file->getName(),
 		]);

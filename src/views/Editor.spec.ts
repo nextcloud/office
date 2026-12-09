@@ -37,6 +37,7 @@ describe('Editor', () => {
 
 		const tokenInput = wrapper.get('input[name="access_token"]')
 		expect(tokenInput.attributes('value')).toBe('secret-token')
+		expect(wrapper.find('input[name="access_header"]').exists()).toBe(false)
 
 		expect(form.attributes('method')).toBe('post')
 		expect(form.attributes('target')).toBe(wrapper.get('iframe').attributes('name'))
@@ -57,6 +58,26 @@ describe('Editor', () => {
 		const wrapper = mount(Editor)
 
 		expect(wrapper.get('input[name="access_token_ttl"]').attributes('value')).toBe('1700036000000')
+
+		wrapper.unmount()
+	})
+
+	it('posts the token as access_header instead of access_token when the editor supports it', () => {
+		setEditorData({
+			editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
+			accessTokenTtl: 1700036000000,
+			accessHeader: true,
+			postMessageOrigin: 'http://nc',
+			fileName: 'test.docx',
+		})
+		vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+
+		const wrapper = mount(Editor)
+
+		expect(wrapper.get('input[name="access_header"]').attributes('value')).toBe('X-Office-Access-Token: secret-token')
+		expect(wrapper.find('input[name="access_token"]').exists()).toBe(false)
+		expect(wrapper.get('input[name="access_token_ttl"]').attributes('value')).toBe('1700036000000')
+		expect(new URL(wrapper.get('form').attributes('action')!).searchParams.has('access_token')).toBe(false)
 
 		wrapper.unmount()
 	})

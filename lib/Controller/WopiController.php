@@ -40,6 +40,9 @@ use Psr\Log\LoggerInterface;
 
 class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
+	// Editors that keep the token out of WOPI URLs send it in this header (the access_header
+	// form field). Not Authorization: Bearer, which Nextcloud would treat as a login attempt.
+	public const string ACCESS_TOKEN_HEADER = 'X-Office-Access-Token';
 
 	public function __construct(
 		string $appName,
@@ -64,11 +67,9 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
 	public function checkFileInfo(
 		int $fileId,
-		#[\SensitiveParameter]
-		string $access_token,
 	): JSONResponse {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($access_token);
+			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
 			$access = $this->resolveAccess($wopi);
 			if (!$access instanceof WopiAccess) {
 				return $access;
@@ -159,11 +160,9 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}/contents')]
 	public function getFile(
 		int $fileId,
-		#[\SensitiveParameter]
-		string $access_token,
 	): Http\Response {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($access_token);
+			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
@@ -217,11 +216,9 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'POST', url: 'wopi/files/{fileId}/contents')]
 	public function putFile(
 		int $fileId,
-		#[\SensitiveParameter]
-		string $access_token,
 	): JSONResponse {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($access_token);
+			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
@@ -325,11 +322,9 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'POST', url: 'wopi/files/{fileId}')]
 	public function executeOperation(
 		int $fileId,
-		#[\SensitiveParameter]
-		string $access_token,
 	): Http\Response {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($access_token);
+			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
@@ -361,6 +356,13 @@ class WopiController extends Controller {
 			'RENAME_FILE' => $this->handleRenameFile($fileId, $wopi, $access->file),
 			default => new JSONResponse(['error' => 'Unsupported WOPI operation'], Http::STATUS_NOT_IMPLEMENTED),
 		};
+	}
+
+	/**
+	 * The URL parameter wins: some URLs carry their own token.
+	 */
+	public static function accessToken(IRequest $request): string {
+		return (string)$request->getParam('access_token', '') ?: $request->getHeader(self::ACCESS_TOKEN_HEADER);
 	}
 
 	private function handleLock(int $fileId, string $lockId): Http\Response {

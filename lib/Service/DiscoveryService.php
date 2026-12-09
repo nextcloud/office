@@ -180,6 +180,26 @@ class DiscoveryService {
 	}
 
 	/**
+	 * Whether the editor takes the access token as a header (accessHeader="true" on the
+	 * discovery root), so it can be kept out of WOPI request URLs.
+	 */
+	public function supportsAccessHeader(): bool {
+		$xml = $this->get();
+		if ($xml === null) {
+			return false;
+		}
+
+		try {
+			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+		} catch (\Exception $e) {
+			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
+			return false;
+		}
+
+		return (string)$parsed['accessHeader'] === 'true';
+	}
+
+	/**
 	 * The editor's proof keys, or null when it doesn't sign its requests.
 	 *
 	 * Rechecked against discovery once per PROOF_KEYS_TTL. While discovery can't be read,

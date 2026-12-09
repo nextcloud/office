@@ -97,11 +97,17 @@ final class WopiControllerLockTest extends TestCase {
 		);
 	}
 
-	/** @param array<string, string> $headers */
-	private function controller(array $headers): WopiController {
+	/**
+	 * @param array<string, string> $headers
+	 * @param array<string, string> $params
+	 */
+	private function controller(array $headers, array $params = ['access_token' => 'tok123']): WopiController {
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(
 			static fn (string $name): string => $headers[$name] ?? ''
+		);
+		$request->method('getParam')->willReturnCallback(
+			static fn (string $name, mixed $default = null): mixed => $params[$name] ?? $default
 		);
 
 		return new WopiController(
@@ -182,6 +188,32 @@ final class WopiControllerLockTest extends TestCase {
 		return $headers[$name] ?? null;
 	}
 
+	// --- access token source ---
+
+	/** @return array<string, array{array<string, string>, array<string, string>, string}> */
+	public static function accessTokenSources(): array {
+		return [
+			'URL parameter' => [[], ['access_token' => 'tok123'], 'tok123'],
+			'header' => [['X-Office-Access-Token' => 'tok123'], [], 'tok123'],
+			'URL parameter before header' => [['X-Office-Access-Token' => 'other'], ['access_token' => 'tok123'], 'tok123'],
+			'neither' => [[], [], ''],
+		];
+	}
+
+	/**
+	 * @param array<string, string> $headers
+	 * @param array<string, string> $params
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('accessTokenSources')]
+	public function testReadsTheAccessTokenFromTheUrlOrTheHeader(array $headers, array $params, string $expected): void {
+		$this->wopiMapper->expects($this->once())->method('getWopiForToken')->with($expected)
+			->willThrowException(new UnknownTokenException('unknown'));
+
+		$response = $this->controller($headers, $params)->checkFileInfo(82);
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+	}
+
 	// --- CheckFileInfo lock capability ---
 
 	public function testCheckFileInfoAdvertisesLocksWithoutAnNcLockProvider(): void {
@@ -192,7 +224,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file->method('getMTime')->willReturn(1700000000);
 		$this->mockFileLookup($file);
 
-		$response = $this->controller([])->checkFileInfo(82, 'tok123');
+		$response = $this->controller([])->checkFileInfo(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertTrue($response->getData()['SupportsLocks']);
@@ -234,7 +266,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	/** @param array<string, string> $headers */
 	private function putFile(array $headers): Http\Response {
-		return $this->controller(['X-WOPI-Lock' => 'eo-lock'] + $headers)->putFile(82, 'tok123');
+		return $this->controller(['X-WOPI-Lock' => 'eo-lock'] + $headers)->putFile(82);
 	}
 
 	public function testPutFileRejectsStaleCollaboraTimestamp(): void {
@@ -305,7 +337,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		};
 
-		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
 	}
 
 	public function testPutFileWithoutTimestampHeaderStillWrites(): void {
@@ -334,7 +366,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
 
-		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82, 'tok123');
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
@@ -345,7 +377,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE));
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
 
-		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82, 'tok123');
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame([], $this->scopeEvents);
@@ -365,7 +397,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->mockFileLookup($this->sharedFile());
 
-		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82)->getStatus());
 		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
 	}
 
@@ -373,7 +405,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->mockFileLookup($this->sharedFile());
 
-		$this->assertSame(Http::STATUS_OK, $this->controller([])->getFile(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->getFile(82)->getStatus());
 		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
 	}
 
@@ -381,7 +413,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession('bob');
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
 
-		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82)->getStatus());
 		$this->assertSame([], $this->scopeEvents);
 	}
 
@@ -390,7 +422,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->mockFileLookup($this->sharedFile());
 
-		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->checkFileInfo(82)->getStatus());
 		$this->assertSame([], $this->scopeEvents);
 	}
 
@@ -412,28 +444,28 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession();
 		$this->shareIsGone();
 
-		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->checkFileInfo(82)->getStatus());
 	}
 
 	public function testRevokedShareEndsGetFile(): void {
 		$this->linkSession();
 		$this->shareIsGone();
 
-		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->getFile(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->getFile(82)->getStatus());
 	}
 
 	public function testRevokedShareEndsPutFile(): void {
 		$this->linkSession();
 		$this->shareIsGone();
 
-		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller(['X-WOPI-Lock' => 'eo-lock'])->putFile(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller(['X-WOPI-Lock' => 'eo-lock'])->putFile(82)->getStatus());
 	}
 
 	public function testRevokedShareEndsLockOperations(): void {
 		$this->linkSession();
 		$this->shareIsGone();
 
-		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82, 'tok123');
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
 	}
@@ -442,14 +474,14 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession();
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
 
-		$this->assertSame(Http::STATUS_FORBIDDEN, $this->controller(['X-WOPI-Lock' => 'eo-lock'])->putFile(82, 'tok123')->getStatus());
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->controller(['X-WOPI-Lock' => 'eo-lock'])->putFile(82)->getStatus());
 	}
 
 	public function testShareNarrowedToReadOnlyBlocksLockOperations(): void {
 		$this->linkSession();
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
 
-		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82, 'tok123');
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
@@ -458,7 +490,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession();
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ, hideDownload: true));
 
-		$data = $this->controller([])->checkFileInfo(82, 'tok123')->getData();
+		$data = $this->controller([])->checkFileInfo(82)->getData();
 
 		$this->assertFalse($data['UserCanWrite']);
 		$this->assertTrue($data['DisableExport']);
@@ -468,7 +500,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession('bob');
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE));
 
-		$data = $this->controller([])->checkFileInfo(82, 'tok123')->getData();
+		$data = $this->controller([])->checkFileInfo(82)->getData();
 
 		$this->assertSame('bob', $data['UserId']);
 		$this->assertFalse($data['IsAnonymousUser']);
@@ -482,7 +514,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession('bob');
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE));
 
-		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82, 'tok123');
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
@@ -491,7 +523,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->linkSession();
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
 
-		$data = $this->controller([])->checkFileInfo(82, 'tok123')->getData();
+		$data = $this->controller([])->checkFileInfo(82)->getData();
 
 		$this->assertTrue($data['IsAnonymousUser']);
 		$this->assertSame('Visitor', $data['UserFriendlyName']);
@@ -505,7 +537,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		foreach (['LOCK', 'UNLOCK', 'REFRESH_LOCK', 'GET_LOCK', 'RENAME_FILE'] as $override) {
 			$controller = $this->controller(['X-WOPI-Override' => $override, 'X-WOPI-Lock' => 'abc']);
-			$response = $controller->executeOperation(82, 'tok123');
+			$response = $controller->executeOperation(82);
 			$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus(), "override $override should be 403");
 		}
 	}
@@ -514,7 +546,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 
 		$controller = $this->controller(['X-WOPI-Override' => 'SOMETHING_ELSE']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $response->getStatus());
 	}
@@ -523,7 +555,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['fileid' => 82]));
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'abc']);
-		$response = $controller->executeOperation(999, 'tok123');
+		$response = $controller->executeOperation(999);
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
@@ -532,7 +564,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willThrowException(new ExpiredTokenException('expired'));
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'abc']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_UNAUTHORIZED, $response->getStatus());
 	}
@@ -541,7 +573,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'abc']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
@@ -553,7 +585,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->expects($this->never())->method('lock');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => '']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 	}
@@ -563,7 +595,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->expects($this->once())->method('lock')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 	}
@@ -573,7 +605,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('lock')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-2']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
@@ -590,7 +622,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Lock' => 'new-lock',
 			'X-WOPI-OldLock' => 'old-lock',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 	}
@@ -604,7 +636,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Lock' => 'new-lock',
 			'X-WOPI-OldLock' => 'wrong-old-lock',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('old-lock', $this->header($response, 'X-WOPI-Lock'));
@@ -619,7 +651,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Lock' => 'new-lock',
 			'X-WOPI-OldLock' => 'old-lock',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
@@ -632,7 +664,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 	}
@@ -641,7 +673,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => '']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 	}
@@ -651,7 +683,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('unlock')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-2']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
@@ -662,7 +694,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('unlock')->willReturn('');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
@@ -675,7 +707,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->expects($this->once())->method('refresh')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-1']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 	}
@@ -684,7 +716,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 
 		$controller = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => '']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 	}
@@ -694,7 +726,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('refresh')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-2']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
@@ -707,7 +739,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
 
 		$controller = $this->controller(['X-WOPI-Override' => 'GET_LOCK']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
@@ -718,7 +750,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'GET_LOCK']);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
@@ -745,7 +777,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Override' => 'RENAME_FILE',
 			'X-WOPI-RequestedName' => 'Renamed',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame('Renamed.docx', $response->getData()['Name']);
@@ -761,7 +793,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Override' => 'RENAME_FILE',
 			'X-WOPI-RequestedName' => 'Renamed',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
@@ -773,7 +805,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Override' => 'RENAME_FILE',
 			'X-WOPI-RequestedName' => '',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 	}
@@ -786,7 +818,7 @@ final class WopiControllerLockTest extends TestCase {
 				'X-WOPI-Override' => 'RENAME_FILE',
 				'X-WOPI-RequestedName' => $maliciousName,
 			]);
-			$response = $controller->executeOperation(82, 'tok123');
+			$response = $controller->executeOperation(82);
 
 			$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus(), "should reject: $maliciousName");
 			$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
@@ -806,7 +838,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Override' => 'RENAME_FILE',
 			'X-WOPI-RequestedName' => '..\\..\\evil',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
@@ -828,7 +860,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Override' => 'RENAME_FILE',
 			'X-WOPI-RequestedName' => 'Renamed',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
 		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
@@ -843,7 +875,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-RequestedName' => 'Renamed',
 			'X-WOPI-Lock' => 'lock-2',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
@@ -859,7 +891,7 @@ final class WopiControllerLockTest extends TestCase {
 			'X-WOPI-Override' => 'RENAME_FILE',
 			'X-WOPI-RequestedName' => 'Renamed',
 		]);
-		$response = $controller->executeOperation(82, 'tok123');
+		$response = $controller->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
 	}

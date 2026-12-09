@@ -5,6 +5,7 @@ import { generateUrl } from '@nextcloud/router'
 interface EditorData {
 	editorUrl: string
 	accessTokenTtl: number
+	accessHeader?: boolean
 	postMessageOrigin: string
 	fileName: string
 }
@@ -30,6 +31,9 @@ const editorUrlObject = new URL(data.editorUrl)
 const accessToken = editorUrlObject.searchParams.get('access_token') ?? ''
 editorUrlObject.searchParams.delete('access_token')
 const editorAction = editorUrlObject.toString()
+// Editors that support it send the token to Nextcloud as this header rather than in
+// every WOPI URL. Keep in sync with WopiController::ACCESS_TOKEN_HEADER.
+const accessHeader = `X-Office-Access-Token: ${accessToken}`
 
 function handleMessage(event: MessageEvent): void {
 	// Reject messages from any origin other than the editor server.
@@ -83,7 +87,16 @@ onUnmounted(() => {
 			:target="iframeName"
 			method="post"
 			hidden>
-			<input type="hidden" name="access_token" :value="accessToken">
+			<input
+				v-if="data.accessHeader"
+				type="hidden"
+				name="access_header"
+				:value="accessHeader">
+			<input
+				v-else
+				type="hidden"
+				name="access_token"
+				:value="accessToken">
 			<input type="hidden" name="access_token_ttl" :value="data.accessTokenTtl">
 		</form>
 		<iframe
