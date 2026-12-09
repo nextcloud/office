@@ -19,6 +19,13 @@ use OCP\IRequest;
  * @psalm-suppress UnusedClass
  */
 final class PageController extends Controller {
+	/**
+	 * Any path under the app serves the overview, except the app's own GET routes. The server
+	 * matches routes in the order it reads lib/Controller from disk, so a catch-all that also
+	 * matched them would answer their requests on some filesystems.
+	 */
+	private const string OVERVIEW_PATH = '(?!(?:open|settings|wopi)(?:/|$)).*';
+
 	public function __construct(
 		string $appName,
 		IRequest $request,
@@ -32,7 +39,7 @@ final class PageController extends Controller {
 	#[NoAdminRequired]
 	#[OpenAPI(OpenAPI::SCOPE_IGNORE)]
 	#[FrontpageRoute(verb: 'GET', url: '/')]
-	#[FrontpageRoute(verb: 'GET', url: '/{path}', requirements: ['path' => '.*'], defaults: ['path' => ''], postfix: 'path')]
+	#[FrontpageRoute(verb: 'GET', url: '/{path}', requirements: ['path' => self::OVERVIEW_PATH], defaults: ['path' => ''], postfix: 'path')]
 	public function index(): TemplateResponse {
 		// The category a creator belongs to, its id and its label are decided
 		// server-side; the frontend joins these onto the creators it gets from
