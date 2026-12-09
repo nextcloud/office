@@ -70,8 +70,14 @@ class WopiLockMapper extends QBMapper {
 			return null;
 		}
 
-		// No lock row, or another lock holds the file: the unique index on fileid lets only one
-		// insert through, and a request that loses is refused rather than overwriting the winner.
+		// Refused without trying the insert, which would fail and log a database error.
+		$holder = $this->currentLockId($fileId);
+		if ($holder !== '') {
+			return $holder;
+		}
+
+		// No lock row: the unique index on fileid lets only one insert through, and a request
+		// that loses the race is refused rather than overwriting the winner.
 		$lock = new WopiLock();
 		$lock->setFileid($fileId);
 		$lock->setLockId($lockId);

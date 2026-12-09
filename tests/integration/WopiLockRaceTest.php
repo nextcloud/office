@@ -36,8 +36,8 @@ use Psr\Log\LoggerInterface;
 /**
  * Two lock requests for one file arriving at the same moment, each at its own web server, with
  * one shared database. Reproduced on one server and without timing: request B runs whole, on a
- * second database connection, right after request A's first query on the lock table, and then A
- * carries on. The outcome must be one a single server could give with the requests one after
+ * second database connection, right after one of request A's queries on the lock table, and then
+ * A carries on. The outcome must be one a single server could give with the requests one after
  * the other.
  */
 final class WopiLockRaceTest extends IntegrationTestCase {
@@ -57,16 +57,21 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		parent::tearDown();
 	}
 
-	/** @return array<string, array{bool}> */
+	/**
+	 * The starting lock row, and after how many of A's queries B runs.
+	 *
+	 * @return array<string, array{bool, int}>
+	 */
 	public static function startingStates(): array {
 		return [
-			'no lock on the file' => [false],
-			'an expired lock on the file' => [true],
+			'no lock on the file' => [false, 1],
+			'an expired lock on the file' => [true, 1],
+			'no lock on the file, B after two of A\'s queries' => [false, 2],
 		];
 	}
 
 	#[DataProvider('startingStates')]
-	public function testTwoEditorsLockingAtOnceHaveOneWinner(bool $expiredLock): void {
+	public function testTwoEditorsLockingAtOnceHaveOneWinner(bool $expiredLock, int $afterQueries): void {
 		$fileId = $this->newFile();
 		if ($expiredLock) {
 			$this->insertLock($fileId, 'abandoned-lock', time() - 60);
@@ -76,6 +81,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			$fileId,
 			['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-a'],
 			['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'],
+			$afterQueries,
 		);
 
 		$statuses = [$responseA->getStatus(), $responseB->getStatus()];
@@ -121,13 +127,14 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	}
 
 	/**
-	 * Send request A with request B run inside it, as described on the class, each with its own token.
+	 * Send request A with request B run inside it, after A's first query on the lock table or
+	 * after $afterQueries of them, each request with its own token.
 	 *
 	 * @param array<string, string> $headersA
 	 * @param array<string, string> $headersB
 	 * @return array{Response, Response}
 	 */
-	private function interleave(int $fileId, array $headersA, array $headersB): array {
+	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1): array {
 		$file = static::$userFolder->getFirstNodeById($fileId);
 		$this->assertInstanceOf(\OCP\Files\File::class, $file);
 		$tokenA = $this->generateToken($file)->getToken();
@@ -137,7 +144,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB): void {
 			$responseB = $this->send($this->newConnection(), $fileId, $tokenB, $headersB);
 		};
-		$responseA = $this->send($this->appConnectionThen($sendB), $fileId, $tokenA, $headersA);
+		$responseA = $this->send($this->appConnectionThen($sendB, $afterQueries), $fileId, $tokenA, $headersA);
 
 		$this->assertInstanceOf(Response::class, $responseB, "request B didn't run: request A made no query on the lock table");
 		return [$responseA, $responseB];
@@ -170,18 +177,22 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	}
 
 	/**
-	 * The app's connection, running $between once, right after the first query made through it
-	 * (a read's rows are fetched first, so nothing is left open while $between runs).
+	 * The app's connection, running $between once, right after the $afterQueries-th query made
+	 * through it (a read's rows are fetched first, so nothing is left open while $between runs).
 	 */
-	private function appConnectionThen(callable $between): IDBConnection {
+	private function appConnectionThen(callable $between, int $afterQueries): IDBConnection {
 		$app = Server::get(IDBConnection::class);
 		$this->assertInstanceOf(ConnectionAdapter::class, $app);
 
-		return new class($app->getInner(), $between) extends ConnectionAdapter {
+		return new class($app->getInner(), $between, $afterQueries) extends ConnectionAdapter {
 			/** @var callable|null */
 			private $between;
 
-			public function __construct(Connection $inner, callable $between) {
+			public function __construct(
+				Connection $inner,
+				callable $between,
+				private int $queriesLeft,
+			) {
 				parent::__construct($inner);
 				$this->between = $between;
 			}
@@ -207,6 +218,9 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			}
 
 			private function runBetween(): void {
+				if (--$this->queriesLeft > 0) {
+					return;
+				}
 				$between = $this->between;
 				$this->between = null;
 				if ($between !== null) {
