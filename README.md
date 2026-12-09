@@ -96,6 +96,17 @@ them back when phpunit exits; an interrupted run (Ctrl-C) leaves them changed. W
 `overwritehost` or `overwriteprotocol` set, `OFFICE_TEST_BASE_URL` must match them, or
 the signed WOPI requests get 403.
 
+`tests/validator/run.sh` runs Microsoft's
+[WOPI validator](https://github.com/microsoft/wopi-validator-core) against the WOPI
+endpoints, with the same environment as the integration runner plus `OFFICE_APP_DIR`
+(the app inside `OFFICE_IT_CONTAINER`, default `/var/www/html/apps-extra/office`).
+It needs Docker and an instance without an editor server, as the validator sends no
+valid proof. CI fails when a test fails that isn't in `tests/validator/known-failures.txt`,
+or when a listed test no longer fails. It also lists the skipped tests per
+CheckFileInfo property the app doesn't advertise: the backlog of WOPI features it
+doesn't offer. Extra arguments go to the validator, e.g.
+`tests/validator/run.sh -n CheckFileWithInvalidAccessToken` runs one test without comparing.
+
 ### 5. Committing changes
 
 Commit **source only** (`src/`, `lib/`, …) — do **not** commit the built
