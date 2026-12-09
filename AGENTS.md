@@ -132,10 +132,13 @@ line above the token is not a safety net.
 
 Give each responsibility its own unit. If you can name what a block of markup or
 logic *does* — validates a filename, formats a timestamp, renders a share row —
-that name is the component or function it should become, at one call site or
-five. Prefer small units with explicit inputs (props, arguments) over logic
-inline in a large `<script setup>`; see `src/utils/` and `src/components/` for
-the shape this repo already uses.
+that name is the component, composable or function it should become, at one
+call site or five. Prefer small units with explicit inputs (props, arguments)
+over logic inline in a large `<script setup>`. Markup you can name becomes a
+component in `src/components/`; reactive state, and the watchers, listeners and
+lifecycle hooks that serve it, becomes a composable in `src/composables/`
+(`useScrollArrows` is the pattern: one concern, its own spec); pure functions
+go in `src/utils/`.
 
 Two things follow:
 
