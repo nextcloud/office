@@ -105,18 +105,25 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 
 ## Architecture
 
+The overview page, from request to view:
+
 ```
 /apps/office
-└── PageController::index()       Renders the SPA shell
-    └── App.vue
-        └── OfficeOverview.vue    Rendering states + wiring (the "launchpad")
-            ├── TemplateSection.vue   Template picker, scrollable card list
-            ├── FileCard.vue          Grid-view file card
-            ├── officeFiles.ts        WebDAV file listing via @nextcloud/files
-            ├── templates.ts          Template discovery and file creation
-            ├── config.ts             User preference persistence (grid/list view)
-            └── utils/
-                ├── fileFilters.ts     Mine/shared/all + search + sort (pure)
-                ├── fileCategories.ts  Mime → category mapping (pure)
-                └── validateFilename.ts
+└── PageController::index()            Renders the SPA shell
+    └── main.ts                        Mounts App.vue and installs router.ts
+        └── views/OfficeOverview.vue   Rendering states + wiring (the "launchpad")
 ```
+
+Code under `src/` is split by the kind of unit, each with its spec next to it
+(`*.spec.ts`):
+
+| Folder | Holds | Example |
+| --- | --- | --- |
+| `views/` | Pages the router shows | `OfficeOverview.vue` |
+| `components/` | Markup with a name of its own | `FileCard.vue` |
+| `composables/` | Reactive state, with the watchers, listeners and lifecycle hooks that serve it, built on `@vueuse/core` where it fits | `useScrollArrows.ts` |
+| `services/` | Calls to the server, and stored preferences | `officeFiles.ts` |
+| `utils/` | Functions with no reactivity and no server calls | `fileFilters.ts` |
+
+"Separate concerns by default" in `AGENTS.md` says how to split a component
+that grows.
