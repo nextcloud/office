@@ -105,23 +105,25 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 
 ## Architecture
 
+The overview page, from request to view:
+
 ```
 /apps/office
 └── PageController::index()            Renders the SPA shell
-    └── App.vue → router.ts
+    └── main.ts                        Mounts App.vue and installs router.ts
         └── views/OfficeOverview.vue   Rendering states + wiring (the "launchpad")
 ```
 
 Code under `src/` is split by the kind of unit, each with its spec next to it
 (`*.spec.ts`):
 
-| Folder | Holds | In this app |
+| Folder | Holds | Example |
 | --- | --- | --- |
-| `components/` | Markup with a name of its own | `TemplateSection.vue` (template picker), `FileCard.vue` (grid card), `FilePreview.vue`, `ShareIndicator.vue` |
-| `composables/` | Reactive state, with the watchers, listeners and lifecycle hooks that serve it | `useScrollArrows.ts` (whether the template list can scroll, and the arrow actions) |
-| `services/` | Server calls and stored preferences | `officeFiles.ts` (WebDAV listing), `templates.ts` (discovery and creation), `config.ts` (grid or list view) |
-| `utils/` | Pure functions | `fileFilters.ts`, `fileCategories.ts`, `fileSharing.ts`, `creatorTheme.ts`, `validateFilename.ts` |
+| `views/` | Pages the router shows | `OfficeOverview.vue` |
+| `components/` | Markup with a name of its own | `FileCard.vue` |
+| `composables/` | Reactive state, with the watchers, listeners and lifecycle hooks that serve it, built on `@vueuse/core` where it fits | `useScrollArrows.ts` |
+| `services/` | Calls to the server, and stored preferences | `officeFiles.ts` |
+| `utils/` | Functions with no reactivity and no server calls | `fileFilters.ts` |
 
-When a component grows, split it along these lines: named markup into a
-component, state and its side effects into a composable, pure logic into a
-util.
+"Separate concerns by default" in `AGENTS.md` says how to split a component
+that grows.
