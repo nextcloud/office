@@ -3,6 +3,7 @@ OC.L10N.register(
     {
     "Documents" : "Dokumenti",
     "Shared" : "Deljeno",
+    "Shared by {owner}" : "Podelio {owner}",
     "Search" : "Traži",
     "Loading" : "Učitavam",
     "All" : "Sve",
