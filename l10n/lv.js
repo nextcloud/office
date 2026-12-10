@@ -3,6 +3,7 @@ OC.L10N.register(
     {
     "Office" : "Birojs",
     "Shared" : "Koplietots",
+    "Shared by {owner}" : "Koplietoja {owner}",
     "Create new" : "Izveidot jaunu",
     "Search {category}" : "Meklēt {category}",
     "Search" : "Meklēt",
