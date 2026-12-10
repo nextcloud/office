@@ -43,8 +43,8 @@ An agent never writes `Signed-off-by` — only a human can certify the DCO. Use
 `git commit -s` so git supplies your identity from your own config instead of
 guessing it.
 
-A new unit lands with its `.spec.ts` sibling in the same commit —
-`src/utils/` and `src/components/` pair each unit with one; follow that.
+A new unit lands with its `.spec.ts` sibling in the same commit — every unit
+under `src/` has one; follow that.
 
 Changing what an existing function returns or accepts isn't done until every
 `.spec.ts` that mocks or asserts on it reflects the new shape — `grep` the
@@ -106,7 +106,10 @@ Preference order, before writing new logic of any kind:
    isn't.
 3. An existing `@nextcloud/vue` component or design token, for UI
    specifically.
-4. An existing pattern in `src/`.
+4. A `@vueuse/core` composable for browser state and events (scroll, element
+   size, event listeners). It removes what it registers when the component
+   unmounts.
+5. An existing pattern in `src/`.
 
 If the closest match is a partial fit — right shape, wrong semantics, or
 costs more to bend into place than it saves — that's grounds to write it
@@ -134,11 +137,16 @@ Give each responsibility its own unit. If you can name what a block of markup or
 logic *does* — validates a filename, formats a timestamp, renders a share row —
 that name is the component, composable or function it should become, at one
 call site or five. Prefer small units with explicit inputs (props, arguments)
-over logic inline in a large `<script setup>`. Markup you can name becomes a
-component in `src/components/`; reactive state, and the watchers, listeners and
-lifecycle hooks that serve it, becomes a composable in `src/composables/`
-(`useScrollArrows` is the pattern: one concern, its own spec); pure functions
-go in `src/utils/`.
+over logic inline in a large `<script setup>`. Each kind of unit has its
+folder under `src/`:
+
+- markup you can name is a component in `src/components/`;
+- reactive state, and the watchers, listeners and lifecycle hooks that serve
+  it, is a composable in `src/composables/` (`useScrollArrows` is the pattern:
+  one concern, built on `@vueuse/core`, with its own spec);
+- calls to the server are in `src/services/`;
+- functions with no reactivity and no server calls are in `src/utils/`;
+- a page the router shows is a view in `src/views/`.
 
 Two things follow:
 
@@ -179,7 +187,9 @@ so check the list above by hand before the PR.
 - No unbounded reads: cap or paginate anything that grows with a user's file
   count, in queries and in rendered rows.
 - Release what you register: listeners, timers, and observers added in a
-  component are removed in `onUnmounted` — see `TemplateSection.vue`.
+  component or composable are removed when it unmounts. A `@vueuse/core`
+  composable does that for you (see `useScrollArrows`); anything registered by
+  hand is removed in `onUnmounted`.
 - Stream file contents; never read a whole document into memory — office
   files have no upper size.
 - A new dependency pays its way in bundle size and upkeep: check what an
