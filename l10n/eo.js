@@ -4,6 +4,7 @@ OC.L10N.register(
     "Documents" : "Dokumentoj",
     "Office" : "Oficejo",
     "Shared" : "Kunhavigita",
+    "Shared by {owner}" : "Kunhavigita de {owner}",
     "Create new" : "Krei nove",
     "Search {category}" : "Serĉi {category}",
     "Search" : "Serĉi",
