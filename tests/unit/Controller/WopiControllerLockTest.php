@@ -17,16 +17,21 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\Constants;
+use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
 use OCP\Files\Storage\IStorage;
+use OCP\IAppConfig;
 use OCP\IRequest;
+use OCP\IUser;
 use OCP\IUserManager;
+use OCP\IUserSession;
 use OCP\Share\IManager as IShareManager;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -43,6 +48,11 @@ final class WopiControllerLockTest extends TestCase {
 	/** @var list<File> What the editor's user folder returns for the token's file id. */
 	private array $userFolderNodes = [];
 	private ?string $lookedUpUid = null;
+	private WopiUserScope $userScope;
+	/** @var list<string> The acting user being set and the editor's folder being looked up, in order. */
+	private array $scopeEvents = [];
+	/** @var list<string> Accounts the user scope finds; any other uid is a deleted account. */
+	private array $existingUids = ['admin', 'alice', 'bob'];
 
 	protected function setUp(): void {
 		$this->rootFolder = $this->createMock(IRootFolder::class);
@@ -59,8 +69,24 @@ final class WopiControllerLockTest extends TestCase {
 		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => $id === 82 ? $this->userFolderNodes : []);
 		$this->rootFolder->method('getUserFolder')->willReturnCallback(function (string $uid) use ($userFolder): Folder {
 			$this->lookedUpUid = $uid;
+			$this->scopeEvents[] = 'folder:' . $uid;
 			return $userFolder;
 		});
+
+		$scopeUsers = $this->createMock(IUserManager::class);
+		$scopeUsers->method('get')->willReturnCallback(function (string $uid): ?IUser {
+			if (!in_array($uid, $this->existingUids, true)) {
+				return null;
+			}
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+			return $user;
+		});
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('setVolatileActiveUser')->willReturnCallback(function (?IUser $user): void {
+			$this->scopeEvents[] = 'actAs:' . ($user?->getUID() ?? 'none');
+		});
+		$this->userScope = new WopiUserScope($userSession, $scopeUsers, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -87,6 +113,7 @@ final class WopiControllerLockTest extends TestCase {
 			$this->userManager,
 			$this->lockManager,
 			$this->logger,
+			$this->userScope,
 		);
 	}
 
@@ -271,7 +298,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: false);
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $name === 'X-WOPI-Lock' ? 'eo-lock' : '');
-		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger) extends WopiController {
+		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -285,6 +312,86 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: true);
 
 		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+	}
+
+	// --- acting user for writes ---
+
+	public function testPutFileRunsAsTheEditorBeforeResolvingTheFile(): void {
+		$this->lockedFileForPut(expectWrite: true);
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+	}
+
+	public function testRenameRunsAsTheEditorBeforeResolvingTheFile(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$file = $this->fileForRename('Original.docx');
+		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
+		$parent = $this->createMock(Folder::class);
+		$parent->method('get')->willThrowException(new NotFoundException());
+		$parent->method('getPath')->willReturn('/admin/files');
+		$file->method('getParent')->willReturn($parent);
+		$this->mockFileLookup($file);
+
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+	}
+
+	public function testLinkSessionWriteRunsWithoutActingUser(): void {
+		$this->linkSession('bob');
+		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE));
+		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'eo-lock'])->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame([], $this->scopeEvents);
+	}
+
+	public function testDeletedEditorEndsPutFileBeforeTheFileIsResolved(): void {
+		$this->existingUids = [];
+		$this->lockedFileForPut(expectWrite: false);
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->putFile([])->getStatus());
+		$this->assertSame([], $this->scopeEvents);
+	}
+
+	// --- acting user for reads ---
+
+	public function testCheckFileInfoRunsAsTheEditorBeforeResolvingTheFile(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->mockFileLookup($this->sharedFile());
+
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+	}
+
+	public function testGetFileRunsAsTheEditorBeforeResolvingTheFile(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->mockFileLookup($this->sharedFile());
+
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->getFile(82, 'tok123')->getStatus());
+		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+	}
+
+	public function testLinkSessionReadRunsWithoutActingUser(): void {
+		$this->linkSession('bob');
+		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
+
+		$this->assertSame(Http::STATUS_OK, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame([], $this->scopeEvents);
+	}
+
+	public function testDeletedEditorEndsCheckFileInfoBeforeTheFileIsResolved(): void {
+		$this->existingUids = [];
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->mockFileLookup($this->sharedFile());
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->controller([])->checkFileInfo(82, 'tok123')->getStatus());
+		$this->assertSame([], $this->scopeEvents);
 	}
 
 	// --- Share-link sessions: access follows the live share ---
