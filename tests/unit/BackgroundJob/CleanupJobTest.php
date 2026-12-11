@@ -50,7 +50,7 @@ final class CleanupJobTest extends TestCase {
 		$this->wopiMapper->method('getExpiredTokenIds')->willReturn([]);
 		$lockMapper = $this->createMock(WopiLockMapper::class);
 		$lockMapper->method('getExpiredLockIds')->willReturnOnConsecutiveCalls([7, 8], [9], []);
-		$lockMapper->expects($this->exactly(2))->method('deleteByIds');
+		$lockMapper->expects($this->exactly(2))->method('deleteExpiredByIds');
 		$this->wopiLockMapper = $lockMapper;
 
 		$this->runJob();

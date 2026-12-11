@@ -141,15 +141,6 @@ final class WopiControllerLockTest extends TestCase {
 		return $lock;
 	}
 
-	private function expiredLock(string $lockId): WopiLock {
-		$lock = new WopiLock();
-		$lock->setFileid(82);
-		$lock->setLockId($lockId);
-		$lock->setExpiry(time() - 100);
-
-		return $lock;
-	}
-
 	private function fileForRename(string $name): File&MockObject {
 		$file = $this->createMock(File::class);
 		$file->method('getName')->willReturn($name);
@@ -559,7 +550,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testLockEmptyIdReturns400(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$this->wopiLockMapper->expects($this->never())->method('lock');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => '']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -569,19 +560,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testLockFreshReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
-		$this->wopiLockMapper->expects($this->once())->method('upsertLock')->with(82, 'lock-1');
-
-		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1']);
-		$response = $controller->executeOperation(82, 'tok123');
-
-		$this->assertSame(Http::STATUS_OK, $response->getStatus());
-	}
-
-	public function testLockSameIdIsIdempotent(): void {
-		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
-		$this->wopiLockMapper->expects($this->once())->method('upsertLock')->with(82, 'lock-1');
+		$this->wopiLockMapper->expects($this->once())->method('lock')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -591,7 +570,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testLockDifferentIdReturns409WithBothHeaders(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
+		$this->wopiLockMapper->method('lock')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-2']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -603,8 +582,8 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockAndRelockValidReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('old-lock'));
-		$this->wopiLockMapper->expects($this->once())->method('upsertLock')->with(82, 'new-lock');
+		$this->wopiLockMapper->expects($this->once())->method('relock')->with(82, 'old-lock', 'new-lock')->willReturn(null);
+		$this->wopiLockMapper->expects($this->never())->method('lock');
 
 		$controller = $this->controller([
 			'X-WOPI-Override' => 'LOCK',
@@ -618,7 +597,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockAndRelockWrongOldReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('old-lock'));
+		$this->wopiLockMapper->method('relock')->with(82, 'wrong-old-lock', 'new-lock')->willReturn('old-lock');
 
 		$controller = $this->controller([
 			'X-WOPI-Override' => 'LOCK',
@@ -633,7 +612,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockAndRelockWithNoExistingLockReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$this->wopiLockMapper->method('relock')->willReturn('');
 
 		$controller = $this->controller([
 			'X-WOPI-Override' => 'LOCK',
@@ -646,24 +625,11 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
 	}
 
-	public function testExpiredExistingLockTreatedAsAbsentOnLock(): void {
-		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->expiredLock('stale-lock'));
-		$this->wopiLockMapper->expects($this->once())->method('upsertLock')->with(82, 'fresh-lock');
-
-		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'fresh-lock']);
-		$response = $controller->executeOperation(82, 'tok123');
-
-		$this->assertSame(Http::STATUS_OK, $response->getStatus());
-	}
-
 	// --- UNLOCK ---
 
 	public function testUnlockOkReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$lock = $this->lock('lock-1');
-		$this->wopiLockMapper->method('findByFileId')->willReturn($lock);
-		$this->wopiLockMapper->expects($this->once())->method('delete')->with($lock);
+		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -682,7 +648,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockWrongIdReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
+		$this->wopiLockMapper->method('unlock')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-2']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -693,7 +659,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockWithNoExistingLockReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$this->wopiLockMapper->method('unlock')->willReturn('');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -706,8 +672,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testRefreshLockOkReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
-		$this->wopiLockMapper->expects($this->once())->method('upsertLock')->with(82, 'lock-1');
+		$this->wopiLockMapper->expects($this->once())->method('refresh')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-1']);
 		$response = $controller->executeOperation(82, 'tok123');
@@ -726,12 +691,13 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testRefreshLockMismatchReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
+		$this->wopiLockMapper->method('refresh')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-2']);
 		$response = $controller->executeOperation(82, 'tok123');
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
 	}
 
 	// --- GET_LOCK ---

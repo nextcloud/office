@@ -55,7 +55,7 @@ class CleanupJobTest extends IntegrationTestCase {
 	public function testCleanupJobPurgesExpiredLock(): void {
 		$file = $this->createTestFile('cleanup-lock.docx');
 		$wopiLockMapper = Server::get(WopiLockMapper::class);
-		$wopiLockMapper->upsertLock($file->getId(), 'expiring-lock');
+		$this->assertNull($wopiLockMapper->lock($file->getId(), 'expiring-lock'));
 		$lock = $wopiLockMapper->findByFileId($file->getId());
 		$this->assertNotNull($lock);
 		$lock->setExpiry(time() - 60);
@@ -71,7 +71,7 @@ class CleanupJobTest extends IntegrationTestCase {
 		$wopiMapper = Server::get(WopiMapper::class);
 		$wopiLockMapper = Server::get(WopiLockMapper::class);
 		$wopi = $this->generateToken($file);
-		$wopiLockMapper->upsertLock($file->getId(), 'still-active');
+		$this->assertNull($wopiLockMapper->lock($file->getId(), 'still-active'));
 
 		$this->runCleanupJob();
 
