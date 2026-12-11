@@ -25,6 +25,7 @@ use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\IResult;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\Files\IFilenameValidator;
 use OCP\Files\Lock\ILockManager;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -165,6 +166,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(ILockManager::class),
 			Server::get(LoggerInterface::class),
 			Server::get(WopiUserScope::class),
+			Server::get(IFilenameValidator::class),
 		);
 
 		return $controller->executeOperation($fileId, $token);
