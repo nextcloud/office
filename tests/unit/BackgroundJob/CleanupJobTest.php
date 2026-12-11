@@ -38,6 +38,10 @@ final class CleanupJobTest extends TestCase {
 		return new CleanupJob($this->time, $this->wopiMapper, $this->wopiLockMapper);
 	}
 
+	public function testRunsInTheQuietHours(): void {
+		$this->assertFalse($this->job()->isTimeSensitive());
+	}
+
 	public function testDeletesExpiredTokensUntilNoneAreLeft(): void {
 		$this->wopiMapper->method('getExpiredTokenIds')
 			->willReturnOnConsecutiveCalls(range(1, 500), range(501, 1000), [1001], []);

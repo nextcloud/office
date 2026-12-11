@@ -29,6 +29,8 @@ final class CleanupJob extends TimedJob {
 	) {
 		parent::__construct($time);
 		$this->setInterval(3600); // run hourly
+		// Housekeeping: a run may take its whole time budget, so it can wait for a quiet hour.
+		$this->setTimeSensitivity(self::TIME_INSENSITIVE);
 	}
 
 	#[\Override]
