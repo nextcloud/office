@@ -19,6 +19,7 @@ use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -163,6 +164,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(IUserManager::class),
 			Server::get(ILockManager::class),
 			Server::get(LoggerInterface::class),
+			Server::get(WopiUserScope::class),
 		);
 
 		return $controller->executeOperation($fileId, $token);
