@@ -39,7 +39,7 @@ class DiscoveryService {
 	// rereading discovery for it is allowed once per period, so forged proofs can't turn every
 	// WOPI request into a discovery fetch. One request claims each period.
 	private const string PROOF_REFRESH_CLAIM = 'proof_keys_refresh';
-	private const int PROOF_REFRESH_PERIOD = 300;
+	private const int PROOF_REFRESH_PERIOD = 60;
 
 	public function __construct(
 		private IClientService $clientService,

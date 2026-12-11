@@ -601,7 +601,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->cache->expects($this->once())->method('remove')->with('discovery');
 
 		$this->assertSame('TmV3', $this->service->refreshProofKeys()?->modulus);
-		$this->now += 60;
+		$this->now += 59;
 		$this->service->refreshProofKeys();
 	}
 
@@ -610,7 +610,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->cache->expects($this->exactly(2))->method('remove')->with('discovery');
 
 		$this->service->refreshProofKeys();
-		$this->now += 300;
+		$this->now += 60;
 		$this->service->refreshProofKeys();
 	}
 
