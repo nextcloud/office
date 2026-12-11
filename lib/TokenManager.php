@@ -11,6 +11,7 @@ namespace OCA\Office;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Service\PreferredFileNode;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\BeforeNodeReadEvent;
 use OCP\Files\File;
@@ -41,7 +42,7 @@ class TokenManager {
 	public function generateToken(int $fileId): Wopi {
 		$nodes = $this->rootFolder->getUserFolder((string)$this->userId)->getById($fileId);
 
-		$file = $this->pathToOpen($nodes);
+		$file = PreferredFileNode::among($nodes);
 		if ($file === null) {
 			throw new NotPermittedException();
 		}
@@ -67,28 +68,6 @@ class TokenManager {
 			hideDownload: $hideDownload,
 			serverHost: $serverHost,
 		);
-	}
-
-	/**
-	 * The path a user opens the file through: the first one they can write to, else the first
-	 * they can read. The same file can reach a user along several paths with different rights,
-	 * and the token may write if any of them may. WopiAccessResolver also prefers a writable
-	 * path, but doesn't check readability.
-	 *
-	 * @param Node[] $nodes
-	 */
-	private function pathToOpen(array $nodes): ?File {
-		$readable = array_values(array_filter(
-			$nodes,
-			static fn (Node $node): bool => $node instanceof File && $node->isReadable(),
-		));
-		foreach ($readable as $node) {
-			if ($node->isUpdateable()) {
-				return $node;
-			}
-		}
-
-		return $readable[0] ?? null;
 	}
 
 	/**
