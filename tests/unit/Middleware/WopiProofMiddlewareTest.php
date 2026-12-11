@@ -11,6 +11,10 @@ namespace OCA\Office\Tests\Unit\Middleware;
 
 use OCA\Office\Controller\SettingsController;
 use OCA\Office\Controller\WopiController;
+use OCA\Office\Db\Wopi;
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Exception\ExpiredTokenException;
+use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
@@ -43,6 +47,9 @@ final class WopiProofMiddlewareTest extends TestCase {
 	private ?WopiProofKeys $keys;
 	private int $now = 1793016000 + 60;
 	private DiscoveryService&MockObject $discoveryService;
+	private WopiMapper&MockObject $wopiMapper;
+	/** @var 'valid'|'unknown'|'expired' */
+	private string $token = 'valid';
 	private LoggerInterface&MockObject $logger;
 	private WopiProofMiddleware $middleware;
 
@@ -78,8 +85,15 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 
+		$this->wopiMapper = $this->createMock(WopiMapper::class);
+		$this->wopiMapper->method('getWopiForToken')->willReturnCallback(fn (string $token): Wopi => match ($this->token) {
+			'valid' => new Wopi(),
+			'unknown' => throw new UnknownTokenException('Could not find token.'),
+			'expired' => throw new ExpiredTokenException('Provided token is expired.'),
+		});
+
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()));
+		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), $this->wopiMapper);
 	}
 
 	private function wopiController(): WopiController {
@@ -174,6 +188,70 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->headers['X-WOPI-ProofOld'] = '';
 		$keys = $this->keys;
 		$this->discoveryService->method('refreshProofKeys')->willReturn($keys);
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	public function testACorrectlySignedRequestDoesNotLookUpTheToken(): void {
+		$this->wopiMapper->expects($this->never())->method('getWopiForToken');
+
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	/** @return array<string, array{string}> */
+	public static function invalidTokens(): array {
+		return [
+			'unknown token' => ['unknown'],
+			'expired token' => ['expired'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
+	public function testAFailedProofWithAnInvalidTokenIsRejectedWithoutRereadingTheKeys(string $token): void {
+		$this->token = $token;
+		$this->headers['X-WOPI-Proof'] = $this->fixture['proofOtherKey'];
+		$this->headers['X-WOPI-ProofOld'] = $this->fixture['proofOtherKey'];
+		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
+	public function testAProofWithoutKnownKeysAndAnInvalidTokenDoesNotRereadTheKeys(string $token): void {
+		$this->token = $token;
+		$this->keys = null;
+		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+
+		// Let through to the controller, which refuses the token.
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	/**
+	 * The editor's new key signs, and the same signature arrives as both the current and the
+	 * old proof; discovery then publishes the new key as both current and old.
+	 */
+	private function keyChangedWithOneSignature(): WopiProofKeys {
+		$d = $this->fixture['discovery'];
+		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
+		$this->headers['X-WOPI-ProofOld'] = $this->fixture['proofCurrentKey'];
+
+		return new WopiProofKeys($d['modulus'], $d['exponent'], $d['modulus'], $d['exponent']);
+	}
+
+	public function testAcceptsAKeyChangeSignedOnceAfterOneRereadWithAValidToken(): void {
+		$published = $this->keyChangedWithOneSignature();
+		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($published);
+
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
+	public function testRejectsAKeyChangeSignedOnceWithAnInvalidTokenWithoutRereading(string $token): void {
+		$this->token = $token;
+		$this->keyChangedWithOneSignature();
+		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
 
 		$this->expectException(WopiProofException::class);
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
