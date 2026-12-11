@@ -16,6 +16,7 @@ use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Service\WopiAccess;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -49,6 +50,7 @@ class WopiController extends Controller {
 		private IUserManager $userManager,
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
+		private WopiUserScope $userScope,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -67,7 +69,10 @@ class WopiController extends Controller {
 	): JSONResponse {
 		try {
 			$wopi = $this->wopiMapper->getWopiForToken($access_token);
-			$access = $this->accessResolver->resolve($wopi);
+			$access = $this->resolveAccess($wopi);
+			if (!$access instanceof WopiAccess) {
+				return $access;
+			}
 			$file = $access->file;
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
@@ -232,12 +237,9 @@ class WopiController extends Controller {
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 
-		$access = $this->resolveAccess($wopi);
+		$access = $this->resolveWriteAccess($wopi);
 		if (!$access instanceof WopiAccess) {
 			return $access;
-		}
-		if (!$access->canWrite) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 		$file = $access->file;
 
@@ -343,12 +345,9 @@ class WopiController extends Controller {
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 
-		$access = $this->resolveAccess($wopi);
+		$access = $this->resolveWriteAccess($wopi);
 		if (!$access instanceof WopiAccess) {
 			return $access;
-		}
-		if (!$access->canWrite) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
 
 		$override = $this->request->getHeader('X-WOPI-Override');
@@ -518,11 +517,28 @@ class WopiController extends Controller {
 	}
 
 	/**
+	 * Like resolveAccess(), for a request that may write: refused unless the token can
+	 * write. Every write goes through here.
+	 */
+	private function resolveWriteAccess(Wopi $wopi): WopiAccess|JSONResponse {
+		$access = $this->resolveAccess($wopi);
+		if ($access instanceof WopiAccess && !$access->canWrite) {
+			return new JSONResponse([], Http::STATUS_FORBIDDEN);
+		}
+		return $access;
+	}
+
+	/**
 	 * The token's file and current rights, or the response to send when the file
-	 * or the share it was opened through is gone.
+	 * or the share it was opened through is gone. Run as the token's editor, so a
+	 * write is versioned and attributed, and storages that apply per-user rules
+	 * (group folders) apply the editor's to reads too. Every WOPI file access goes
+	 * through here.
 	 */
 	private function resolveAccess(Wopi $wopi): WopiAccess|JSONResponse {
 		try {
+			// Before the file is resolved, so it's resolved as the editor too.
+			$this->userScope->actAsEditor($wopi);
 			return $this->accessResolver->resolve($wopi);
 		} catch (NotFoundException $e) {
 			$this->logger->info($e->getMessage(), ['fileId' => $wopi->getFileid()]);

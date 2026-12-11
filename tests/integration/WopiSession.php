@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use GuzzleHttp\Client;
+use Psr\Http\Message\ResponseInterface;
+
+/**
+ * One editor session on one file, as the fake editor sees it: the WOPI source and access token an
+ * /open page handed the browser, and the WOPI calls the editor makes with them, in the profile's dialect.
+ */
+final class WopiSession {
+	/** @var array<string, mixed>|null */
+	public ?array $checkFileInfo = null;
+	public ?ResponseInterface $last = null;
+	private ?string $lockId = null;
+
+	private function __construct(
+		private Client $http,
+		public readonly EditorProfile $profile,
+		private string $wopiPath,
+		private string $token,
+	) {
+	}
+
+	public static function fromEditorUrl(Client $http, EditorProfile $profile, string $editorUrl): self {
+		parse_str((string)parse_url($editorUrl, PHP_URL_QUERY), $query);
+		$wopiSrc = $query['wopisrc'] ?? null;
+		$token = $query['access_token'] ?? null;
+		if (!is_string($wopiSrc) || !is_string($token)) {
+			throw new \RuntimeException('The editor URL carries no wopisrc or access_token');
+		}
+		// The server's own path, without the host it names: the suite talks to the server on its base URL.
+		return new self($http, $profile, (string)parse_url($wopiSrc, PHP_URL_PATH), $token);
+	}
+
+	public function fileId(): string {
+		return basename($this->wopiPath);
+	}
+
+	public function checkFileInfo(): ResponseInterface {
+		$this->last = $this->http->get($this->url(''));
+		$this->checkFileInfo = $this->last->getStatusCode() === 200 ? json_decode((string)$this->last->getBody(), true) : null;
+		return $this->last;
+	}
+
+	public function getFile(): ResponseInterface {
+		return $this->last = $this->http->get($this->url('/contents'));
+	}
+
+	public function lock(): ResponseInterface {
+		$this->lockId ??= 'rd-scenario-' . bin2hex(random_bytes(6));
+		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => $this->lockId]]);
+	}
+
+	public function unlock(): ResponseInterface {
+		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => (string)$this->lockId]]);
+	}
+
+	/**
+	 * Save as the editor does: lock (unless told not to), then PutFile with the lock and the timestamp
+	 * header of the profile, set to CheckFileInfo's LastModifiedTime.
+	 */
+	public function putFile(string $content, bool $lockFirst = true): ResponseInterface {
+		if ($lockFirst && $this->lockId === null) {
+			$this->lock();
+		}
+		$headers = ['X-WOPI-Override' => 'PUT'];
+		if ($this->lockId !== null) {
+			$headers['X-WOPI-Lock'] = $this->lockId;
+		}
+		$timestamp = $this->checkFileInfo['LastModifiedTime'] ?? null;
+		if (is_string($timestamp)) {
+			$headers[$this->profile->timestampHeader] = $timestamp;
+		}
+		return $this->last = $this->http->post($this->url('/contents'), ['headers' => $headers, 'body' => $content]);
+	}
+
+	/** Save As: PutRelativeFile with a suggested target, as richdocuments' scenarios send it. */
+	public function putRelative(string $content, string $suggestedTarget): ResponseInterface {
+		return $this->last = $this->http->post($this->url(''), [
+			'headers' => $this->withTimestamp(['X-WOPI-Override' => 'PUT_RELATIVE', 'X-WOPI-SuggestedTarget' => $suggestedTarget]),
+			'body' => $content,
+		]);
+	}
+
+	public function rename(string $requestedName): ResponseInterface {
+		$headers = ['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => $requestedName];
+		if ($this->lockId !== null) {
+			$headers['X-WOPI-Lock'] = $this->lockId;
+		}
+		return $this->last = $this->http->post($this->url(''), ['headers' => $this->withTimestamp($headers)]);
+	}
+
+	/**
+	 * @param array<string, string> $headers
+	 * @return array<string, string>
+	 */
+	private function withTimestamp(array $headers): array {
+		$timestamp = $this->checkFileInfo['LastModifiedTime'] ?? null;
+		if (is_string($timestamp)) {
+			$headers[$this->profile->timestampHeader] = $timestamp;
+		}
+		return $headers;
+	}
+
+	private function url(string $suffix): string {
+		return $this->wopiPath . $suffix . '?access_token=' . urlencode($this->token);
+	}
+}
