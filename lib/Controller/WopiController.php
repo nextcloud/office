@@ -369,29 +369,14 @@ class WopiController extends Controller {
 		}
 
 		$oldLockId = $this->request->getHeader('X-WOPI-OldLock');
-		$existing = $this->wopiLockMapper->findByFileId($fileId);
-
 		if ($oldLockId !== '') {
-			// UnlockAndRelock: verify the old lock first, then replace with new.
-			if ($existing === null || $existing->isExpired() || $existing->getLockId() !== $oldLockId) {
-				$current = ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
-				return $this->lockConflict($current, 'Lock mismatch on UnlockAndRelock');
-			}
-			$this->wopiLockMapper->upsertLock($fileId, $lockId);
-			return $this->lockOkResponse();
+			// UnlockAndRelock
+			$holder = $this->wopiLockMapper->relock($fileId, $oldLockId, $lockId);
+			return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'Lock mismatch on UnlockAndRelock');
 		}
 
-		if ($existing !== null && !$existing->isExpired()) {
-			if ($existing->getLockId() !== $lockId) {
-				return $this->lockConflict($existing->getLockId(), 'File is locked by another client');
-			}
-			// Idempotent re-lock with same ID — refresh the TTL.
-			$this->wopiLockMapper->upsertLock($fileId, $lockId);
-			return $this->lockOkResponse();
-		}
-
-		$this->wopiLockMapper->upsertLock($fileId, $lockId);
-		return $this->lockOkResponse();
+		$holder = $this->wopiLockMapper->lock($fileId, $lockId);
+		return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'File is locked by another client');
 	}
 
 	private function handleUnlock(int $fileId, string $lockId): Http\Response {
@@ -399,15 +384,8 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-Lock is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$existing = $this->wopiLockMapper->findByFileId($fileId);
-
-		if ($existing === null || $existing->isExpired() || $existing->getLockId() !== $lockId) {
-			$current = ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
-			return $this->lockConflict($current, 'Lock mismatch');
-		}
-
-		$this->wopiLockMapper->delete($existing);
-		return $this->lockOkResponse();
+		$holder = $this->wopiLockMapper->unlock($fileId, $lockId);
+		return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'Lock mismatch');
 	}
 
 	private function handleRefreshLock(int $fileId, string $lockId): Http\Response {
@@ -415,15 +393,8 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-Lock is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$existing = $this->wopiLockMapper->findByFileId($fileId);
-
-		if ($existing === null || $existing->isExpired() || $existing->getLockId() !== $lockId) {
-			$current = ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
-			return $this->lockConflict($current, 'Lock mismatch on RefreshLock');
-		}
-
-		$this->wopiLockMapper->upsertLock($fileId, $lockId);
-		return $this->lockOkResponse();
+		$holder = $this->wopiLockMapper->refresh($fileId, $lockId);
+		return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'Lock mismatch on RefreshLock');
 	}
 
 	private function handleGetLock(int $fileId): Http\Response {

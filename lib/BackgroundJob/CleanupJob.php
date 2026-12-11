@@ -43,7 +43,7 @@ final class CleanupJob extends TimedJob {
 			if ($lockIds === []) {
 				break;
 			}
-			$this->wopiLockMapper->deleteByIds($lockIds);
+			$this->wopiLockMapper->deleteExpiredByIds($lockIds);
 		}
 	}
 }
