@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Listener;
+namespace OCA\Office\Tests\Unit\Listener;
 
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Service\CreatorCategoryService;

@@ -15,7 +15,8 @@
 	},
 	"autoload-dev": {
 		"psr-4": {
-			"OCA\\Office\\Tests\\": "tests/"
+			"OCA\\Office\\Tests\\Integration\\": "tests/integration/",
+			"OCA\\Office\\Tests\\Unit\\": "tests/unit/"
 		}
 	},
 	"scripts": {
