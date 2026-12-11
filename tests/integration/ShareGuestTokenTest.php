@@ -30,9 +30,10 @@ use OCP\Constants;
 use OCP\Server;
 use OCP\Share\IManager;
 use OCP\Share\IShare;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class ShareGuestTokenTest extends IntegrationTestCase {
-	private function createLinkShare(\OCP\Files\File $file, int $permissions, ?string $password = null): IShare {
+	private function createLinkShare(\OCP\Files\File $file, int $permissions, ?string $password = null, bool $hideDownload = false): IShare {
 		$shareManager = Server::get(IManager::class);
 		$share = $shareManager->newShare();
 		$share->setNode($file);
@@ -41,6 +42,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		if ($password !== null) {
 			$share->setPassword($password);
 		}
+		$share->setHideDownload($hideDownload);
 		$share->setSharedBy(static::TEST_USER);
 		$share->setShareOwner(static::TEST_USER);
 
@@ -161,6 +163,46 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$this->assertFalse($body['UserCanWrite']);
 		$this->assertTrue($body['HideExportOption']);
 		$this->assertTrue($body['DisablePrint']);
+	}
+
+	/** @return array<string, array{bool}> */
+	public static function hideDownloadSettings(): array {
+		return [
+			'downloads hidden' => [true],
+			'downloads allowed' => [false],
+		];
+	}
+
+	/**
+	 * The editor is told to keep the document's content in it when the link hides downloads:
+	 * no copying out and no print option. The link's own setting decides, not the token's.
+	 */
+	#[DataProvider('hideDownloadSettings')]
+	public function testCheckFileInfoRestrictsCopyAndPrintWhenTheLinkHidesDownloads(bool $hideDownload): void {
+		$file = $this->createTestFile('hide-download-copy.docx', 'content that stays in the editor');
+		$share = $this->createLinkShare($file, Constants::PERMISSION_READ, hideDownload: $hideDownload);
+		$wopi = Server::get(TokenManager::class)->generateGuestToken(
+			fileId: $file->getId(),
+			ownerUid: static::TEST_USER,
+			shareToken: $share->getToken(),
+			editorUid: null,
+			guestName: 'Integration Guest',
+			canWrite: false,
+			hideDownload: false,
+		);
+
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()));
+
+		$this->assertSame(200, $response->getStatusCode());
+		$body = json_decode((string)$response->getBody(), true);
+		foreach (['HideExportOption', 'DisablePrint', 'DisableExport', 'DisableCopy', 'HidePrintOption'] as $flag) {
+			$this->assertSame($hideDownload, $body[$flag] ?? null, $flag);
+		}
+		if ($hideDownload) {
+			$this->assertSame('BlockAll', $body['CopyPasteRestrictions'] ?? null, 'CopyPasteRestrictions');
+		} else {
+			$this->assertArrayNotHasKey('CopyPasteRestrictions', $body);
+		}
 	}
 
 	public function testDeletingTheShareEndsTheGuestsWopiAccess(): void {
