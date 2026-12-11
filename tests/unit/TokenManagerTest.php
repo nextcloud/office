@@ -155,6 +155,40 @@ final class TokenManagerTest extends TestCase {
 		$this->manager()->generateToken(82);
 	}
 
+	public function testGenerateTokenCanWriteWhenALaterPathIsWritable(): void {
+		$this->userFolderReturning($this->fileMock(['updateable' => false]), 'admin', [$this->fileMock(['updateable' => true])]);
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), true, $this->anything(), $this->anything())
+			->willReturn(new Wopi());
+
+		$this->manager()->generateToken(82);
+	}
+
+	public function testGenerateTokenOpensThroughTheWritablePath(): void {
+		$writable = $this->fileMock(['updateable' => true]);
+		$this->userFolderReturning($this->fileMock(['updateable' => false]), 'admin', [$writable]);
+		$this->wopiMapper->method('generateFileToken')->willReturn(new Wopi());
+
+		$this->eventDispatcher->expects($this->once())
+			->method('dispatchTyped')
+			->with($this->callback(static fn (BeforeNodeReadEvent $event): bool => $event->getNode() === $writable));
+
+		$this->manager()->generateToken(82);
+	}
+
+	public function testGenerateTokenSkipsAPathTheUserCannotRead(): void {
+		$this->userFolderReturning($this->fileMock(['readable' => false, 'updateable' => true]), 'admin', [$this->fileMock(['updateable' => false])]);
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), false, $this->anything(), $this->anything())
+			->willReturn(new Wopi());
+
+		$this->manager()->generateToken(82);
+	}
+
 	public function testGenerateTokenFallsBackToUserIdWhenFileHasNoOwner(): void {
 		$this->userFolderReturning($this->fileMock(['owner' => null]));
 

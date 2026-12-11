@@ -39,16 +39,15 @@ class TokenManager {
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
 	public function generateToken(int $fileId): Wopi {
-		$userFolder = $this->rootFolder->getUserFolder((string)$this->userId);
+		$nodes = $this->rootFolder->getUserFolder((string)$this->userId)->getById($fileId);
 
-		$file = $userFolder->getFirstNodeById($fileId);
-
-		if (!$file instanceof File || !$file->isReadable()) {
+		$file = $this->pathToOpen($nodes);
+		if ($file === null) {
 			throw new NotPermittedException();
 		}
 
 		$canWrite = $file->isUpdateable();
-		$hideDownload = $this->isDownloadDisabled($userFolder->getById($fileId));
+		$hideDownload = $this->isDownloadDisabled($nodes);
 
 		$owner = $file->getOwner();
 		$ownerUid = $owner !== null ? $owner->getUID() : (string)$this->userId;
@@ -68,6 +67,28 @@ class TokenManager {
 			hideDownload: $hideDownload,
 			serverHost: $serverHost,
 		);
+	}
+
+	/**
+	 * The path a user opens the file through: the first one they can write to, else the first
+	 * they can read. The same file can reach a user along several paths with different rights,
+	 * and the token may write if any of them may. WopiAccessResolver also prefers a writable
+	 * path, but doesn't check readability.
+	 *
+	 * @param Node[] $nodes
+	 */
+	private function pathToOpen(array $nodes): ?File {
+		$readable = array_values(array_filter(
+			$nodes,
+			static fn (Node $node): bool => $node instanceof File && $node->isReadable(),
+		));
+		foreach ($readable as $node) {
+			if ($node->isUpdateable()) {
+				return $node;
+			}
+		}
+
+		return $readable[0] ?? null;
 	}
 
 	/**
