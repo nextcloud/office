@@ -137,8 +137,6 @@ class WopiController extends Controller {
 			// even for a logged-in visitor.
 			'SupportsRename' => !$isShareSession,
 			'UserCanRename' => !$isShareSession,
-			'EnableInsertRemoteImage' => !$isShareSession,
-			'EnableShare' => !$isShareSession,
 			'HideExportOption' => $hideDownload,
 			'DisablePrint' => $hideDownload,
 			'DisableExport' => $hideDownload,

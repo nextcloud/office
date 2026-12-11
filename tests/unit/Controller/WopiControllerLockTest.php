@@ -359,6 +359,18 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([], $this->scopeEvents);
 	}
 
+	// --- editor actions the editor page can't answer ---
+
+	public function testCheckFileInfoDoesNotOfferImageInsertOrSharingTheEditorPageCannotHandle(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->mockFileLookup($this->sharedFile());
+
+		$data = $this->controller([])->checkFileInfo(82, 'tok123')->getData();
+
+		$this->assertArrayNotHasKey('EnableInsertRemoteImage', $data);
+		$this->assertArrayNotHasKey('EnableShare', $data);
+	}
+
 	// --- acting user for reads ---
 
 	public function testCheckFileInfoRunsAsTheEditorBeforeResolvingTheFile(): void {
@@ -474,7 +486,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertFalse($data['IsAnonymousUser']);
 		$this->assertFalse($data['SupportsRename']);
 		$this->assertFalse($data['UserCanRename']);
-		$this->assertFalse($data['EnableShare']);
+		$this->assertArrayNotHasKey('EnableShare', $data);
 		$this->assertNull($this->lookedUpUid, 'a link session must not resolve through the visitor\'s own folder');
 	}
 
