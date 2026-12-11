@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Service;
+namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Service\CreatorCategoryService;
 use OCP\Files\Template\ITemplateManager;
