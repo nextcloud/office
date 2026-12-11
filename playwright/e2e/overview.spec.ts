@@ -8,7 +8,7 @@ import { expect, test } from '../support/fixtures.ts'
 test('lists a category per office file type and routes to it', async ({ page }) => {
 	await page.goto('apps/office/')
 
-	const navigation = page.getByRole('navigation')
+	const navigation = page.locator('#app-navigation-vue')
 	for (const category of ['Documents', 'Spreadsheets', 'Presentations', 'Diagrams']) {
 		await expect(navigation.getByRole('link', { name: category })).toBeVisible()
 	}

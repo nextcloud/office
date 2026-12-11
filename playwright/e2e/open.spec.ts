@@ -19,7 +19,7 @@ test('opens a markdown file in Text', async ({ page, upload }) => {
 	await upload('note.md')
 	await page.goto('apps/office/')
 
-	await page.getByRole('navigation').getByRole('link', { name: 'Text document' }).click()
+	await page.locator('#app-navigation-vue').getByRole('link', { name: 'Text document' }).click()
 	await page.locator('.office-overview__files').getByText('note.md').click()
 
 	await expect(page.locator('.editor').getByRole('textbox')).toContainText('Office e2e note')
