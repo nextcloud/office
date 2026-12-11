@@ -54,6 +54,7 @@
 				<file name="lib/Controller/SettingsController.php" />
 				<file name="lib/Controller/WopiController.php" />
 				<file name="lib/Db/WopiLockMapper.php" />
+				<file name="lib/Db/WindowClaims.php" />
 				<file name="lib/Db/WopiMapper.php" />
 				<file name="lib/Service/DiscoveryService.php" />
 				<file name="lib/TokenManager.php" />

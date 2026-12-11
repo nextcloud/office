@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Db\WindowClaims;
 use OCA\Office\Service\DiscoveryService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClient;
@@ -32,6 +33,9 @@ final class DiscoveryServiceTest extends TestCase {
 	/** @var array<string, string|int> In-memory app config. */
 	private array $config = [];
 	private int $now = 1793016000;
+	/** @var array<string, int> Until when each window is claimed. */
+	private array $claimedUntil = [];
+	private bool $claimTakenElsewhere = false;
 
 	protected function setUp(): void {
 		$this->clientService = $this->createMock(IClientService::class);
@@ -68,12 +72,23 @@ final class DiscoveryServiceTest extends TestCase {
 			->with('office')
 			->willReturn($this->localCache);
 
+		// The windows on the same fake clock; $claimTakenElsewhere: another request holds them.
+		$windowClaims = $this->createMock(WindowClaims::class);
+		$windowClaims->method('claim')->willReturnCallback(function (string $name, int $seconds): bool {
+			if ($this->claimTakenElsewhere || ($this->claimedUntil[$name] ?? 0) > $this->now) {
+				return false;
+			}
+			$this->claimedUntil[$name] = $this->now + $seconds;
+			return true;
+		});
+
 		$this->service = new DiscoveryService(
 			$this->clientService,
 			$this->cacheFactory,
 			$this->appConfig,
 			$this->logger,
 			$time,
+			$windowClaims,
 		);
 	}
 
@@ -597,6 +612,15 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->service->refreshProofKeys();
 		$this->now += 300;
 		$this->service->refreshProofKeys();
+	}
+
+	public function testRefreshNotClaimedKeepsTheKnownKeysWithoutRereadingDiscovery(): void {
+		$this->discoveryReturns([self::SIGNING, self::ROTATED]);
+		$this->service->getProofKeys();
+		$this->claimTakenElsewhere = true;
+		$this->cache->expects($this->never())->method('remove');
+
+		$this->assertSame('Q3Vy', $this->service->refreshProofKeys()?->modulus);
 	}
 
 	public function testResetCacheForgetsTheKeysOfThePreviousEditor(): void {
