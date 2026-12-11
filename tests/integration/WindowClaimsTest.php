@@ -49,6 +49,38 @@ final class WindowClaimsTest extends TestCase {
 		$this->assertFalse($claims->claim($name, 300), 'the new window holds');
 	}
 
+	public function testAClaimFromAClockFarAheadIsTakenOver(): void {
+		$name = $this->newName();
+		$claims = $this->claims(Server::get(IDBConnection::class));
+		$now = $this->now;
+
+		$this->now = $now + 10 * 365 * 86400;
+		$this->assertTrue($claims->claim($name, 300), 'claimed by a server whose clock is years ahead');
+		$this->now = $now;
+		$this->assertTrue($claims->claim($name, 300), 'taken over at the right time');
+		$this->assertFalse($claims->claim($name, 300), 'the new window holds');
+	}
+
+	/** @return array<string, array{int}> */
+	public static function clockDifferences(): array {
+		return [
+			'one second' => [1],
+			'a whole window' => [300],
+		];
+	}
+
+	#[DataProvider('clockDifferences')]
+	public function testAClaimFromAClockSlightlyAheadHolds(int $ahead): void {
+		$name = $this->newName();
+		$claims = $this->claims(Server::get(IDBConnection::class));
+		$now = $this->now;
+
+		$this->now = $now + $ahead;
+		$this->assertTrue($claims->claim($name, 300), "claimed by a server whose clock is {$ahead} s ahead");
+		$this->now = $now;
+		$this->assertFalse($claims->claim($name, 300), 'still held for a server whose clock is behind');
+	}
+
 	public function testWindowsWithDifferentNamesAreIndependent(): void {
 		$claims = $this->claims(Server::get(IDBConnection::class));
 

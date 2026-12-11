@@ -29,6 +29,10 @@ class WindowClaims {
 	 * Claim the window $name for the next $seconds. True for the one request that gets it,
 	 * false while an earlier claim still holds. Decided by one statement, or for a window
 	 * never claimed before by the unique index on its name, so two requests can't both win.
+	 *
+	 * A claim ending more than two windows from now can only come from a server whose clock
+	 * was far ahead, and is taken over rather than holding the window until then. The margin
+	 * tolerates clock differences of up to one window between servers.
 	 */
 	public function claim(string $name, int $seconds): bool {
 		$now = $this->timeFactory->getTime();
@@ -36,7 +40,10 @@ class WindowClaims {
 		$qb->update('office_claims')
 			->set('expiry', $qb->createNamedParameter($now + $seconds, IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('name', $qb->createNamedParameter($name)))
-			->andWhere($qb->expr()->lte('expiry', $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT)));
+			->andWhere($qb->expr()->orX(
+				$qb->expr()->lte('expiry', $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT)),
+				$qb->expr()->gt('expiry', $qb->createNamedParameter($now + 2 * $seconds, IQueryBuilder::PARAM_INT)),
+			));
 		if ($qb->executeStatement() > 0) {
 			return true;
 		}
