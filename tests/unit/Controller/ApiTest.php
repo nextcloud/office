@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Controller;
+namespace OCA\Office\Tests\Unit\Controller;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Controller\ApiController;
