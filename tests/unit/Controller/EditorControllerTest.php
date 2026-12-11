@@ -71,6 +71,8 @@ final class EditorControllerTest extends TestCase {
 		$this->discoveryService->method('buildEditorUrl')
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
 
+		$this->discoveryService->method('supportsAccessHeader')->willReturn(true);
+
 		$response = $this->controller->open(82);
 
 		$this->assertInstanceOf(TemplateResponse::class, $response);
@@ -78,6 +80,7 @@ final class EditorControllerTest extends TestCase {
 		$this->assertMatchesRegularExpression('#frame-src [^;]*https://office\.example\.com:8443(;| |$)#', $policy);
 		$this->assertMatchesRegularExpression('#form-action [^;]*https://office\.example\.com:8443(;| |$)#', $policy);
 		$this->assertSame(1700036000000, $response->getParams()['accessTokenTtl']);
+		$this->assertTrue($response->getParams()['accessHeader']);
 		$this->assertStringNotContainsString('eo-internal', $policy);
 	}
 

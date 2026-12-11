@@ -122,6 +122,8 @@ final class ShareControllerTest extends TestCase {
 		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
+		$this->discoveryService->method('supportsAccessHeader')->willReturn(true);
+
 		$response = $this->controller->openShare('shareTok');
 
 		$this->assertInstanceOf(TemplateResponse::class, $response);
@@ -129,6 +131,7 @@ final class ShareControllerTest extends TestCase {
 		$this->assertMatchesRegularExpression('#frame-src [^;]*https://office\.example\.com:8443(;| |$)#', $policy);
 		$this->assertMatchesRegularExpression('#form-action [^;]*https://office\.example\.com:8443(;| |$)#', $policy);
 		$this->assertSame(1700036000000, $response->getParams()['accessTokenTtl']);
+		$this->assertTrue($response->getParams()['accessHeader']);
 	}
 
 	public function testUnusableEditorUrlFailsInsteadOfRenderingABlockedPage(): void {

@@ -76,7 +76,7 @@ final class WopiProofMiddleware extends Middleware {
 		// The editor signs the URL it called: Nextcloud's own absolute URL, or the
 		// callback_url form of it when the editor reaches Nextcloud by another address.
 		$url = $this->urlGenerator->getAbsoluteURL($this->request->getRequestUri());
-		$accessToken = (string)$this->request->getParam('access_token', '');
+		$accessToken = WopiController::accessToken($this->request);
 		foreach (array_unique([$url, $this->discoveryService->editorReachableUrl($url)]) as $signedUrl) {
 			if ($this->verifier->isValid(
 				$keys,
