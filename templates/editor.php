@@ -14,6 +14,7 @@ use OCP\Util;
  */
 
 Util::addScript(Application::APP_ID, Application::APP_ID . '-editor');
+Util::addStyle(Application::APP_ID, Application::APP_ID . '-editor');
 
 ?>
 <script id="office-editor-data" type="application/json">
