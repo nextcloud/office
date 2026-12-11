@@ -19,6 +19,7 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\TemplateResponse;
+use OCP\AppFramework\Services\IInitialState;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
@@ -36,6 +37,7 @@ final class EditorController extends Controller {
 		private DiscoveryService $discoveryService,
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
+		private IInitialState $initialState,
 		private ?string $userId,
 	) {
 		parent::__construct($appName, $request);
@@ -91,14 +93,14 @@ final class EditorController extends Controller {
 			return new JSONResponse(['error' => 'Internal error'], \OCP\AppFramework\Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 
-		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
-		$response->setParams([
+		$this->initialState->provideInitialState('editor', [
 			'editorUrl' => $editorUrl,
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
 			'accessTokenTtl' => $wopi->getExpiry() * 1000,
 			'postMessageOrigin' => $wopi->getServerHost(),
 			'fileName' => $file->getName(),
 		]);
+		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
 		$response->setContentSecurityPolicy($policy);
 		return $response;
 	}

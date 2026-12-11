@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { loadState } from '@nextcloud/initial-state'
 import { generateUrl } from '@nextcloud/router'
 
 interface EditorData {
@@ -9,9 +10,7 @@ interface EditorData {
 	fileName: string
 }
 
-const data: EditorData = JSON.parse(
-	document.getElementById('office-editor-data')?.textContent ?? '{}',
-)
+const data = loadState<EditorData>('office', 'editor')
 
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const formRef = ref<HTMLFormElement | null>(null)

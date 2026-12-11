@@ -24,6 +24,7 @@ use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
+use OCP\AppFramework\Services\IInitialState;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\NotFoundException;
@@ -48,6 +49,7 @@ final class ShareController extends Controller {
 		private DiscoveryService $discoveryService,
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
+		private IInitialState $initialState,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -190,14 +192,14 @@ final class ShareController extends Controller {
 			return new JSONResponse(['error' => 'Internal error'], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 
-		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
-		$response->setParams([
+		$this->initialState->provideInitialState('editor', [
 			'editorUrl' => $editorUrl,
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
 			'accessTokenTtl' => $wopi->getExpiry() * 1000,
 			'postMessageOrigin' => $wopi->getServerHost(),
 			'fileName' => $file->getName(),
 		]);
+		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
 		$response->setContentSecurityPolicy($policy);
 		return $response;
 	}
