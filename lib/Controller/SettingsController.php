@@ -68,9 +68,10 @@ class SettingsController extends Controller {
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callback_url, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disable_certificate_verification === 'yes' ? 'yes' : 'no');
 
-		// The discovery document depends on wopi_url; a settings change must not
-		// serve actions cached from the previous editor server for up to CACHE_TTL.
+		// The discovery document depends on wopi_url: forget the previous editor server's
+		// and fetch the new one now, so the file actions don't wait for the background job.
 		$this->discoveryService->resetCache();
+		$this->discoveryService->refresh(force: true);
 
 		return new DataResponse([]);
 	}

@@ -10,9 +10,12 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Controller;
 
 use OCA\Office\Controller\SettingsController;
+use OCA\Office\Service\DiscoveryService;
 use OCP\AppFramework\Http\Attribute\AuthorizedAdminSetting;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
+use OCP\IAppConfig;
+use OCP\IRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -29,5 +32,22 @@ final class SettingsControllerTest extends TestCase {
 		foreach ([NoAdminRequired::class, PublicPage::class, AuthorizedAdminSetting::class] as $opener) {
 			$this->assertSame([], $reflection->getAttributes($opener), "$method must not carry " . $opener);
 		}
+	}
+
+	public function testSavingFetchesTheNewEditorsDiscoveryRightAway(): void {
+		$calls = [];
+		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('resetCache')->willReturnCallback(function () use (&$calls): void {
+			$calls[] = 'reset';
+		});
+		$discovery->method('refresh')->willReturnCallback(function (bool $force) use (&$calls): bool {
+			$calls[] = $force ? 'refresh:forced' : 'refresh';
+			return true;
+		});
+		$controller = new SettingsController('office', $this->createMock(IRequest::class), $this->createMock(IAppConfig::class), $discovery);
+
+		$controller->setAdmin('https://eo.example.com');
+
+		$this->assertSame(['reset', 'refresh:forced'], $calls);
 	}
 }

@@ -5,7 +5,7 @@
 	<name>Office</name>
 	<summary>Office overview</summary>
 	<description>Office overview app for Nextcloud</description>
-	<version>2.0.0-dev.1</version>
+	<version>2.0.0-dev.2</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author mail="jus@bitgrid.net">Julius Knorr</author>
 	<namespace>Office</namespace>
@@ -16,7 +16,16 @@
 	</dependencies>
 	<background-jobs>
 		<job>OCA\Office\BackgroundJob\CleanupJob</job>
+		<job>OCA\Office\BackgroundJob\RefreshDiscoveryJob</job>
 	</background-jobs>
+	<repair-steps>
+		<post-migration>
+			<step>OCA\Office\Migration\RefreshDiscovery</step>
+		</post-migration>
+		<install>
+			<step>OCA\Office\Migration\RefreshDiscovery</step>
+		</install>
+	</repair-steps>
 	<settings>
 		<admin>OCA\Office\Settings\Admin</admin>
 	</settings>
