@@ -10,6 +10,9 @@ declare(strict_types=1);
 namespace OCA\Office\Middleware;
 
 use OCA\Office\Controller\WopiController;
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Exception\ExpiredTokenException;
+use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
@@ -30,6 +33,8 @@ use Psr\Log\LoggerInterface;
  * Editors that don't sign are let through; the admin page warns about it.
  */
 final class WopiProofMiddleware extends Middleware {
+	private ?bool $hasValidToken = null;
+
 	public function __construct(
 		private IRequest $request,
 		private DiscoveryService $discoveryService,
@@ -37,6 +42,7 @@ final class WopiProofMiddleware extends Middleware {
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
 		private LogThrottle $logThrottle,
+		private WopiMapper $wopiMapper,
 	) {
 	}
 
@@ -47,7 +53,7 @@ final class WopiProofMiddleware extends Middleware {
 		}
 
 		$keys = $this->discoveryService->getProofKeys();
-		if ($keys === null && $this->request->getHeader('X-WOPI-Proof') !== '') {
+		if ($keys === null && $this->request->getHeader('X-WOPI-Proof') !== '' && $this->hasValidToken()) {
 			// The editor may have started signing since the keys were last read.
 			$keys = $this->discoveryService->refreshProofKeys();
 		}
@@ -63,6 +69,10 @@ final class WopiProofMiddleware extends Middleware {
 			return;
 		}
 
+		if (!$this->hasValidToken()) {
+			throw new WopiProofException('Invalid X-WOPI-Proof');
+		}
+
 		// Keys regenerated on the editor (e.g. a recreated container) aren't known yet.
 		$current = $this->discoveryService->refreshProofKeys();
 		if ($current !== null && $current != $keys && $this->isSignedWith($current)) {
@@ -70,6 +80,24 @@ final class WopiProofMiddleware extends Middleware {
 		}
 
 		throw new WopiProofException('Invalid X-WOPI-Proof');
+	}
+
+	/**
+	 * Whether the request's access token is one this server issued and that hasn't expired.
+	 * The proof keys are read again from the editor only for such a request. Looked up only
+	 * when they would be, so a correctly signed request costs nothing extra.
+	 */
+	private function hasValidToken(): bool {
+		if ($this->hasValidToken === null) {
+			try {
+				$this->wopiMapper->getWopiForToken((string)$this->request->getParam('access_token', ''));
+				$this->hasValidToken = true;
+			} catch (UnknownTokenException|ExpiredTokenException) {
+				$this->hasValidToken = false;
+			}
+		}
+
+		return $this->hasValidToken;
 	}
 
 	private function isSignedWith(WopiProofKeys $keys): bool {

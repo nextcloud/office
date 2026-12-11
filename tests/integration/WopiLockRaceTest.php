@@ -9,12 +9,6 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
-use OC\DB\ArrayResult;
-use OC\DB\Connection;
-use OC\DB\ConnectionAdapter;
-use OC\DB\ConnectionFactory;
-use OC\DB\QueryBuilder\QueryBuilder;
-use OC\SystemConfig;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
@@ -23,10 +17,8 @@ use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
-use OCP\DB\IResult;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\Lock\ILockManager;
-use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IRequest;
 use OCP\IUserManager;
@@ -42,15 +34,13 @@ use Psr\Log\LoggerInterface;
  * the other.
  */
 final class WopiLockRaceTest extends IntegrationTestCase {
-	/** @var list<Connection> */
-	private array $connections = [];
+	use ConnectionInterleaving;
+
 	/** @var list<int> */
 	private array $fileIds = [];
 
 	protected function tearDown(): void {
-		foreach ($this->connections as $connection) {
-			$connection->close();
-		}
+		$this->closeConnections();
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->delete('office_wopi_locks')
 			->where($qb->expr()->in('fileid', $qb->createNamedParameter($this->fileIds, IQueryBuilder::PARAM_INT_ARRAY)))
@@ -168,68 +158,6 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		);
 
 		return $controller->executeOperation($fileId, $token);
-	}
-
-	/** A connection of its own, as another web server has. */
-	private function newConnection(): IDBConnection {
-		$factory = Server::get(ConnectionFactory::class);
-		$connection = $factory->getConnection(Server::get(IConfig::class)->getSystemValueString('dbtype', 'sqlite'), []);
-		$this->connections[] = $connection;
-		return new ConnectionAdapter($connection);
-	}
-
-	/**
-	 * The app's connection, running $between once, right after the $afterQueries-th query made
-	 * through it (a read's rows are fetched first, so nothing is left open while $between runs).
-	 */
-	private function appConnectionThen(callable $between, int $afterQueries): IDBConnection {
-		$app = Server::get(IDBConnection::class);
-		$this->assertInstanceOf(ConnectionAdapter::class, $app);
-
-		return new class($app->getInner(), $between, $afterQueries) extends ConnectionAdapter {
-			/** @var callable|null */
-			private $between;
-
-			public function __construct(
-				Connection $inner,
-				callable $between,
-				private int $queriesLeft,
-			) {
-				parent::__construct($inner);
-				$this->between = $between;
-			}
-
-			#[\Override]
-			public function getQueryBuilder(): IQueryBuilder {
-				// The server's own builder would run its queries on an adapter of its own, past this one.
-				return new QueryBuilder($this, Server::get(SystemConfig::class), Server::get(LoggerInterface::class));
-			}
-
-			#[\Override]
-			public function executeQuery(string $sql, array $params = [], $types = []): IResult {
-				$rows = parent::executeQuery($sql, $params, $types)->fetchAll();
-				$this->runBetween();
-				return new ArrayResult($rows);
-			}
-
-			#[\Override]
-			public function executeStatement($sql, array $params = [], array $types = []): int {
-				$affected = parent::executeStatement($sql, $params, $types);
-				$this->runBetween();
-				return $affected;
-			}
-
-			private function runBetween(): void {
-				if (--$this->queriesLeft > 0) {
-					return;
-				}
-				$between = $this->between;
-				$this->between = null;
-				if ($between !== null) {
-					$between();
-				}
-			}
-		};
 	}
 
 	private function insertLock(int $fileId, string $lockId, int $expiry): void {
