@@ -14,7 +14,6 @@ use OCP\Constants;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
-use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Share\Exceptions\ShareNotFound;
 use OCP\Share\IManager as IShareManager;
@@ -47,15 +46,9 @@ final class WopiAccessResolver {
 			throw new NotFoundException('WOPI token has neither a user nor a share');
 		}
 
-		$nodes = $this->rootFolder->getUserFolder($editorUid)->getById($wopi->getFileid());
-
-		// Prefer nodes with write permission when multiple exist (e.g. same file mounted in several places)
-		usort($nodes, static function (Node $a, Node $b): int {
-			return ($b->getPermissions() & Constants::PERMISSION_UPDATE) <=> ($a->getPermissions() & Constants::PERMISSION_UPDATE);
-		});
-
-		$file = $nodes[0] ?? null;
-		if (!$file instanceof File) {
+		// The path the token was issued through, by the same rule as when the file was opened.
+		$file = PreferredFileNode::among($this->rootFolder->getUserFolder($editorUid)->getById($wopi->getFileid()));
+		if ($file === null) {
 			throw new NotFoundException('File not found for WOPI token');
 		}
 

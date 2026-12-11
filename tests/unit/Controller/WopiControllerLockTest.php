@@ -145,6 +145,8 @@ final class WopiControllerLockTest extends TestCase {
 		$file = $this->createMock(File::class);
 		$file->method('getName')->willReturn($name);
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('isUpdateable')->willReturn(true);
 
 		return $file;
 	}
@@ -219,6 +221,8 @@ final class WopiControllerLockTest extends TestCase {
 		$file->method('getStorage')->willReturn($storage);
 		$file->method('getInternalPath')->willReturn('files/report.docx');
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('isUpdateable')->willReturn(true);
 		$file->expects($expectWrite ? $this->once() : $this->never())
 			->method('putContent')
 			->willReturnCallback(static function () use (&$mtime): void {
