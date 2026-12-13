@@ -10,6 +10,7 @@ OC.L10N.register(
     "Blank" : "空白",
     "Search {category}" : "搜索分类 '{category}' ",
     "Search" : "搜索",
+    "Failed to load files" : "加载文件失败",
     "Loading" : "加载中",
     "Retry" : "重试",
     "All" : "所有",
