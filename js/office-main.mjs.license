@@ -98,7 +98,7 @@ This file is generated from multiple sources. Included packages:
 	- version: 1.20.0
 	- license: MIT
 - dompurify
-	- version: 3.4.16
+	- version: 3.5.1
 	- license: (MPL-2.0 OR Apache-2.0)
 - escape-html
 	- version: 1.0.3
@@ -131,5 +131,5 @@ This file is generated from multiple sources. Included packages:
 	- version: 5.0.7
 	- license: MIT
 - webdav
-	- version: 5.10.0
+	- version: 5.12.0
 	- license: MIT
