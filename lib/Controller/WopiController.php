@@ -142,6 +142,11 @@ class WopiController extends Controller {
 			'HideExportOption' => $hideDownload,
 			'DisablePrint' => $hideDownload,
 			'DisableExport' => $hideDownload,
+			'DisableCopy' => $hideDownload,
+			'HidePrintOption' => $hideDownload,
+			// Copying the document out would hand over the content the link withholds; the value
+			// is only defined as a restriction, so it is left out when there is none.
+			...($hideDownload ? ['CopyPasteRestrictions' => 'BlockAll'] : []),
 			'HideUserList' => '',
 			'EnableOwnerTermination' => $canWrite && !$isShareSession,
 			'HasContentRange' => true,
