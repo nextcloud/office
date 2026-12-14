@@ -381,9 +381,9 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([], $this->scopeEvents);
 	}
 
-	// --- editor actions the editor page can't answer ---
+	// --- flags CheckFileInfo leaves out ---
 
-	public function testCheckFileInfoDoesNotOfferImageInsertOrSharingTheEditorPageCannotHandle(): void {
+	public function testCheckFileInfoDoesNotSendImageInsertOrShareFlags(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->mockFileLookup($this->sharedFile());
 
