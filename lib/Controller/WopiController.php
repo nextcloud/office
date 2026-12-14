@@ -136,8 +136,8 @@ class WopiController extends Controller {
 			'SupportsLocks' => true,
 			'SupportsGetLock' => true,
 			'SupportsExtendedLockLength' => true,
-			// Share-link sessions act on someone else's file through the link: no renaming or resharing,
-			// even for a logged-in visitor.
+			// Share-link sessions act on someone else's file through the link: no renaming, even for a
+			// logged-in visitor.
 			'SupportsRename' => !$isShareSession,
 			'UserCanRename' => !$isShareSession,
 			'HideExportOption' => $hideDownload,
