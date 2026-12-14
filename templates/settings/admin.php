@@ -14,6 +14,7 @@ use OCP\Util;
  */
 
 Util::addScript(Application::APP_ID, Application::APP_ID . '-settings-admin');
+Util::addStyle(Application::APP_ID, Application::APP_ID . '-settings-admin');
 
 ?>
 <script id="office-admin-data" type="application/json">
