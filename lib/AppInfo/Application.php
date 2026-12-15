@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace OCA\Office\AppInfo;
 
 use OCA\Office\Listener\AppMenuActionListener;
-use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
+use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCP\AppFramework\App;
