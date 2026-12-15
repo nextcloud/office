@@ -38,6 +38,8 @@ final class WopiAccessResolverTest extends TestCase {
 		$file = $this->createMock(File::class);
 		$file->method('getId')->willReturn($id);
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('isUpdateable')->willReturn(true);
 
 		return $file;
 	}
@@ -74,6 +76,35 @@ final class WopiAccessResolverTest extends TestCase {
 		$this->assertSame($file, $access->file);
 		$this->assertTrue($access->canWrite);
 		$this->assertTrue($access->hideDownload);
+	}
+
+	public function testUserTokenSkipsAWritablePathTheEditorCannotRead(): void {
+		$unreadable = $this->createMock(File::class);
+		$unreadable->method('getPermissions')->willReturn(Constants::PERMISSION_UPDATE);
+		$unreadable->method('isReadable')->willReturn(false);
+		$unreadable->method('isUpdateable')->willReturn(true);
+		$readable = $this->createMock(File::class);
+		$readable->method('getPermissions')->willReturn(Constants::PERMISSION_READ);
+		$readable->method('isReadable')->willReturn(true);
+		$readable->method('isUpdateable')->willReturn(false);
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getById')->with(82)->willReturn([$unreadable, $readable]);
+		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
+
+		$access = $this->resolver->resolve($this->token(null, 'bob', canWrite: false));
+
+		$this->assertSame($readable, $access->file);
+	}
+
+	public function testUserTokenForAFileTheEditorCanNoLongerReadIsRejected(): void {
+		$unreadable = $this->createMock(File::class);
+		$unreadable->method('isReadable')->willReturn(false);
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getById')->with(82)->willReturn([$unreadable]);
+		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
+
+		$this->expectException(NotFoundException::class);
+		$this->resolver->resolve($this->token(null, 'bob'));
 	}
 
 	public function testTokenWithNeitherUserNorShareIsRejected(): void {

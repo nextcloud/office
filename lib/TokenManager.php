@@ -11,6 +11,7 @@ namespace OCA\Office;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Service\PreferredFileNode;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\BeforeNodeReadEvent;
 use OCP\Files\File;
@@ -39,16 +40,15 @@ class TokenManager {
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
 	public function generateToken(int $fileId): Wopi {
-		$userFolder = $this->rootFolder->getUserFolder((string)$this->userId);
+		$nodes = $this->rootFolder->getUserFolder((string)$this->userId)->getById($fileId);
 
-		$file = $userFolder->getFirstNodeById($fileId);
-
-		if (!$file instanceof File || !$file->isReadable()) {
+		$file = PreferredFileNode::among($nodes);
+		if ($file === null) {
 			throw new NotPermittedException();
 		}
 
 		$canWrite = $file->isUpdateable();
-		$hideDownload = $this->isDownloadDisabled($userFolder->getById($fileId));
+		$hideDownload = $this->isDownloadDisabled($nodes);
 
 		$owner = $file->getOwner();
 		$ownerUid = $owner !== null ? $owner->getUID() : (string)$this->userId;
