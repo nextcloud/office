@@ -99,6 +99,10 @@ port 9980. When both are already running they are reused, so
 of the app store release and Text main. Example files live in
 `playwright/support/files/`. CI runs the suite via `playwright.yml`.
 
+`npm run test:e2e:euro-office` runs `playwright/e2e-euro-office/` instead:
+this app is the WOPI host and a Euro-Office container on port 9981
+(`EURO_OFFICE_PORT`) the editor, without richdocuments and Collabora.
+
 PHP tests:
 
 ```bash
