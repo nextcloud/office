@@ -5,8 +5,11 @@
 
 import { defineConfig, devices } from '@playwright/test'
 
+// Each editor has its own suite and server setup, see start-nextcloud-server.mjs.
+const euroOffice = process.env.OFFICE_E2E_EDITOR === 'euro-office'
+
 export default defineConfig({
-	testDir: './playwright/e2e',
+	testDir: euroOffice ? './playwright/e2e-euro-office' : './playwright/e2e',
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
 	// One shared SQLite-backed server: parallel user creation races on it.
@@ -23,7 +26,7 @@ export default defineConfig({
 	],
 	webServer: {
 		command: 'node playwright/start-nextcloud-server.mjs',
-		// Pulling and configuring Nextcloud and Collabora takes a while.
+		// Pulling and configuring Nextcloud and the editor takes a while.
 		timeout: 10 * 60 * 1000,
 		stdout: 'pipe',
 		stderr: 'pipe',
