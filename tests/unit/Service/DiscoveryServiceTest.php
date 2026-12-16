@@ -24,6 +24,16 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
 
 final class DiscoveryServiceTest extends TestCase {
+	// What Files offers the action for before discovery is stored.
+	private const array FALLBACK_MIMES = [
+		'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+		'application/vnd.oasis.opendocument.text',
+		'application/vnd.oasis.opendocument.spreadsheet',
+		'application/vnd.oasis.opendocument.presentation',
+	];
+
 	private IClientService&MockObject $clientService;
 	private ICacheFactory&MockObject $cacheFactory;
 	private IAppConfig&MockObject $appConfig;
@@ -42,6 +52,8 @@ final class DiscoveryServiceTest extends TestCase {
 	private ITimeFactory&MockObject $time;
 	private WindowClaims&MockObject $windowClaims;
 	private int $fetches = 0;
+	/** @var list<string> The app config keys read, in order. */
+	private array $readKeys = [];
 
 	protected function setUp(): void {
 		$this->clientService = $this->createMock(IClientService::class);
@@ -100,6 +112,7 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	private function read(string $key, mixed $default, bool $lazy): mixed {
+		$this->readKeys[] = $key;
 		if (($this->lazyKeys[$key] ?? false) && !$lazy) {
 			return $default;
 		}
@@ -276,7 +289,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertNull($this->service->get());
 		$this->assertFalse($this->service->isAvailable());
-		$this->assertSame([], $this->service->getSupportedMimeTypes());
+		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
 	}
 
 	public function testAnEditorUrlChangeDuringTheFetchDoesNotPassTheOldDocumentOff(): void {
@@ -295,7 +308,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->service->refresh(force: true);
 
 		$this->assertNull($this->service->get());
-		$this->assertSame([], $this->service->getSupportedMimeTypes());
+		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
 	}
 
 	public function testRefreshStoresTheDocumentOfTheNewEditorUrl(): void {
@@ -531,46 +544,49 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNull($this->service->getUrlSrc('docx'));
 	}
 
-	// --- getSupportedMimeTypes() ---
+	// --- getOpenableMimeTypes() ---
 
 	/** @return list<string> */
 	private function mimesAfterFetching(string $xml): array {
 		$this->config['wopi_url'] = 'http://eo';
 		$this->mockFetchReturns($xml);
 		$this->assertTrue($this->service->refresh());
-		return $this->service->getSupportedMimeTypes();
+		return $this->service->getOpenableMimeTypes();
 	}
 
-	public function testGetSupportedMimeTypesReturnsEmptyArrayForOnlyOfficeStyleDiscovery(): void {
+	public function testGetOpenableMimeTypesReturnsEmptyArrayForOnlyOfficeStyleDiscovery(): void {
 		// KNOWN BUG (documented, not fixed): the mimetypes assume app
 		// name === MIME type (Collabora-style). OnlyOffice/Euro-Office discovery
 		// names apps "Word"/"Excel"/etc, so this always returns [] against it.
+		// The stored empty list is the editor's answer: the fallback is only for nothing stored.
 		$this->assertSame([], $this->mimesAfterFetching($this->fixture('discovery-onlyoffice.xml')));
 	}
 
-	public function testGetSupportedMimeTypesReturnsMimeTypesForCollaboraStyleDiscovery(): void {
+	public function testGetOpenableMimeTypesReturnsMimeTypesForCollaboraStyleDiscovery(): void {
 		$mimes = $this->mimesAfterFetching($this->fixture('discovery-collabora.xml'));
 
 		$this->assertContains('application/vnd.openxmlformats-officedocument.wordprocessingml.document', $mimes);
 		$this->assertContains('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $mimes);
 	}
 
-	public function testGetSupportedMimeTypesDeduplicatesRepeatedMimeTypes(): void {
+	public function testGetOpenableMimeTypesDeduplicatesRepeatedMimeTypes(): void {
 		// discovery-collabora.xml lists a MIME type on more than one <app>.
 		$mimes = $this->mimesAfterFetching($this->fixture('discovery-collabora.xml'));
 
 		$this->assertSame(array_values(array_unique($mimes)), $mimes);
 	}
 
-	public function testGetSupportedMimeTypesNeverFetches(): void {
-		// Runs while rendering every Files page.
+	public function testGetOpenableMimeTypesNeverFetches(): void {
+		// Runs while rendering every Files page: the small list only, never the document. With
+		// nothing stored (the editor configured with occ), opening a file fetches discovery.
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->clientService->expects($this->never())->method('newClient');
 
-		$this->assertSame([], $this->service->getSupportedMimeTypes());
+		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
+		$this->assertNotContains('discovery', $this->readKeys);
 	}
 
-	public function testGetSupportedMimeTypesAreStoredNextToTheDocument(): void {
+	public function testGetOpenableMimeTypesAreStoredNextToTheDocument(): void {
 		// Every node reads document and mimetypes from app config, never a list parsed
 		// from an older document; the list is small enough to load with every request.
 		$this->config['wopi_url'] = 'http://eo';
@@ -583,14 +599,14 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->clientService->method('newClient')->willReturn($client);
 
 		$this->service->refresh();
-		$this->assertNotSame([], $this->service->getSupportedMimeTypes());
+		$this->assertNotSame([], $this->service->getOpenableMimeTypes());
 		$this->assertFalse($this->lazyKeys['supported_mimes']);
 
 		$this->service->refresh();
-		$this->assertSame(['text/plain'], $this->service->getSupportedMimeTypes());
+		$this->assertSame(['text/plain'], $this->service->getOpenableMimeTypes());
 
 		$this->service->resetCache();
-		$this->assertSame([], $this->service->getSupportedMimeTypes());
+		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
 	}
 
 	public function testRefreshCompletesARunThatStoppedBetweenItsWrites(): void {
@@ -600,7 +616,23 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->service->refresh();
 
-		$this->assertNotSame([], $this->service->getSupportedMimeTypes());
+		$this->assertNotSame([], $this->service->getOpenableMimeTypes());
+	}
+
+	public function testGetOpenableMimeTypesIsEmptyWithoutAnEditor(): void {
+		$this->mockAppConfig([]);
+
+		$this->assertSame([], $this->service->getOpenableMimeTypes());
+	}
+
+	public function testGetOpenableMimeTypesUsesTheStoredList(): void {
+		$this->config['wopi_url'] = 'http://eo';
+		$this->mockFetchReturns('<wopi-discovery><net-zone><app name="text/plain"/></net-zone></wopi-discovery>');
+		$this->assertTrue($this->service->refresh());
+		$this->readKeys = [];
+
+		$this->assertSame(['text/plain'], $this->service->getOpenableMimeTypes());
+		$this->assertNotContains('discovery', $this->readKeys);
 	}
 
 	// --- buildEditorUrl() ---

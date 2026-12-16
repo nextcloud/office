@@ -32,6 +32,18 @@ class DiscoveryService {
 	// stored and kept next to it with the same editor URL, so pages read a small value instead
 	// of the document.
 	private const string MIMES_CONFIG = 'supported_mimes';
+	// Files can be opened as these before discovery is stored for the configured editor (`occ`
+	// config, or a failed install or upgrade fetch): opening one fetches it. The OOXML and ODF
+	// documents, spreadsheets and presentations, which Euro-Office's discovery lists with an edit
+	// action.
+	private const array FALLBACK_MIMES = [
+		'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+		'application/vnd.oasis.opendocument.text',
+		'application/vnd.oasis.opendocument.spreadsheet',
+		'application/vnd.oasis.opendocument.presentation',
+	];
 	// A failed fetch is not retried by this web server for a minute, so opening files while the
 	// editor server is down doesn't wait on it each time. Per node (memcache.local): whether the
 	// editor is reachable is per web server. The background job ignores it.
@@ -208,16 +220,27 @@ class DiscoveryService {
 	}
 
 	/**
-	 * All MIME types advertised by the stored discovery document, empty before the first fetch.
-	 * Never fetches.
+	 * The MIME types files can be opened as: the stored discovery's, or FALLBACK_MIMES while
+	 * nothing is stored for the configured editor. Empty without an editor URL. Never fetches,
+	 * and doesn't load the discovery document.
 	 *
 	 * @return list<string>
 	 */
-	public function getSupportedMimeTypes(): array {
+	public function getOpenableMimeTypes(): array {
+		if ($this->getEditorUrl() === '') {
+			return [];
+		}
+		return $this->storedMimeTypes() ?? self::FALLBACK_MIMES;
+	}
+
+	/**
+	 * @return list<string>|null null when no list is stored for the current editor URL
+	 */
+	private function storedMimeTypes(): ?array {
 		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
 		$mimes = $stored['mimes'] ?? null;
 		if (($stored['url'] ?? null) !== $this->getEditorUrl() || !is_array($mimes)) {
-			return [];
+			return null;
 		}
 		return array_values(array_filter($mimes, 'is_string'));
 	}
