@@ -30,7 +30,11 @@ trait RowsByFileId {
 		$qb->selectDistinct('fileid')
 			->from($this->getTableName())
 			->where($qb->expr()->gt('fileid', $qb->createNamedParameter($afterFileId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->gte('expiry', $qb->createNamedParameter($this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)))
+			// A token without an expiry never expires (Wopi::isExpired()).
+			->andWhere($qb->expr()->orX(
+				$qb->expr()->isNull('expiry'),
+				$qb->expr()->gte('expiry', $qb->createNamedParameter($this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)),
+			))
 			->orderBy('fileid', 'ASC')
 			->setMaxResults($limit);
 

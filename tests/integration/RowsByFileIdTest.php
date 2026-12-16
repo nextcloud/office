@@ -43,6 +43,12 @@ final class RowsByFileIdTest extends TestCase {
 		$this->assertSame([self::FIRST, self::FIRST + 2, self::FIRST + 3], $this->ours(Server::get(WopiMapper::class)->getLiveFileIdsAfter(self::FIRST - 1, 1000)));
 	}
 
+	public function testCountsATokenWithoutAnExpiryAsLive(): void {
+		$this->token(self::FIRST, null);
+
+		$this->assertSame([self::FIRST], $this->ours(Server::get(WopiMapper::class)->getLiveFileIdsAfter(self::FIRST - 1, 1000)));
+	}
+
 	public function testListsTheFilesWithLiveLocks(): void {
 		$this->lock(self::FIRST, time() + 600);
 		$this->lock(self::FIRST + 1, time() - 1);
@@ -69,11 +75,13 @@ final class RowsByFileIdTest extends TestCase {
 		return array_values(array_filter($fileIds, static fn (int $id): bool => $id >= self::FIRST && $id <= self::LAST));
 	}
 
-	private function token(int $fileId, int $expiry): void {
-		$mapper = Server::get(WopiMapper::class);
-		$wopi = $mapper->generateFileToken($fileId, 'rows-owner', 'rows-editor', '1', false, false, 'http://localhost');
-		$wopi->setExpiry($expiry);
-		$mapper->update($wopi);
+	private function token(int $fileId, ?int $expiry): void {
+		$wopi = Server::get(WopiMapper::class)->generateFileToken($fileId, 'rows-owner', 'rows-editor', '1', false, false, 'http://localhost');
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->update('office_wopi')
+			->set('expiry', $qb->createNamedParameter($expiry, $expiry === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($wopi->getId(), IQueryBuilder::PARAM_INT)))
+			->executeStatement();
 	}
 
 	private function lock(int $fileId, int $expiry): void {
