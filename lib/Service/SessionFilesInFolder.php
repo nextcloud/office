@@ -39,10 +39,21 @@ class SessionFilesInFolder {
 		if ($folder === null) {
 			return [];
 		}
-		$storageId = $folder->getStorageId();
 		// The slash keeps a sibling whose name starts with the folder's ("a" and "ab") out.
-		$prefix = $folder->getPath() === '' ? '' : $folder->getPath() . '/';
+		return $this->findBelow($folder->getStorageId(), $folder->getPath() === '' ? '' : $folder->getPath() . '/');
+	}
 
+	/**
+	 * IDs of the files in a storage, such as a user's home, that have a token or a lock.
+	 *
+	 * @return int[]
+	 */
+	public function findInStorage(int $storageId): array {
+		return $this->findBelow($storageId, '');
+	}
+
+	/** @return int[] */
+	private function findBelow(int $storageId, string $prefix): array {
 		$found = [];
 		foreach ([$this->wopiMapper, $this->wopiLockMapper] as $mapper) {
 			$after = 0;

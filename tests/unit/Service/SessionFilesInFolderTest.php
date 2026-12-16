@@ -135,6 +135,21 @@ final class SessionFilesInFolderTest extends TestCase {
 		$this->assertSame(4, $this->pagesRead);
 	}
 
+	public function testFindsTheFilesWithSessionsInAStorage(): void {
+		$this->cache = [
+			11 => [self::STORAGE, 'files/a.odt'],
+			12 => [self::STORAGE, 'files_trashbin/files/b.odt.d1'],
+			21 => [self::STORAGE + 1, 'files/c.odt'],
+		];
+		$this->holding($this->wopiMapper, [11, 21]);
+		$this->holding($this->wopiLockMapper, [12]);
+
+		$ids = (new SessionFilesInFolder($this->fileAccess, $this->wopiMapper, $this->wopiLockMapper))->findInStorage(self::STORAGE);
+		sort($ids);
+
+		$this->assertSame([11, 12], $ids);
+	}
+
 	public function testAFolderNoLongerInTheFileCacheHasNothingUnderIt(): void {
 		$this->holding($this->wopiMapper, [11]);
 		$this->holding($this->wopiLockMapper, [11]);

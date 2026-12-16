@@ -176,6 +176,19 @@ class WopiMapper extends QBMapper {
 		$qb->executeStatement();
 	}
 
+	/**
+	 * Delete the tokens where $uid is the editor or the file's owner.
+	 */
+	public function deleteByUser(string $uid): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('office_wopi')
+			->where($qb->expr()->orX(
+				$qb->expr()->eq('editor_uid', $qb->createNamedParameter($uid)),
+				$qb->expr()->eq('owner_uid', $qb->createNamedParameter($uid)),
+			));
+		$qb->executeStatement();
+	}
+
 	private function newExpiry(): int {
 		return $this->timeFactory->getTime() + self::TOKEN_TTL;
 	}
