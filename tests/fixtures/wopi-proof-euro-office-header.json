@@ -1,5 +1,6 @@
 {
   "generatedBy": "Euro-Office wopiUtils.js prepareWopiRequest with access_header (token in X-Office-Access-Token, not in the URL), throwaway RSA keys",
+  "generatedFrom": "Euro-Office/server#109 draft that was amended into 270d944d. The amend leaves the proof signing unchanged (signed URL and token). Regenerate when #109 changes how it signs",
   "discovery": {
     "modulus": "qtvkkpKxwJhvhD+UQEUCCdrBONcfYCpLYBkhwVPai321iTUcWMRFgFd+8CfMmbHbx1ZhJHVdG5MSfyJs9zq50lMWYwL9Xm6kGKwseNZqdKwF1y2Xy/z5FhkYkMYa5pPaDBbWYGXoys7t4+NVmSDjfEVXW1ibf6ibGdn7A15CAoKcxkWhFqX74Zmsf/gbogTR2RSVf4En++RPDYEWeaO4t4IinA8Snry6ig3C+KbwB89qX7zQjK2zYZwogTzygtmn2xjJuh0Qw6Frr+z8n6enHfpSECF69xurk/2BD+VoZjiy+lRCv+/rEnWvRUXu4CsgI1TjFuaOSjJ+8tiH4tutQw==",
     "exponent": "AQAB",
