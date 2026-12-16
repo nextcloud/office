@@ -86,7 +86,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
-		$this->wopiMapper->method('getWopiForToken')->willReturnCallback(fn (string $token): Wopi => match ($this->token) {
+		$this->wopiMapper->method('getWopiForToken')->willReturnCallback(fn (string $token): Wopi => match ($token === '' ? 'unknown' : $this->token) {
 			'valid' => new Wopi(),
 			'unknown' => throw new UnknownTokenException('Could not find token.'),
 			'expired' => throw new ExpiredTokenException('Provided token is expired.'),
@@ -125,7 +125,6 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->requestUri = substr($this->fixture['url'], strlen(self::CALLBACK_BASE));
 		// .NET ticks to Unix seconds, one minute after signing.
 		$this->now = intdiv((int)$this->fixture['timestamp'], 10_000_000) - 62135596800 + 60;
-		$this->discoveryService->method('refreshProofKeys')->willReturnCallback(fn (): ?WopiProofKeys => $this->keys);
 	}
 
 	public function testAcceptsTheEditorsSignatureOverAUrlWithoutTheToken(): void {
@@ -133,6 +132,17 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 		$this->addToAssertionCount(1);
+	}
+
+	public function testPicksUpKeysTheEditorRegeneratedForATokenSentAsHeader(): void {
+		$this->useHeaderModeFixture();
+		$d = $this->fixture['discovery'];
+		$current = $this->keys;
+		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
+		$this->headers['X-WOPI-ProofOld'] = '';
+		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($current);
+
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
 
 	public function testRejectsAHeaderModeProofWithAnotherHeaderToken(): void {

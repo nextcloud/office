@@ -90,7 +90,7 @@ final class WopiProofMiddleware extends Middleware {
 	private function hasValidToken(): bool {
 		if ($this->hasValidToken === null) {
 			try {
-				$this->wopiMapper->getWopiForToken((string)$this->request->getParam('access_token', ''));
+				$this->wopiMapper->getWopiForToken(WopiController::accessToken($this->request));
 				$this->hasValidToken = true;
 			} catch (UnknownTokenException|ExpiredTokenException) {
 				$this->hasValidToken = false;
