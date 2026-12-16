@@ -91,7 +91,7 @@ class DiscoveryService {
 		try {
 			$xml = $this->fetch($url);
 			// Only WOPI discovery replaces the stored document, not e.g. a proxy's login page.
-			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+			$parsed = $this->parse($xml);
 			if ($parsed->getName() !== 'wopi-discovery') {
 				throw new \UnexpectedValueException('The answer is not a WOPI discovery document but <' . $parsed->getName() . '>');
 			}
@@ -190,8 +190,7 @@ class DiscoveryService {
 		}
 
 		try {
-			// LIBXML_NONET prevents libxml from making network requests while parsing (e.g. external DTD subsets).
-			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+			$parsed = $this->parse($xml);
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
 			return null;
@@ -318,7 +317,23 @@ class DiscoveryService {
 	 * @throws \Exception on malformed XML
 	 */
 	private function parseProofKeys(string $xml): ?WopiProofKeys {
-		return $this->proofKeysIn(new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA));
+		return $this->proofKeysIn($this->parse($xml));
+	}
+
+	/**
+	 * @throws \Exception on malformed XML, without a PHP warning per libxml error: the
+	 *                    background job would log them on every run while the editor answers
+	 *                    with something else
+	 */
+	private function parse(string $xml): SimpleXMLElement {
+		$previous = libxml_use_internal_errors(true);
+		try {
+			// LIBXML_NONET prevents libxml from making network requests while parsing (e.g. external DTD subsets).
+			return new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+		} finally {
+			libxml_clear_errors();
+			libxml_use_internal_errors($previous);
+		}
 	}
 
 	/**

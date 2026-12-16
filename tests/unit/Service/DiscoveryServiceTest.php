@@ -311,7 +311,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->withDiscoveryXml('<stored/>');
 		$this->mockFetchReturns('<html>proxy error');
 
-		$this->assertFalse(@$this->service->refresh());
+		$this->assertFalse($this->service->refresh());
 		$this->assertSame('<stored/>', $this->service->get());
 	}
 
@@ -528,7 +528,7 @@ final class DiscoveryServiceTest extends TestCase {
 	public function testGetUrlSrcReturnsNullAndLogsOnMalformedXml(): void {
 		$this->withDiscoveryXml('<not valid xml');
 		$this->logger->expects($this->once())->method('error');
-		$this->assertNull(@$this->service->getUrlSrc('docx'));
+		$this->assertNull($this->service->getUrlSrc('docx'));
 	}
 
 	// --- getSupportedMimeTypes() ---
@@ -953,7 +953,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->now += 10;
 		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
-		$this->assertSame('Q3Vy', @$this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
 		$this->assertSame($stored, $this->config);
 	}
 
