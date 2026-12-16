@@ -29,6 +29,8 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\TokenManager;
 use OCP\Constants;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
 use OCP\Server;
 use OCP\Share\IManager;
 use OCP\Share\IShare;
@@ -227,5 +229,32 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$this->assertSame(403, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
 		$this->expectException(UnknownTokenException::class);
 		Server::get(WopiMapper::class)->getWopiForToken($wopi->getToken());
+	}
+
+	/**
+	 * A share can go without a ShareDeletedEvent (its row removed with its owner's account, or by
+	 * hand), leaving its tokens behind. The share is looked up again on every WOPI request, so the
+	 * token still ends there.
+	 */
+	public function testAShareGoneWithoutADeleteEventStillEndsTheGuestsWopiAccess(): void {
+		$file = $this->createTestFile('guest-share-row-gone.docx', 'revocable content');
+		$share = $this->createLinkShare($file, Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE);
+		$wopi = Server::get(TokenManager::class)->generateGuestToken(
+			fileId: $file->getId(),
+			ownerUid: static::TEST_USER,
+			shareToken: $share->getToken(),
+			editorUid: null,
+			guestName: 'Integration Guest',
+			canWrite: true,
+			hideDownload: false,
+		);
+		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->delete('share')->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$share->getId(), IQueryBuilder::PARAM_INT)));
+		$this->assertSame(1, $qb->executeStatement());
+
+		$this->assertSame($wopi->getToken(), Server::get(WopiMapper::class)->getWopiForToken($wopi->getToken())->getToken(), 'the token is still there');
+		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
 	}
 }
