@@ -1,0 +1,155 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Deleting what a session is for ends it: afterwards office's tables hold no token or lock for a
+ * deleted file. The deletes go through WebDAV, as a user's would. The sessions are rows made
+ * with the mappers, which is all the cleanup looks at.
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Db\WopiMapper;
+use OCP\Files\Cache\IFileAccess;
+use OCP\IDBConnection;
+use OCP\Server;
+
+final class DeleteEndsSessionsTest extends ScenarioTestCase {
+	public function testDeletingAFileEndsItsSessionsAndMovesItToTheTrash(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/deleted.odt');
+		$kept = $this->upload($this->u1, 'template.odt', '/kept.odt');
+		$this->openAndLock($this->u1, $file->getId());
+		$this->openAndLock($this->u1, $kept->getId());
+
+		$this->davDelete($this->u1, '/deleted.odt');
+
+		$this->assertTrue($this->inFileCache($file->getId()), 'the file went to the trash, keeping its ID');
+		$this->assertSessions(0, $file->getId());
+		$this->assertSessions(1, $kept->getId());
+	}
+
+	public function testDeletingAFileOutrightEndsItsSessions(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/deleted.odt');
+		$kept = $this->upload($this->u1, 'template.odt', '/kept.odt');
+		$this->openAndLock($this->u1, $file->getId());
+		$this->openAndLock($this->u1, $kept->getId());
+
+		$this->davDelete($this->u1, '/deleted.odt', skipTrash: true);
+
+		$this->assertFalse($this->inFileCache($file->getId()), 'the file is gone, not in the trash');
+		$this->assertSessions(0, $file->getId());
+		$this->assertSessions(1, $kept->getId());
+	}
+
+	public function testDeletingAFolderEndsTheSessionsOnFilesUnderIt(): void {
+		[$under, $kept] = $this->folderWithSessions();
+
+		$this->davDelete($this->u1, '/dir');
+
+		$this->assertTrue($this->inFileCache($under[0]), 'the folder went to the trash, keeping its files\' IDs');
+		foreach ($under as $fileId) {
+			$this->assertSessions(0, $fileId);
+		}
+		$this->assertSessions(1, $kept);
+	}
+
+	public function testDeletingAFolderOutrightEndsTheSessionsOnFilesUnderIt(): void {
+		[$under, $kept] = $this->folderWithSessions();
+
+		$this->davDelete($this->u1, '/dir', skipTrash: true);
+
+		$this->assertFalse($this->inFileCache($under[0]), 'the folder\'s files are gone, not in the trash');
+		foreach ($under as $fileId) {
+			$this->assertSessions(0, $fileId);
+		}
+		$this->assertSessions(1, $kept);
+	}
+
+	public function testARecipientRemovingAShareLeavesTheOwnersSessionAlone(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/shared.odt');
+		$share = $this->share($this->u1, ['path' => '/shared.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
+		$this->openAndLock($this->u1, $file->getId());
+
+		$this->davDelete($this->u2, (string)$share['file_target']);
+
+		$this->assertSame(1, $this->rowCount('office_wopi', ['fileid' => $file->getId(), 'editor_uid' => $this->u1]), 'the owner\'s token');
+		$this->assertSame(1, $this->rowCount('office_wopi_locks', ['fileid' => $file->getId()]), 'the owner\'s lock');
+	}
+
+	/**
+	 * /dir/a.odt with a session and a lock, /dir/sub/b.odt with a session, /dir/sub/c.odt with
+	 * only a lock, and /dir2/d.odt with a session and a lock, kept.
+	 *
+	 * @return array{int[], int} the IDs of the files under /dir, and of /dir2/d.odt
+	 */
+	private function folderWithSessions(): array {
+		$this->newFolder($this->u1, '/dir');
+		$this->newFolder($this->u1, '/dir/sub');
+		$this->newFolder($this->u1, '/dir2');
+		$a = $this->upload($this->u1, 'template.odt', '/dir/a.odt')->getId();
+		$b = $this->upload($this->u1, 'template.odt', '/dir/sub/b.odt')->getId();
+		$c = $this->upload($this->u1, 'template.odt', '/dir/sub/c.odt')->getId();
+		$d = $this->upload($this->u1, 'template.odt', '/dir2/d.odt')->getId();
+		$this->openAndLock($this->u1, $a);
+		$this->session($this->u1, $this->u1, $b);
+		$this->assertNull(Server::get(WopiLockMapper::class)->lock($c, 'lock-' . $c));
+		$this->openAndLock($this->u1, $d);
+		$this->assertSessions(1, $a);
+
+		return [[$a, $b, $c], $d];
+	}
+
+	/** $uid opens their own file and the editor locks it. */
+	private function openAndLock(string $uid, int $fileId): void {
+		$this->session($uid, $uid, $fileId);
+		$this->assertNull(Server::get(WopiLockMapper::class)->lock($fileId, 'lock-' . $fileId));
+	}
+
+	private function session(string $ownerUid, string $editorUid, int $fileId): void {
+		Server::get(WopiMapper::class)->generateFileToken(
+			fileId: $fileId,
+			ownerUid: $ownerUid,
+			editorUid: $editorUid,
+			version: '1',
+			canWrite: true,
+			hideDownload: false,
+			serverHost: self::baseUrl(),
+		);
+	}
+
+	private function davDelete(string $uid, string $path, bool $skipTrash = false): void {
+		$response = static::$http->delete('/remote.php/dav/files/' . $uid . '/' . implode('/', array_map('rawurlencode', explode('/', ltrim($path, '/')))), [
+			'auth' => [$uid, self::PASSWORD],
+			'headers' => $skipTrash ? ['X-NC-Skip-Trashbin' => 'true'] : [],
+		]);
+		$this->assertStatus(204, $response, 'WebDAV DELETE ' . $path);
+	}
+
+	private function inFileCache(int $fileId): bool {
+		return Server::get(IFileAccess::class)->getByFileId($fileId) !== null;
+	}
+
+	/** Each table holds $expected rows for the file: tokens, and its lock. */
+	private function assertSessions(int $expected, int $fileId): void {
+		$this->assertSame($expected, $this->rowCount('office_wopi', ['fileid' => $fileId]), 'tokens for file ' . $fileId);
+		$this->assertSame($expected, $this->rowCount('office_wopi_locks', ['fileid' => $fileId]), 'lock for file ' . $fileId);
+	}
+
+	/** @param array<string, string|int> $where */
+	private function rowCount(string $table, array $where): int {
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->select($qb->func()->count('*'))->from($table);
+		foreach ($where as $column => $value) {
+			$qb->andWhere($qb->expr()->eq($column, $qb->createNamedParameter($value)));
+		}
+		$result = $qb->executeQuery();
+		$count = (int)$result->fetchOne();
+		$result->closeCursor();
+		return $count;
+	}
+}
