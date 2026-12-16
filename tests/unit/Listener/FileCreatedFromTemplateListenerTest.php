@@ -14,19 +14,21 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\NewDocumentTypes;
 use OCP\EventDispatcher\Event;
 use OCP\Files\File;
+use OCP\Files\NotPermittedException;
 use OCP\Files\Template\FileCreatedFromTemplateEvent;
 use OCP\IL10N;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class FileCreatedFromTemplateListenerTest extends TestCase {
 	/** @var list<string> */
 	private array $written = [];
 
-	private function listener(): FileCreatedFromTemplateListener {
-		return new FileCreatedFromTemplateListener(new NewDocumentTypes(
-			$this->createMock(DiscoveryService::class),
-			$this->createMock(IL10N::class),
-		));
+	private function listener(?LoggerInterface $logger = null): FileCreatedFromTemplateListener {
+		return new FileCreatedFromTemplateListener(
+			new NewDocumentTypes($this->createMock(DiscoveryService::class), $this->createMock(IL10N::class)),
+			$logger ?? $this->createMock(LoggerInterface::class),
+		);
 	}
 
 	private function target(string $name, int $size = 0): File {
@@ -76,6 +78,21 @@ final class FileCreatedFromTemplateListenerTest extends TestCase {
 		}
 
 		$this->assertSame([], $this->written);
+	}
+
+	/**
+	 * The server created the file before the event, so a throw would fail the creation
+	 * and still leave the empty file behind.
+	 */
+	public function testLogsAFailedWriteInsteadOfFailingTheCreation(): void {
+		$target = $this->createMock(File::class);
+		$target->method('getExtension')->willReturn('docx');
+		$target->method('getSize')->willReturn(0);
+		$target->method('putContent')->willThrowException(new NotPermittedException('Could not create path'));
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->once())->method('warning');
+
+		$this->listener($logger)->handle(new FileCreatedFromTemplateEvent(null, $target, []));
 	}
 
 	public function testIgnoresOtherEvents(): void {
