@@ -19,16 +19,18 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
  */
 trait RowsByFileId {
 	/**
-	 * The distinct file IDs above $afterFileId, in ascending order, at most $limit of them: pass
-	 * the last one back to read the next page.
+	 * The distinct file IDs above $afterFileId with a row that hasn't expired, in ascending order,
+	 * at most $limit of them: pass the last one back to read the next page. Expired rows are left
+	 * to the cleanup job.
 	 *
 	 * @return int[]
 	 */
-	public function getFileIdsAfter(int $afterFileId, int $limit): array {
+	public function getLiveFileIdsAfter(int $afterFileId, int $limit): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->selectDistinct('fileid')
 			->from($this->getTableName())
 			->where($qb->expr()->gt('fileid', $qb->createNamedParameter($afterFileId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->gte('expiry', $qb->createNamedParameter($this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)))
 			->orderBy('fileid', 'ASC')
 			->setMaxResults($limit);
 
