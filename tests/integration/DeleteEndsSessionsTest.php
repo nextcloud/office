@@ -55,7 +55,9 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 		foreach ($under as $fileId) {
 			$this->assertSessions(0, $fileId);
 		}
-		$this->assertSessions(1, $kept);
+		foreach ($kept as $fileId) {
+			$this->assertSessions(1, $fileId);
+		}
 	}
 
 	public function testDeletingAFolderOutrightEndsTheSessionsOnFilesUnderIt(): void {
@@ -67,7 +69,9 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 		foreach ($under as $fileId) {
 			$this->assertSessions(0, $fileId);
 		}
-		$this->assertSessions(1, $kept);
+		foreach ($kept as $fileId) {
+			$this->assertSessions(1, $fileId);
+		}
 	}
 
 	public function testARecipientRemovingAShareLeavesTheOwnersSessionAlone(): void {
@@ -119,10 +123,11 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 	}
 
 	/**
-	 * /dir/a.odt with a session and a lock, /dir/sub/b.odt with a session, /dir/sub/c.odt with
-	 * only a lock, and /dir2/d.odt with a session and a lock, kept.
+	 * u1's /dir/a.odt with a session and a lock, /dir/sub/b.odt with a session, /dir/sub/c.odt
+	 * with only a lock; kept: u1's /dir2/d.odt, and u2's own /dir/x.odt (same path, another
+	 * user's home), each with a session and a lock.
 	 *
-	 * @return array{int[], int} the IDs of the files under /dir, and of /dir2/d.odt
+	 * @return array{int[], int[]} the IDs of the files under u1's /dir, and of those kept
 	 */
 	private function folderWithSessions(): array {
 		$this->newFolder($this->u1, '/dir');
@@ -136,9 +141,12 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 		$this->session($this->u1, $this->u1, $b);
 		$this->assertNull(Server::get(WopiLockMapper::class)->lock($c, 'lock-' . $c));
 		$this->openAndLock($this->u1, $d);
+		$this->newFolder($this->u2, '/dir');
+		$x = $this->upload($this->u2, 'template.odt', '/dir/x.odt')->getId();
+		$this->openAndLock($this->u2, $x);
 		$this->assertSessions(1, $a);
 
-		return [[$a, $b, $c], $d];
+		return [[$a, $b, $c], [$d, $x]];
 	}
 
 	/** $uid opens their own file and the editor locks it. */
