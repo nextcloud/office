@@ -75,5 +75,9 @@ test('opens a document from a public share link as a guest', async ({ page, uplo
 	await guest.goto(`s/${token}`)
 	await expect(guest).toHaveURL(/\/apps\/office\/open\/share\//, LOADED)
 	await expect(guest).toHaveTitle('report.docx', LOADED)
+	// Euro-Office's WOPI page keeps the CheckFileInfo answer it builds the editor from, and
+	// gives edit rights only when UserCanWrite is true; the share above is read-only.
+	const fileInfo = await guest.frameLocator('iframe[name="office-editor-frame"]').locator('#fileInfoJsonData').getAttribute('data-json')
+	expect(JSON.parse(fileInfo ?? 'null')).toMatchObject({ UserCanWrite: false })
 	await guest.close()
 })
