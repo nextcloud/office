@@ -15,12 +15,22 @@ import {
 	stopNextcloud,
 	waitOnNextcloud,
 } from '@nextcloud/e2e-test-server/docker'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const NEXTCLOUD_PORT = 8089
+// collabora: richdocuments with Collabora CODE. euro-office: this app's own
+// WOPI host with Euro-Office as the editor.
+const EDITOR = process.env.OFFICE_E2E_EDITOR ?? 'collabora'
 const COLLABORA_PORT = Number(process.env.COLLABORA_PORT ?? 9980)
 const COLLABORA_IMAGE = 'collabora/code:latest'
 const COLLABORA_CONTAINER = 'nextcloud-e2e-office-collabora'
+const EURO_OFFICE_PORT = Number(process.env.EURO_OFFICE_PORT ?? 9981)
+const EURO_OFFICE_IMAGE = readFileSync(new URL('./euro-office/Dockerfile', import.meta.url), 'utf8').match(/^FROM (\S+)/m)[1]
+const EURO_OFFICE_CONTAINER = 'nextcloud-e2e-office-euro-office'
+const EDITOR_DISCOVERY = EDITOR === 'euro-office'
+	? `http://127.0.0.1:${EURO_OFFICE_PORT}/hosting/discovery`
+	: `http://127.0.0.1:${COLLABORA_PORT}/hosting/discovery`
 // Set to a local checkout (with built js/ and vendor/) to test against it
 // instead of the app store release or the Text main branch.
 const RICHDOCUMENTS_PATH = process.env.RICHDOCUMENTS_PATH
@@ -38,7 +48,7 @@ async function isUp(url) {
 // interrupted one removes them again.
 async function isServerRunning() {
 	return await isUp(`http://127.0.0.1:${NEXTCLOUD_PORT}/status.php`)
-		&& await isUp(`http://127.0.0.1:${COLLABORA_PORT}/hosting/discovery`)
+		&& await isUp(EDITOR_DISCOVERY)
 }
 
 async function bridgeIp(container) {
@@ -51,8 +61,21 @@ async function pull(image) {
 	await new Promise((resolve, reject) => docker.modem.followProgress(stream, (err) => err ? reject(err) : resolve()))
 }
 
-async function removeCollabora() {
-	await docker.getContainer(COLLABORA_CONTAINER).remove({ force: true }).catch(() => {})
+async function removeEditors() {
+	for (const name of [COLLABORA_CONTAINER, EURO_OFFICE_CONTAINER]) {
+		await docker.getContainer(name).remove({ force: true }).catch(() => {})
+	}
+}
+
+async function waitForDiscovery(container, name) {
+	for (let tries = 0; tries < 90; tries++) {
+		if (await isUp(EDITOR_DISCOVERY)) {
+			console.log(`└─ ${name} is ready`)
+			return bridgeIp(container)
+		}
+		await new Promise((resolve) => setTimeout(resolve, 2000))
+	}
+	throw new Error(`${name} did not become ready`)
 }
 
 // Collabora calls back into Nextcloud for WOPI and Nextcloud fetches its
@@ -61,7 +84,7 @@ async function removeCollabora() {
 async function startCollabora(nextcloudIp) {
 	console.log('Starting Collabora container… 🚀')
 	await pull(COLLABORA_IMAGE)
-	await removeCollabora()
+	await removeEditors()
 	const container = await docker.createContainer({
 		Image: COLLABORA_IMAGE,
 		name: COLLABORA_CONTAINER,
@@ -76,15 +99,39 @@ async function startCollabora(nextcloudIp) {
 		},
 	})
 	await container.start()
+	return waitForDiscovery(container, 'Collabora')
+}
 
-	for (let tries = 0; tries < 60; tries++) {
-		if (await isUp(`http://127.0.0.1:${COLLABORA_PORT}/hosting/discovery`)) {
-			console.log('└─ Collabora is ready')
-			return bridgeIp(container)
-		}
-		await new Promise((resolve) => setTimeout(resolve, 2000))
-	}
-	throw new Error('Collabora did not become ready')
+// Nextcloud fetches discovery and Euro-Office calls back for WOPI over the
+// docker bridge, so Euro-Office has to accept private addresses; the browser
+// loads the editor through the published port (public_wopi_url).
+async function startEuroOffice() {
+	console.log('Starting Euro-Office container… 🚀')
+	await pull(EURO_OFFICE_IMAGE)
+	await removeEditors()
+	const container = await docker.createContainer({
+		Image: EURO_OFFICE_IMAGE,
+		name: EURO_OFFICE_CONTAINER,
+		Env: [
+			'WOPI_ENABLED=true',
+			'JWT_ENABLED=false',
+			'ALLOW_PRIVATE_IP_ADDRESS=true',
+		],
+		HostConfig: {
+			PortBindings: { '80/tcp': [{ HostPort: String(EURO_OFFICE_PORT) }] },
+		},
+	})
+	await container.start()
+	return waitForDiscovery(container, 'Euro-Office')
+}
+
+async function configureOffice(nextcloudIp, euroOfficeIp) {
+	await setSystemConfig('allow_local_remote_servers', 'true')
+	await runOcc(['config:system:set', 'trusted_domains', '1', `--value=${nextcloudIp}`])
+	await runOcc(['config:app:set', 'office', 'wopi_url', `--value=http://${euroOfficeIp}`])
+	await runOcc(['config:app:set', 'office', 'public_wopi_url', `--value=http://localhost:${EURO_OFFICE_PORT}`])
+	await runOcc(['config:app:set', 'office', 'callback_url', `--value=http://${nextcloudIp}`])
+	await runOcc(['config:app:set', 'office', 'wopi_allowlist', `--value=${euroOfficeIp}`])
 }
 
 async function configureRichdocuments(nextcloudIp, collaboraIp) {
@@ -115,8 +162,11 @@ async function start() {
 	await configureNextcloud(['text', 'office'])
 
 	const nextcloudIp = await bridgeIp(getContainer())
-	const collaboraIp = await startCollabora(nextcloudIp)
-	await configureRichdocuments(nextcloudIp, collaboraIp)
+	if (EDITOR === 'euro-office') {
+		await configureOffice(nextcloudIp, await startEuroOffice())
+	} else {
+		await configureRichdocuments(nextcloudIp, await startCollabora(nextcloudIp))
+	}
 	console.log('└─ Office e2e environment is ready')
 }
 
@@ -127,7 +177,7 @@ let started = false
 async function stop(exitCode = 0) {
 	if (started) {
 		process.stderr.write('Stopping Nextcloud server…\n')
-		await removeCollabora()
+		await removeEditors()
 		await stopNextcloud()
 	}
 	process.exit(exitCode)

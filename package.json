@@ -13,6 +13,7 @@
     "test:unit:watch": "vitest",
     "watch": "vite --mode development build --watch",
     "test:e2e": "playwright test",
+    "test:e2e:euro-office": "OFFICE_E2E_EDITOR=euro-office playwright test",
     "start:nextcloud": "node playwright/start-nextcloud-server.mjs"
   },
   "browserslist": [
