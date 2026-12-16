@@ -365,10 +365,13 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * The URL parameter wins: some URLs carry their own token.
+	 * The access_token request parameter (query string or POST field) wins: some URLs
+	 * carry their own token. Anything but a non-empty string falls back to the header.
 	 */
 	public static function accessToken(IRequest $request): string {
-		return (string)$request->getParam('access_token', '') ?: $request->getHeader(self::ACCESS_TOKEN_HEADER);
+		/** @var mixed $param an array for ?access_token[]=x */
+		$param = $request->getParam('access_token');
+		return is_string($param) && $param !== '' ? $param : $request->getHeader(self::ACCESS_TOKEN_HEADER);
 	}
 
 	private function handleLock(int $fileId, string $lockId): Http\Response {

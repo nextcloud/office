@@ -120,7 +120,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	/**
 	 * @param array<string, string> $headers
-	 * @param array<string, string> $params
+	 * @param array<string, mixed> $params
 	 */
 	private function controller(array $headers, array $params = ['access_token' => 'tok123']): WopiController {
 		$request = $this->createMock(IRequest::class);
@@ -214,22 +214,24 @@ final class WopiControllerLockTest extends TestCase {
 
 	// --- access token source ---
 
-	/** @return array<string, array{array<string, string>, array<string, string>, string}> */
+	/** @return array<string, array{array<string, string>, array<string, mixed>, string}> */
 	public static function accessTokenSources(): array {
 		return [
-			'URL parameter' => [[], ['access_token' => 'tok123'], 'tok123'],
+			'request parameter' => [[], ['access_token' => 'tok123'], 'tok123'],
 			'header' => [['X-Office-Access-Token' => 'tok123'], [], 'tok123'],
-			'URL parameter before header' => [['X-Office-Access-Token' => 'other'], ['access_token' => 'tok123'], 'tok123'],
+			'request parameter before header' => [['X-Office-Access-Token' => 'other'], ['access_token' => 'tok123'], 'tok123'],
+			'"0" request parameter before header' => [['X-Office-Access-Token' => 'other'], ['access_token' => '0'], '0'],
+			'header instead of an array parameter' => [['X-Office-Access-Token' => 'tok123'], ['access_token' => ['tok123']], 'tok123'],
 			'neither' => [[], [], ''],
 		];
 	}
 
 	/**
 	 * @param array<string, string> $headers
-	 * @param array<string, string> $params
+	 * @param array<string, mixed> $params
 	 */
 	#[\PHPUnit\Framework\Attributes\DataProvider('accessTokenSources')]
-	public function testReadsTheAccessTokenFromTheUrlOrTheHeader(array $headers, array $params, string $expected): void {
+	public function testReadsTheAccessTokenFromTheRequestParameterOrTheHeader(array $headers, array $params, string $expected): void {
 		$this->wopiMapper->expects($this->once())->method('getWopiForToken')->with($expected)
 			->willThrowException(new UnknownTokenException('unknown'));
 
