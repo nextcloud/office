@@ -33,7 +33,7 @@ final class DiscoveryServiceTest extends TestCase {
 	/** @var array<string, bool> Whether each app config key was last written as lazy. */
 	private array $lazyKeys = [];
 	private DiscoveryService $service;
-	/** @var array<string, string|int> In-memory app config. */
+	/** @var array<string, mixed> In-memory app config. */
 	private array $config = [];
 	private int $now = 1793016000;
 	/** @var array<string, int> Until when each window is claimed. */
@@ -47,31 +47,23 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->clientService = $this->createMock(IClientService::class);
 		$this->cacheFactory = $this->createMock(ICacheFactory::class);
 		$this->appConfig = $this->createMock(IAppConfig::class);
+		// Like Nextcloud's app config: a lazy value isn't returned to a read without `lazy`, and
+		// a write reports whether the value changed.
 		$this->appConfig->method('getValueString')->willReturnCallback(
-			fn (string $app, string $key, string $default = ''): string => (string)($this->config[$key] ?? $default),
+			fn (string $app, string $key, string $default = '', bool $lazy = false): string => (string)$this->read($key, $default, $lazy),
 		);
 		$this->appConfig->method('getValueInt')->willReturnCallback(
-			fn (string $app, string $key, int $default = 0): int => (int)($this->config[$key] ?? $default),
+			fn (string $app, string $key, int $default = 0, bool $lazy = false): int => (int)$this->read($key, $default, $lazy),
 		);
-		$this->appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value, bool $lazy = false): bool {
-			$this->config[$key] = $value;
-			$this->lazyKeys[$key] = $lazy;
-			return true;
-		});
-		$this->appConfig->method('setValueInt')->willReturnCallback(function (string $app, string $key, int $value): bool {
-			$this->config[$key] = $value;
-			return true;
-		});
 		$this->appConfig->method('getValueArray')->willReturnCallback(
-			fn (string $app, string $key, array $default = []): array => (array)($this->config[$key] ?? $default),
+			fn (string $app, string $key, array $default = [], bool $lazy = false): array => (array)$this->read($key, $default, $lazy),
 		);
-		$this->appConfig->method('setValueArray')->willReturnCallback(function (string $app, string $key, array $value, bool $lazy = false): bool {
-			$this->config[$key] = $value;
-			$this->lazyKeys[$key] = $lazy;
-			return true;
-		});
+		$write = fn (string $app, string $key, mixed $value, bool $lazy = false): bool => $this->write($key, $value, $lazy);
+		$this->appConfig->method('setValueString')->willReturnCallback($write);
+		$this->appConfig->method('setValueInt')->willReturnCallback($write);
+		$this->appConfig->method('setValueArray')->willReturnCallback($write);
 		$this->appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
-			unset($this->config[$key]);
+			unset($this->config[$key], $this->lazyKeys[$key]);
 		});
 		$this->logger = $this->createMock(LoggerInterface::class);
 		$this->cache = new MemoryCache();
@@ -107,6 +99,20 @@ final class DiscoveryServiceTest extends TestCase {
 		);
 	}
 
+	private function read(string $key, mixed $default, bool $lazy): mixed {
+		if (($this->lazyKeys[$key] ?? false) && !$lazy) {
+			return $default;
+		}
+		return $this->config[$key] ?? $default;
+	}
+
+	private function write(string $key, mixed $value, bool $lazy): bool {
+		$changed = ($this->config[$key] ?? null) !== $value;
+		$this->config[$key] = $value;
+		$this->lazyKeys[$key] = $lazy;
+		return $changed;
+	}
+
 	private function fixture(string $name): string {
 		return (string)file_get_contents(__DIR__ . '/../../fixtures/' . $name);
 	}
@@ -114,10 +120,11 @@ final class DiscoveryServiceTest extends TestCase {
 	/** @param array<string, string> $values */
 	private function mockAppConfig(array $values): void {
 		$this->config = $values;
+		$this->lazyKeys = [];
 	}
 
 	private function withDiscoveryXml(string $xml): void {
-		$this->config['discovery'] = $xml;
+		$this->write('discovery', $xml, lazy: true);
 	}
 
 	private function mockFetchReturns(string $body): IClient&MockObject {
@@ -337,6 +344,17 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->mockFetchFails();
 
+		$this->assertFalse($this->service->ensureAvailable());
+	}
+
+	public function testEnsureAvailableDoesNotRetryAnUnreachableEditorForAMinute(): void {
+		// Opening files while the editor server is down must not wait on it each time.
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$client = $this->createMock(IClient::class);
+		$client->expects($this->once())->method('get')->willThrowException(new \Exception('connection refused'));
+		$this->clientService->method('newClient')->willReturn($client);
+
+		$this->assertFalse($this->service->ensureAvailable());
 		$this->assertFalse($this->service->ensureAvailable());
 	}
 
