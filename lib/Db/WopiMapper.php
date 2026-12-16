@@ -20,6 +20,8 @@ use Psr\Log\LoggerInterface;
 
 /** @template-extends QBMapper<Wopi> */
 class WopiMapper extends QBMapper {
+	use RowsByFileId;
+
 	private const int TOKEN_TTL = 36000; // 10 hours
 
 	public function __construct(

@@ -17,6 +17,8 @@ use OCP\IDBConnection;
 
 /** @template-extends QBMapper<WopiLock> */
 class WopiLockMapper extends QBMapper {
+	use RowsByFileId;
+
 	// WOPI spec: locks are valid for 30 minutes; editor must refresh before expiry.
 	public const int LOCK_TTL = 1800;
 
