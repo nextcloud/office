@@ -25,6 +25,8 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\TokenManager;
 use OCP\Constants;
 use OCP\Server;
@@ -221,7 +223,9 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 
 		Server::get(IManager::class)->deleteShare($share);
 
-		// The token itself is still within its TTL; only the share is gone.
-		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		// The token goes with the share, though it was still within its TTL.
+		$this->assertSame(403, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		$this->expectException(UnknownTokenException::class);
+		Server::get(WopiMapper::class)->getWopiForToken($wopi->getToken());
 	}
 }

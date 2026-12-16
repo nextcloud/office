@@ -163,6 +163,19 @@ class WopiMapper extends QBMapper {
 		$qb->executeStatement();
 	}
 
+	/**
+	 * Delete the tokens of the sessions opened through this share link.
+	 */
+	public function deleteByShareToken(
+		#[\SensitiveParameter]
+		string $shareToken,
+	): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('office_wopi')
+			->where($qb->expr()->eq('share_token', $qb->createNamedParameter($shareToken)));
+		$qb->executeStatement();
+	}
+
 	private function newExpiry(): int {
 		return $this->timeFactory->getTime() + self::TOKEN_TTL;
 	}

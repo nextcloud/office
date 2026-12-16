@@ -8,6 +8,7 @@ use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Listener\NodeDeletedListener;
+use OCA\Office\Listener\ShareDeletedListener;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCP\AppFramework\App;
@@ -19,6 +20,7 @@ use OCP\Collaboration\Resources\LoadAdditionalScriptsEvent;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Navigation\Events\LoadAdditionalEntriesEvent;
+use OCP\Share\Events\ShareDeletedEvent;
 
 final class Application extends App implements IBootstrap {
 	public const APP_ID = 'office';
@@ -37,6 +39,7 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(BeforeTemplateRenderedEvent::class, LoadAdditionalScriptsListener::class);
 		$context->registerEventListener(BeforeNodeDeletedEvent::class, NodeDeletedListener::class);
 		$context->registerEventListener(NodeDeletedEvent::class, NodeDeletedListener::class);
+		$context->registerEventListener(ShareDeletedEvent::class, ShareDeletedListener::class);
 		// Cheap address check first, then the signature.
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);

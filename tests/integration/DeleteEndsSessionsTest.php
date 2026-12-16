@@ -81,6 +81,22 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 		$this->assertSame(1, $this->rowCount('office_wopi_locks', ['fileid' => $file->getId()]), 'the owner\'s lock');
 	}
 
+	public function testDeletingALinkShareEndsTheSessionsOpenedThroughIt(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/linked.odt');
+		$deleted = $this->share($this->u1, ['path' => '/linked.odt', 'shareType' => 3, 'permissions' => 1]);
+		$kept = $this->share($this->u1, ['path' => '/linked.odt', 'shareType' => 3, 'permissions' => 1]);
+		$this->guestSession($this->u1, (string)$deleted['token'], $file->getId());
+		$this->guestSession($this->u1, (string)$deleted['token'], $file->getId());
+		$this->guestSession($this->u1, (string)$kept['token'], $file->getId());
+		$this->session($this->u1, $this->u1, $file->getId());
+
+		$this->ocsDelete('/ocs/v2.php/apps/files_sharing/api/v1/shares/' . $deleted['id'], $this->u1, self::PASSWORD);
+
+		$this->assertSame(0, $this->rowCount('office_wopi', ['share_token' => (string)$deleted['token']]), 'tokens opened through the deleted link');
+		$this->assertSame(1, $this->rowCount('office_wopi', ['share_token' => (string)$kept['token']]), 'tokens opened through the other link');
+		$this->assertSame(1, $this->rowCount('office_wopi', ['fileid' => $file->getId(), 'editor_uid' => $this->u1]), 'the owner\'s own token');
+	}
+
 	/**
 	 * /dir/a.odt with a session and a lock, /dir/sub/b.odt with a session, /dir/sub/c.odt with
 	 * only a lock, and /dir2/d.odt with a session and a lock, kept.
@@ -120,6 +136,28 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 			hideDownload: false,
 			serverHost: self::baseUrl(),
 		);
+	}
+
+	private function guestSession(string $ownerUid, string $shareToken, int $fileId): void {
+		Server::get(WopiMapper::class)->generateGuestToken(
+			fileId: $fileId,
+			ownerUid: $ownerUid,
+			shareToken: $shareToken,
+			editorUid: null,
+			guestDisplayname: 'Guest',
+			version: '1',
+			canWrite: false,
+			hideDownload: false,
+			serverHost: self::baseUrl(),
+		);
+	}
+
+	private function ocsDelete(string $path, string $uid, string $password): void {
+		$response = static::$http->delete($path, [
+			'auth' => [$uid, $password],
+			'headers' => ['OCS-APIRequest' => 'true', 'Accept' => 'application/json'],
+		]);
+		$this->assertStatus(200, $response, 'OCS DELETE ' . $path);
 	}
 
 	private function davDelete(string $uid, string $path, bool $skipTrash = false): void {
