@@ -1,0 +1,32 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OC\DB\Connection;
+use OCP\Server;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The token table has the indexes the share and user deletes look rows up by, on the real
+ * database the migrations ran against.
+ */
+final class TokenIndexesTest extends TestCase {
+	public function testTheTokenTableIsIndexedByShareTokenEditorAndOwner(): void {
+		$connection = Server::get(Connection::class);
+		$columns = [];
+		foreach ($connection->createSchemaManager()->listTableIndexes($connection->getPrefix() . 'office_wopi') as $index) {
+			$columns[] = $index->getColumns();
+		}
+
+		foreach (['share_token', 'editor_uid', 'owner_uid'] as $column) {
+			$this->assertContains([$column], $columns, 'an index on ' . $column);
+		}
+	}
+}
