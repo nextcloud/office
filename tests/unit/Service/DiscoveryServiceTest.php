@@ -552,6 +552,16 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame([], $this->service->getSupportedMimeTypes());
 	}
 
+	public function testRefreshCompletesARunThatStoppedBetweenItsWrites(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml($this->fixture('discovery-collabora.xml'));
+		$this->mockFetchReturns($this->fixture('discovery-collabora.xml'));
+
+		$this->service->refresh();
+
+		$this->assertNotSame([], $this->service->getSupportedMimeTypes());
+	}
+
 	// --- buildEditorUrl() ---
 
 	public function testBuildEditorUrlStripsPlaceholdersAndAppendsWopiSrcAndToken(): void {

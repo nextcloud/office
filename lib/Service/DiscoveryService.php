@@ -108,9 +108,10 @@ class DiscoveryService {
 			return false;
 		}
 
-		if ($xml !== $this->get()) {
-			$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true);
-			$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, ['url' => $url, 'mimes' => $this->parseMimeTypes($parsed)]);
+		// Both are written every time, so a run cut off between them is completed by the next
+		// one; app config skips a write that doesn't change the value.
+		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, ['url' => $url, 'mimes' => $this->parseMimeTypes($parsed)]);
+		if ($this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true)) {
 			// The keys of the new document are in force right away.
 			$this->storeProofKeysFrom($xml);
 		}
