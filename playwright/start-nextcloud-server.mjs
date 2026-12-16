@@ -15,6 +15,7 @@ import {
 	stopNextcloud,
 	waitOnNextcloud,
 } from '@nextcloud/e2e-test-server/docker'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const NEXTCLOUD_PORT = 8089
@@ -25,7 +26,7 @@ const COLLABORA_PORT = Number(process.env.COLLABORA_PORT ?? 9980)
 const COLLABORA_IMAGE = 'collabora/code:latest'
 const COLLABORA_CONTAINER = 'nextcloud-e2e-office-collabora'
 const EURO_OFFICE_PORT = Number(process.env.EURO_OFFICE_PORT ?? 9981)
-const EURO_OFFICE_IMAGE = 'ghcr.io/euro-office/documentserver:latest'
+const EURO_OFFICE_IMAGE = readFileSync(new URL('./euro-office/Dockerfile', import.meta.url), 'utf8').match(/^FROM (\S+)/m)[1]
 const EURO_OFFICE_CONTAINER = 'nextcloud-e2e-office-euro-office'
 const EDITOR_DISCOVERY = EDITOR === 'euro-office'
 	? `http://127.0.0.1:${EURO_OFFICE_PORT}/hosting/discovery`
