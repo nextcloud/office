@@ -37,6 +37,9 @@ class DiscoveryService {
 	// editor is reachable is per web server. The background job ignores it.
 	private const string FAILURE_CACHE_KEY = 'discovery_failed';
 	private const int FAILURE_CACHE_TTL = 60;
+	// Real documents are below 100 KiB; a larger answer is something else, and receiving it
+	// whole would cost memory or disk on every node and end up in app config.
+	private const int MAX_DOCUMENT_SIZE = 1024 * 1024;
 	// The editor's proof keys, remembered in app config rather than a memcache: WOPI requests
 	// check them on every call, and once the editor has been seen signing, a failed discovery
 	// fetch must not switch the checks off.
@@ -119,12 +122,24 @@ class DiscoveryService {
 	}
 
 	/**
-	 * @throws \Exception if the request fails
+	 * @throws \Exception if the request fails or the answer is too large
 	 */
 	private function fetch(string $editorUrl): string {
 		$client = $this->clientService->newClient();
 		$response = $client->get($editorUrl . '/hosting/discovery', $this->getRequestOptions());
-		return (string)$response->getBody();
+		$body = $response->getBody();
+		if (!is_resource($body)) {
+			throw new \UnexpectedValueException('The discovery answer is not a stream');
+		}
+		try {
+			$xml = stream_get_contents($body, self::MAX_DOCUMENT_SIZE + 1);
+		} finally {
+			fclose($body);
+		}
+		if ($xml === false || strlen($xml) > self::MAX_DOCUMENT_SIZE) {
+			throw new \LengthException('The discovery answer is larger than ' . self::MAX_DOCUMENT_SIZE . ' bytes');
+		}
+		return $xml;
 	}
 
 	/**
@@ -416,6 +431,16 @@ class DiscoveryService {
 		$options = [
 			'connect_timeout' => 5,
 			'timeout' => 15,
+			// Nextcloud's client receives the whole body into php://temp, `stream` or not; this
+			// stops the transfer once it is too large. It counts the bytes on the wire, so a
+			// compressed answer is capped again when fetch() reads it.
+			'progress' => static function (int $downloadTotal, int $downloaded): void {
+				if ($downloadTotal > self::MAX_DOCUMENT_SIZE || $downloaded > self::MAX_DOCUMENT_SIZE) {
+					throw new \LengthException('The discovery answer is larger than ' . self::MAX_DOCUMENT_SIZE . ' bytes');
+				}
+			},
+			// The received body as a resource, so fetch() reads at most MAX_DOCUMENT_SIZE of it.
+			'stream' => true,
 			'nextcloud' => ['allow_local_address' => true],
 		];
 

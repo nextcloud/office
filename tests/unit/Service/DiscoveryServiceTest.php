@@ -128,9 +128,17 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->write('discovery', ($this->config['wopi_url'] ?? '') . "\n" . $xml, lazy: true);
 	}
 
+	/** @return resource like IResponse::getBody() with the `stream` option */
+	private static function stream(string $body) {
+		$stream = fopen('php://memory', 'r+');
+		fwrite($stream, $body);
+		rewind($stream);
+		return $stream;
+	}
+
 	private function mockFetchReturns(string $body): IClient&MockObject {
 		$response = $this->createMock(IResponse::class);
-		$response->method('getBody')->willReturn($body);
+		$response->method('getBody')->willReturnCallback(static fn () => self::stream($body));
 
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willReturn($response);
@@ -197,7 +205,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 
 		$response = $this->createMock(IResponse::class);
-		$response->method('getBody')->willReturn('<wopi-discovery/>');
+		$response->method('getBody')->willReturn(self::stream('<wopi-discovery/>'));
 
 		$client = $this->createMock(IClient::class);
 		$client->expects($this->once())
@@ -207,6 +215,7 @@ final class DiscoveryServiceTest extends TestCase {
 				$this->callback(static function (array $options): bool {
 					return $options['timeout'] === 15
 						&& $options['connect_timeout'] === 5
+						&& $options['stream'] === true
 						&& $options['nextcloud']['allow_local_address'] === true
 						&& !isset($options['verify']);
 				})
@@ -224,7 +233,7 @@ final class DiscoveryServiceTest extends TestCase {
 		]);
 
 		$response = $this->createMock(IResponse::class);
-		$response->method('getBody')->willReturn('<wopi-discovery/>');
+		$response->method('getBody')->willReturn(self::stream('<wopi-discovery/>'));
 
 		$client = $this->createMock(IClient::class);
 		$client->expects($this->once())
@@ -275,9 +284,9 @@ final class DiscoveryServiceTest extends TestCase {
 		// the previous one.
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$response = $this->createMock(IResponse::class);
-		$response->method('getBody')->willReturnCallback(function (): string {
+		$response->method('getBody')->willReturnCallback(function () {
 			$this->config['wopi_url'] = 'http://new-eo';
-			return $this->fixture('discovery-collabora.xml');
+			return self::stream($this->fixture('discovery-collabora.xml'));
 		});
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willReturn($response);
@@ -357,6 +366,38 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertSame('<wopi-discovery/>', $this->service->get());
 		$this->assertNull($this->service->getProofKeys());
+	}
+
+	public function testRefreshDoesNotStoreAnAnswerLargerThanOneMebibyte(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<stored/>');
+		$this->mockFetchReturns('<wopi-discovery>' . str_repeat(' ', 1024 * 1024) . '</wopi-discovery>');
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING, $this->stringContains('larger than 1048576 bytes'));
+
+		$this->assertFalse($this->service->refresh());
+		$this->assertSame('<stored/>', $this->service->get());
+	}
+
+	public function testRefreshStopsATransferLargerThanOneMebibyte(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$progress = null;
+		$client = $this->mockFetchReturns('<wopi-discovery/>');
+		$client->method('get')->with($this->anything(), $this->callback(function (array $options) use (&$progress): bool {
+			$progress = $options['progress'];
+			return true;
+		}));
+		$this->service->refresh();
+		$this->assertIsCallable($progress);
+
+		$progress(0, 1024 * 1024);
+		$progress(1024 * 1024, 1024);
+		foreach ([[0, 1024 * 1024 + 1], [300 * 1024 * 1024, 0]] as [$total, $downloaded]) {
+			try {
+				$progress($total, $downloaded);
+				$this->fail("$total/$downloaded bytes went on");
+			} catch (\LengthException) {
+			}
+		}
 	}
 
 	public function testRefreshDoesNotFetchWhenEditorUrlIsNotConfigured(): void {
@@ -534,9 +575,9 @@ final class DiscoveryServiceTest extends TestCase {
 		// from an older document; the list is small enough to load with every request.
 		$this->config['wopi_url'] = 'http://eo';
 		$first = $this->createMock(IResponse::class);
-		$first->method('getBody')->willReturn($this->fixture('discovery-collabora.xml'));
+		$first->method('getBody')->willReturn(self::stream($this->fixture('discovery-collabora.xml')));
 		$second = $this->createMock(IResponse::class);
-		$second->method('getBody')->willReturn('<wopi-discovery><net-zone><app name="text/plain"/></net-zone></wopi-discovery>');
+		$second->method('getBody')->willReturn(self::stream('<wopi-discovery><net-zone><app name="text/plain"/></net-zone></wopi-discovery>'));
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willReturnOnConsecutiveCalls($first, $second);
 		$this->clientService->method('newClient')->willReturn($client);
@@ -813,7 +854,7 @@ final class DiscoveryServiceTest extends TestCase {
 				throw $body;
 			}
 			$response = $this->createMock(IResponse::class);
-			$response->method('getBody')->willReturn($body);
+			$response->method('getBody')->willReturnCallback(static fn () => self::stream($body));
 			return $response;
 		});
 		$this->clientService->method('newClient')->willReturn($client);
