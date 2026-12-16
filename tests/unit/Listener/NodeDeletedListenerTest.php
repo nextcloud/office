@@ -133,6 +133,35 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->assertSame([['tokens', [7]], ['locks', [7]]], $this->deleted);
 	}
 
+	public function testWhatAStoppedFolderDeleteFoundIsNotUsedByTheNextOne(): void {
+		$calls = 0;
+		$this->sessionFilesInFolder->method('find')->willReturnCallback(static function () use (&$calls): array {
+			if ($calls++ === 0) {
+				return [71];
+			}
+			throw new \RuntimeException('database gone');
+		});
+		$this->logger->expects($this->once())->method('error');
+
+		// The first delete is stopped after its before event; the second finds nothing.
+		$this->listener->handle(new BeforeNodeDeletedEvent($this->node(7, FileInfo::TYPE_FOLDER)));
+		$this->listener->handle(new BeforeNodeDeletedEvent($this->node(7, FileInfo::TYPE_FOLDER)));
+		$this->listener->handle(new NodeDeletedEvent($this->node(7)));
+
+		$this->assertSame([['tokens', [7]], ['locks', [7]]], $this->deleted);
+	}
+
+	public function testAnUnexpectedFailureReadingTheIdIsLoggedAndNothingIsDropped(): void {
+		$node = $this->createMock(Node::class);
+		$node->method('getId')->willThrowException(new \RuntimeException('storage gone'));
+		$this->logger->expects($this->exactly(2))->method('error');
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($node));
+		$this->listener->handle(new NodeDeletedEvent($node));
+
+		$this->assertSame([], $this->deleted);
+	}
+
 	public function testOtherEventsAreIgnored(): void {
 		$this->listener->handle(new Event());
 

@@ -58,9 +58,14 @@ final class NodeDeletedListener implements IEventListener {
 	}
 
 	private function rememberFilesUnder(Node $node): void {
-		$folderId = self::fileId($node);
+		$folderId = $this->fileId($node);
+		if ($folderId === null) {
+			return;
+		}
+		// What an earlier, stopped delete of this folder found is stale.
+		unset($this->underFolder[$folderId]);
 		try {
-			if ($folderId === null || $node->getType() !== FileInfo::TYPE_FOLDER) {
+			if ($node->getType() !== FileInfo::TYPE_FOLDER) {
 				return;
 			}
 			$this->underFolder[$folderId] = $this->sessionFilesInFolder->find($folderId);
@@ -71,7 +76,7 @@ final class NodeDeletedListener implements IEventListener {
 	}
 
 	private function endSessions(Node $node): void {
-		$fileId = self::fileId($node);
+		$fileId = $this->fileId($node);
 		if ($fileId === null) {
 			return;
 		}
@@ -90,10 +95,13 @@ final class NodeDeletedListener implements IEventListener {
 	}
 
 	/** Null when the node has no ID: nothing office stores can be for it. */
-	private static function fileId(Node $node): ?int {
+	private function fileId(Node $node): ?int {
 		try {
 			$fileId = $node->getId();
 		} catch (NotFoundException|InvalidPathException) {
+			return null;
+		} catch (\Throwable $e) {
+			$this->logger->error('Could not read the ID of a deleted file or folder.', ['exception' => $e]);
 			return null;
 		}
 
