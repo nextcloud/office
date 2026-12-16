@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# WOPI validator test cases that fail today, one name per line. tests/validator/run.sh
+# fails on a failure missing here and on a name here that no longer fails.
+
+# An unknown token gets 403, the validator wants 401 or 404
+CheckFileWithInvalidAccessToken
+LockFileWithInvalidAccessToken
+UnlockFileWithInvalidAccessToken
+GetPutFileWithInvalidAccessToken
+
+# X-WOPI-ItemVersion is the mtime in seconds, so a PutFile within the same second keeps it
+files.PutFileReturnsDifferentVersion
+
+# The validator CLI sends no real proof, and the app accepts unsigned requests from an
+# editor server without proof keys. WopiProofTest covers proof checks.
+ProofKeys.CurrentInvalid.OldValidSignedWithOldKey
+ProofKeys.CurrentInvalid.OldInvalid
+ProofKeys.TimestampOlderThan20Min
