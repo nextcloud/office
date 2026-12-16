@@ -15,9 +15,10 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\Cache\IFileAccess;
 
 /**
- * Finds the files under a folder that have a token or a lock. It reads the files office holds
- * rows for and asks the file cache which of them are in the folder, so the cost grows with the
- * number of sessions, not with the size of the folder.
+ * Finds the files under a folder that have a live token or lock. It reads the files office holds
+ * live rows for and asks the file cache which of them are in the folder, so the cost grows with
+ * the number of open sessions on the instance, not with the size of the folder. Expired rows are
+ * left to the cleanup job.
  */
 class SessionFilesInFolder {
 	private const int PAGE = IQueryBuilder::MAX_IN_PARAMETERS;
@@ -30,7 +31,7 @@ class SessionFilesInFolder {
 	}
 
 	/**
-	 * IDs of the files below the folder, at any depth, that have a token or a lock.
+	 * IDs of the files below the folder, at any depth, that have a live token or lock.
 	 *
 	 * @return int[]
 	 */
@@ -44,7 +45,7 @@ class SessionFilesInFolder {
 	}
 
 	/**
-	 * IDs of the files in a storage, such as a user's home, that have a token or a lock.
+	 * IDs of the files in a storage, such as a user's home, that have a live token or lock.
 	 *
 	 * @return int[]
 	 */
@@ -58,7 +59,7 @@ class SessionFilesInFolder {
 		foreach ([$this->wopiMapper, $this->wopiLockMapper] as $mapper) {
 			$after = 0;
 			do {
-				$fileIds = $mapper->getFileIdsAfter($after, self::PAGE);
+				$fileIds = $mapper->getLiveFileIdsAfter($after, self::PAGE);
 				if ($fileIds === []) {
 					break;
 				}

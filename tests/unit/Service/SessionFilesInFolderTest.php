@@ -53,13 +53,13 @@ final class SessionFilesInFolderTest extends TestCase {
 	}
 
 	/**
-	 * A mapper holding rows for these file IDs, paged as getFileIdsAfter() does.
+	 * A mapper holding rows for these file IDs, paged as getLiveFileIdsAfter() does.
 	 *
 	 * @param int[] $fileIds
 	 */
 	private function holding((WopiMapper&MockObject)|(WopiLockMapper&MockObject) $mapper, array $fileIds): void {
 		sort($fileIds);
-		$mapper->method('getFileIdsAfter')->willReturnCallback(function (int $after, int $limit) use ($fileIds): array {
+		$mapper->method('getLiveFileIdsAfter')->willReturnCallback(function (int $after, int $limit) use ($fileIds): array {
 			$this->pagesRead++;
 			return array_slice(array_values(array_filter($fileIds, static fn (int $id): bool => $id > $after)), 0, $limit);
 		});
