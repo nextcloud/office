@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Controller;
 
 use OCA\Office\Controller\ShareController;
+use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\TokenManager;
@@ -134,6 +135,8 @@ final class ShareControllerTest extends TestCase {
 		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
+		$this->discoveryService->method('supportsAccessHeader')->willReturn(true);
+
 		$response = $this->controller->openShare('shareTok');
 
 		$this->assertInstanceOf(TemplateResponse::class, $response);
@@ -143,6 +146,18 @@ final class ShareControllerTest extends TestCase {
 		$this->assertSame(1700036000000, $this->initialState['editor']['accessTokenTtl']);
 		$this->assertSame('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123', $this->initialState['editor']['editorUrl']);
 		$this->assertSame([], $response->getParams(), 'the page data comes from the initial state');
+		$this->assertSame(WopiController::ACCESS_TOKEN_HEADER, $this->initialState['editor']['accessTokenHeader']);
+	}
+
+	public function testSharedEditorPageNamesNoTokenHeaderWhenTheEditorDoesNotAnnounceIt(): void {
+		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+		$this->discoveryService->method('supportsAccessHeader')->willReturn(false);
+
+		$response = $this->controller->openShare('shareTok');
+
+		$this->assertInstanceOf(TemplateResponse::class, $response);
+		$this->assertNull($this->initialState['editor']['accessTokenHeader']);
 	}
 
 	public function testUnusableEditorUrlFailsInsteadOfRenderingABlockedPage(): void {

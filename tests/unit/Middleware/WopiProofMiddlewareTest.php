@@ -44,6 +44,9 @@ final class WopiProofMiddlewareTest extends TestCase {
 	private array $fixture;
 	/** @var array<string, string> */
 	private array $headers = [];
+	/** @var array<string, string> */
+	private array $params = [];
+	private string $requestUri;
 	private ?WopiProofKeys $keys;
 	private int $now = 1793016000 + 60;
 	private DiscoveryService&MockObject $discoveryService;
@@ -63,15 +66,12 @@ final class WopiProofMiddlewareTest extends TestCase {
 			'X-WOPI-TimeStamp' => $this->fixture['timestamp'],
 		];
 
-		$requestUri = substr($this->fixture['url'], strlen(self::CALLBACK_BASE));
+		$this->requestUri = substr($this->fixture['url'], strlen(self::CALLBACK_BASE));
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
-		$request->method('getRequestUri')->willReturn($requestUri);
-		$request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => match ($name) {
-			'access_token' => $this->fixture['accessToken'],
-			'fileId' => '82',
-			default => $default,
-		});
+		$request->method('getRequestUri')->willReturnCallback(fn (): string => $this->requestUri);
+		$this->params = ['access_token' => $this->fixture['accessToken'], 'fileId' => '82'];
+		$request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('getProofKeys')->willReturnCallback(fn (): ?WopiProofKeys => $this->keys);
@@ -86,7 +86,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
-		$this->wopiMapper->method('getWopiForToken')->willReturnCallback(fn (string $token): Wopi => match ($this->token) {
+		$this->wopiMapper->method('getWopiForToken')->willReturnCallback(fn (string $token): Wopi => match ($token === '' ? 'unknown' : $this->token) {
 			'valid' => new Wopi(),
 			'unknown' => throw new UnknownTokenException('Could not find token.'),
 			'expired' => throw new ExpiredTokenException('Provided token is expired.'),
@@ -103,6 +103,78 @@ final class WopiProofMiddlewareTest extends TestCase {
 	public function testAcceptsTheEditorsSignatureOverTheUrlItCalled(): void {
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 		$this->addToAssertionCount(1);
+	}
+
+	/**
+	 * tests/fixtures/wopi-proof-euro-office-header.json: a request signed by Euro-Office's
+	 * prepareWopiRequest (DocService/sources/wopiUtils.js) given access_header
+	 * "X-Office-Access-Token: <token>" and throwaway RSA keys, so the URL it called carries
+	 * no access_token and the token travels in the header.
+	 */
+	private function useHeaderModeFixture(): void {
+		$this->fixture = json_decode((string)file_get_contents(__DIR__ . '/../../fixtures/wopi-proof-euro-office-header.json'), true);
+		$d = $this->fixture['discovery'];
+		$this->keys = new WopiProofKeys($d['modulus'], $d['exponent'], $d['oldmodulus'], $d['oldexponent']);
+		$this->headers = [
+			'X-Office-Access-Token' => $this->fixture['accessToken'],
+			'X-WOPI-Proof' => $this->fixture['proofCurrentKey'],
+			'X-WOPI-ProofOld' => $this->fixture['proofOldKey'],
+			'X-WOPI-TimeStamp' => $this->fixture['timestamp'],
+		];
+		$this->params = ['fileId' => '82'];
+		$this->requestUri = substr($this->fixture['url'], strlen(self::CALLBACK_BASE));
+		// .NET ticks to Unix seconds, one minute after signing.
+		$this->now = intdiv((int)$this->fixture['timestamp'], 10_000_000) - 62135596800 + 60;
+	}
+
+	public function testAcceptsTheEditorsSignatureOverAUrlWithoutTheToken(): void {
+		$this->useHeaderModeFixture();
+
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+		$this->addToAssertionCount(1);
+	}
+
+	public function testPicksUpKeysTheEditorRegeneratedForATokenSentAsHeader(): void {
+		$this->useHeaderModeFixture();
+		$d = $this->fixture['discovery'];
+		$current = $this->keys;
+		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
+		$this->headers['X-WOPI-ProofOld'] = '';
+		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($current);
+
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	public function testRejectsAHeaderModeProofWithAnotherHeaderToken(): void {
+		$this->useHeaderModeFixture();
+		$this->headers['X-Office-Access-Token'] = 'another-token';
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	public function testRejectsAHeaderModeProofWithoutTheToken(): void {
+		$this->useHeaderModeFixture();
+		unset($this->headers['X-Office-Access-Token']);
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	public function testRejectsAHeaderModeProofReplayedWithTheTokenInTheUrl(): void {
+		$this->useHeaderModeFixture();
+		$this->requestUri .= '?access_token=' . $this->fixture['accessToken'];
+		$this->params['access_token'] = $this->fixture['accessToken'];
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	public function testRejectsAProofWithoutAnyToken(): void {
+		unset($this->params['access_token']);
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
 
 	public function testRejectsAForgedProof(): void {
