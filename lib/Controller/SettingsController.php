@@ -71,7 +71,7 @@ class SettingsController extends Controller {
 		// The discovery document depends on wopi_url: forget the previous editor server's
 		// and fetch the new one now, so the file actions don't wait for the background job.
 		$this->discoveryService->resetCache();
-		$this->discoveryService->refresh(force: true);
+		$this->discoveryService->refresh(force: true, acceptUnsigned: true);
 
 		return new DataResponse([]);
 	}

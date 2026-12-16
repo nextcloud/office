@@ -185,10 +185,10 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testRefreshStoresTheFetchedDocumentAsLazyConfig(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$this->mockFetchReturns('<fresh/>');
+		$this->mockFetchReturns('<wopi-discovery/>');
 
 		$this->assertTrue($this->service->refresh());
-		$this->assertSame('<fresh/>', $this->service->get());
+		$this->assertSame('<wopi-discovery/>', $this->service->get());
 		$this->assertTrue($this->lazyKeys['discovery']);
 	}
 
@@ -196,7 +196,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 
 		$response = $this->createMock(IResponse::class);
-		$response->method('getBody')->willReturn('<discovery/>');
+		$response->method('getBody')->willReturn('<wopi-discovery/>');
 
 		$client = $this->createMock(IClient::class);
 		$client->expects($this->once())
@@ -223,7 +223,7 @@ final class DiscoveryServiceTest extends TestCase {
 		]);
 
 		$response = $this->createMock(IResponse::class);
-		$response->method('getBody')->willReturn('<discovery/>');
+		$response->method('getBody')->willReturn('<wopi-discovery/>');
 
 		$client = $this->createMock(IClient::class);
 		$client->expects($this->once())
@@ -269,11 +269,11 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testRefreshStoresTheDocumentOfTheNewEditorUrl(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<fresh/>', 'discovery_url' => 'http://old-eo']);
-		$this->mockFetchReturns('<fresh/>');
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<wopi-discovery/>', 'discovery_url' => 'http://old-eo']);
+		$this->mockFetchReturns('<wopi-discovery/>');
 
 		$this->assertTrue($this->service->refresh());
-		$this->assertSame('<fresh/>', $this->service->get());
+		$this->assertSame('<wopi-discovery/>', $this->service->get());
 	}
 
 	public function testRefreshDoesNotStoreAnUnparsableAnswer(): void {
@@ -282,6 +282,58 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertFalse(@$this->service->refresh());
 		$this->assertSame('<stored/>', $this->service->get());
+	}
+
+	public function testRefreshDoesNotStoreAnAnswerThatIsNotWopiDiscovery(): void {
+		// E.g. the login page of an authenticating proxy, or a misrouted virtual host.
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
+		$this->mockFetchReturns('<html><body><form>Log in</form></body></html>');
+
+		$this->assertFalse($this->service->refresh());
+		$this->assertSame('<stored/>', $this->service->get());
+	}
+
+	public function testADocumentWithProofKeysIsNotReplacedByOneWithout(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery_url' => 'http://eo']);
+		$this->withDiscoveryXml(self::SIGNING);
+		$this->service->getProofKeys();
+		$this->mockFetchReturns('<wopi-discovery/>');
+		$this->logger->expects($this->once())->method('warning');
+
+		$this->assertFalse($this->service->refresh(force: true));
+		$this->assertSame(self::SIGNING, $this->service->get());
+		$this->now += 3600;
+		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
+	}
+
+	public function testKeysKnownWithoutAStoredDocumentAreNotDroppedByOneWithout(): void {
+		// After the upgrade, before the first fetch: keys learned from the old memcache copy.
+		$this->mockAppConfig([
+			'wopi_url' => 'http://eo',
+			'proof_keys' => 'Q3Vy|AQAB|T2xk|AQAB',
+			'proof_keys_checked_at' => $this->now,
+		]);
+		$this->mockFetchReturns('<wopi-discovery/>');
+
+		$this->assertFalse($this->service->refresh(force: true));
+		$this->assertNull($this->service->get());
+		$this->now += 3600;
+		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
+	}
+
+	public function testTheAdminSaveReplacesADocumentWithProofKeysByOneWithoutAtOnce(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery_url' => 'http://eo']);
+		$this->withDiscoveryXml(self::SIGNING);
+		$this->service->getProofKeys();
+		$this->mockFetchReturns('<wopi-discovery/>');
+
+		$this->assertTrue($this->service->refresh(force: true, acceptUnsigned: true));
+		// The next background run, even before a WOPI request, keeps it without a complaint.
+		$this->logger->expects($this->never())->method('warning');
+		$this->assertTrue($this->service->refresh(force: true));
+
+		$this->assertSame('<wopi-discovery/>', $this->service->get());
+		$this->assertNull($this->service->getProofKeys());
 	}
 
 	public function testRefreshDoesNotFetchWhenEditorUrlIsNotConfigured(): void {
@@ -303,7 +355,7 @@ final class DiscoveryServiceTest extends TestCase {
 	public function testForcedRefreshIgnoresARememberedFailure(): void {
 		$this->localCache->set('discovery_failed', true);
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$this->mockFetchReturns('<fresh/>');
+		$this->mockFetchReturns('<wopi-discovery/>');
 
 		$this->assertTrue($this->service->refresh(force: true));
 		$this->assertFalse($this->localCache->hasKey('discovery_failed'));
@@ -840,14 +892,14 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(1, $this->fetches);
 	}
 
-	public function testARefreshFindingAnEditorThatStoppedSigningStoresNoKeys(): void {
+	public function testARefreshFindingAnEditorThatStoppedSigningKeepsTheKeys(): void {
+		// Only the admin settings save accepts discovery without keys once they are known.
 		$this->fetchesReturn([self::SIGNING, '<wopi-discovery/>']);
 		$this->learnKeys();
 		$this->now += 10;
 
-		$this->assertNull($this->request()->refreshProofKeys());
-		$this->assertSame('', $this->config['proof_keys']);
-		$this->assertSame($this->now, $this->config['proof_keys_checked_at']);
+		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertStringStartsWith('Q3Vy|', (string)$this->config['proof_keys']);
 	}
 
 	public function testResetCacheForgetsTheKeysOfThePreviousEditor(): void {

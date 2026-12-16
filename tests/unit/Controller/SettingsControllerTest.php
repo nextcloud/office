@@ -40,14 +40,14 @@ final class SettingsControllerTest extends TestCase {
 		$discovery->method('resetCache')->willReturnCallback(function () use (&$calls): void {
 			$calls[] = 'reset';
 		});
-		$discovery->method('refresh')->willReturnCallback(function (bool $force) use (&$calls): bool {
-			$calls[] = $force ? 'refresh:forced' : 'refresh';
+		$discovery->method('refresh')->willReturnCallback(function (bool $force, bool $acceptUnsigned) use (&$calls): bool {
+			$calls[] = 'refresh' . ($force ? ':forced' : '') . ($acceptUnsigned ? ':unsigned' : '');
 			return true;
 		});
 		$controller = new SettingsController('office', $this->createMock(IRequest::class), $this->createMock(IAppConfig::class), $discovery);
 
 		$controller->setAdmin('https://eo.example.com');
 
-		$this->assertSame(['reset', 'refresh:forced'], $calls);
+		$this->assertSame(['reset', 'refresh:forced:unsigned'], $calls);
 	}
 }

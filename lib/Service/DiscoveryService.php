@@ -78,9 +78,12 @@ class DiscoveryService {
 	 * Fetch discovery from the editor server and store it.
 	 *
 	 * @param bool $force also fetch while this node remembers a recent failure
+	 * @param bool $acceptUnsigned also replace a document with proof keys by one without; only
+	 *                             for the admin's save, a background fetch could have reached
+	 *                             something else than the editor (a misrouted proxy)
 	 * @return bool whether a valid document was fetched and stored
 	 */
-	public function refresh(bool $force = false): bool {
+	public function refresh(bool $force = false, bool $acceptUnsigned = false): bool {
 		$localCache = $this->cacheFactory->createLocal('office');
 		if ($this->getEditorUrl() === '' || (!$force && $localCache->get(self::FAILURE_CACHE_KEY) !== null)) {
 			return false;
@@ -88,8 +91,11 @@ class DiscoveryService {
 
 		try {
 			$xml = $this->fetch();
-			// Only a parsable document replaces the stored one.
+			// Only WOPI discovery replaces the stored document, not e.g. a proxy's login page.
 			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+			if ($parsed->getName() !== 'wopi-discovery') {
+				throw new \UnexpectedValueException('The answer is not a WOPI discovery document but <' . $parsed->getName() . '>');
+			}
 		} catch (\Throwable $e) {
 			$localCache->set(self::FAILURE_CACHE_KEY, true, self::FAILURE_CACHE_TTL);
 			// Only an error while nothing works yet; with a stored copy the editor still opens, and
@@ -100,10 +106,18 @@ class DiscoveryService {
 		}
 
 		$localCache->remove(self::FAILURE_CACHE_KEY);
+		// Losing the proof keys would switch off the checks of who calls the WOPI endpoints.
+		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
+			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Office admin settings to accept it.');
+			return false;
+		}
+
 		if ($xml !== $this->get()) {
 			$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $xml, lazy: true);
 			$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, $this->parseMimeTypes($parsed));
 			$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_URL_CONFIG, $this->getEditorUrl());
+			// The keys of the new document are in force right away.
+			$this->storeProofKeysFrom($xml);
 		}
 		return true;
 	}
@@ -295,9 +309,27 @@ class DiscoveryService {
 	 * @throws \Exception on malformed XML
 	 */
 	private function parseProofKeys(string $xml): ?WopiProofKeys {
-		$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+		return $this->proofKeysIn(new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA));
+	}
 
-		$elements = $parsed->xpath('//proof-key');
+	/**
+	 * Whether the editor has been seen signing: the stored document has keys, or keys are
+	 * remembered without one (stored before discovery was kept in app config).
+	 */
+	private function hasKnownProofKeys(): bool {
+		if ($this->storedProofKeys() !== null) {
+			return true;
+		}
+		$stored = $this->get();
+		try {
+			return $stored !== null && $this->parseProofKeys($stored) !== null;
+		} catch (\Exception) {
+			return false;
+		}
+	}
+
+	private function proofKeysIn(SimpleXMLElement $discovery): ?WopiProofKeys {
+		$elements = $discovery->xpath('//proof-key');
 		if (!is_array($elements) || $elements === []) {
 			return null;
 		}
