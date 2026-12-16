@@ -16,21 +16,44 @@ use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use SimpleXMLElement;
 
 class DiscoveryService {
-	private const string CACHE_KEY = 'discovery';
-	private const int CACHE_TTL = 3600;
-	// get() runs while rendering every Files page (file actions), so an unreachable editor
-	// server must not be retried, and waited on, by every page load. Kept in the local cache
-	// (memcache.local): whether the editor is reachable is per web server, and one node's
-	// failure must not hide discovery from the others. Without a local cache NC hands out a
-	// null cache and failures aren't remembered; a Redis local cache shares the marker.
+	// The last discovery document fetched from the editor server. Kept in app config so every
+	// node reads the same copy and nothing is fetched while a page renders: RefreshDiscoveryJob
+	// fetches it in the background, the admin settings save and an explicit editor open fetch it
+	// only when nothing is stored yet. Lazy, so it's loaded only by the requests that read it.
+	// Stored as "<editor URL>\n<document>": after `wopi_url` changes (occ, or the admin settings
+	// while a background fetch runs) the old editor's document is not used, whatever order the
+	// writes of different processes land in.
+	private const string DISCOVERY_CONFIG = 'discovery';
+	// The mimetypes the file actions need on every Files page, parsed when the document is
+	// stored and kept next to it with the same editor URL, so pages read a small value instead
+	// of the document.
+	private const string MIMES_CONFIG = 'supported_mimes';
+	// Files can be opened as these before discovery is stored for the configured editor (`occ`
+	// config, or a failed install or upgrade fetch): opening one fetches it. The OOXML and ODF
+	// documents, spreadsheets and presentations, which Euro-Office's discovery lists with an edit
+	// action.
+	private const array FALLBACK_MIMES = [
+		'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+		'application/vnd.oasis.opendocument.text',
+		'application/vnd.oasis.opendocument.spreadsheet',
+		'application/vnd.oasis.opendocument.presentation',
+	];
+	// A failed fetch is not retried by this web server for a minute, so opening files while the
+	// editor server is down doesn't wait on it each time. Per node (memcache.local): whether the
+	// editor is reachable is per web server. The background job ignores it.
 	private const string FAILURE_CACHE_KEY = 'discovery_failed';
 	private const int FAILURE_CACHE_TTL = 60;
+	// Real documents are below 100 KiB; a larger answer is something else, and receiving it
+	// whole would cost memory or disk on every node and end up in app config.
+	private const int MAX_DOCUMENT_SIZE = 1024 * 1024;
 	// The editor's proof keys, remembered in app config rather than a memcache: WOPI requests
-	// check them on every call, which must not mean a discovery fetch per request on instances
-	// without memcache.local, and once the editor has been seen signing, a failed discovery
+	// check them on every call, and once the editor has been seen signing, a failed discovery
 	// fetch must not switch the checks off.
 	private const string PROOF_KEYS_CONFIG = 'proof_keys';
 	private const string PROOF_KEYS_CHECKED_AT_CONFIG = 'proof_keys_checked_at';
@@ -52,59 +75,91 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Return cached discovery XML string, fetching from the editor server if needed.
+	 * The stored discovery document, or null before the first successful fetch from the current
+	 * `wopi_url`. Never fetches.
 	 */
 	public function get(): ?string {
-		$cache = $this->cacheFactory->createDistributed('office');
-		/** @psalm-suppress MixedAssignment ICache::get() is untyped; only a string is a cached document */
-		$cached = $cache->get(self::CACHE_KEY);
-		if (is_string($cached)) {
-			return $cached;
-		}
-
-		return $this->fetchUnlessFailing();
+		$stored = $this->appConfig->getValueString(Application::APP_ID, self::DISCOVERY_CONFIG, '', lazy: true);
+		[$url, $xml] = array_pad(explode("\n", $stored, 2), 2, '');
+		return $url === $this->getEditorUrl() && $xml !== '' ? $xml : null;
 	}
 
 	/**
-	 * Fetch discovery, unless the editor server isn't configured or this web server failed
-	 * to reach it within FAILURE_CACHE_TTL; a failure is logged and remembered.
+	 * Fetch discovery from the editor server and store it.
+	 *
+	 * @param bool $force also fetch while this node remembers a recent failure
+	 * @param bool $acceptUnsigned also replace a document with proof keys by one without; only
+	 *                             for the admin's save, a background fetch could have reached
+	 *                             something else than the editor (a misrouted proxy)
+	 * @return bool whether a valid document was fetched and stored
 	 */
-	private function fetchUnlessFailing(): ?string {
+	public function refresh(bool $force = false, bool $acceptUnsigned = false): bool {
 		$localCache = $this->cacheFactory->createLocal('office');
-		if ($this->getEditorUrl() === '' || $localCache->get(self::FAILURE_CACHE_KEY) !== null) {
-			return null;
+		$url = $this->getEditorUrl();
+		if ($url === '' || (!$force && $localCache->get(self::FAILURE_CACHE_KEY) !== null)) {
+			return false;
 		}
 
 		try {
-			return $this->fetch();
+			$xml = $this->fetch($url);
+			// Only WOPI discovery replaces the stored document, not e.g. a proxy's login page.
+			$parsed = $this->parse($xml);
+			if ($parsed->getName() !== 'wopi-discovery') {
+				throw new \UnexpectedValueException('The answer is not a WOPI discovery document but <' . $parsed->getName() . '>');
+			}
 		} catch (\Throwable $e) {
 			$localCache->set(self::FAILURE_CACHE_KEY, true, self::FAILURE_CACHE_TTL);
-			$this->logger->error('Failed to fetch WOPI discovery: ' . $e->getMessage(), ['exception' => $e]);
-			return null;
+			// Only an error while nothing works yet; with a stored copy the editor still opens, and
+			// the background job would otherwise log an error every 15 minutes during an outage.
+			$level = $this->get() === null ? LogLevel::ERROR : LogLevel::WARNING;
+			$this->logger->log($level, 'Failed to fetch WOPI discovery: ' . $e->getMessage(), ['exception' => $e]);
+			return false;
 		}
+
+		$localCache->remove(self::FAILURE_CACHE_KEY);
+		// Losing the proof keys would switch off the checks of who calls the WOPI endpoints.
+		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
+			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Office admin settings to accept it.');
+			return false;
+		}
+
+		// Both are written every time, so a run cut off between them is completed by the next
+		// one; app config skips a write that doesn't change the value.
+		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, ['url' => $url, 'mimes' => $this->parseMimeTypes($parsed)]);
+		if ($this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true)) {
+			// The keys of the new document are in force right away.
+			$this->storeProofKeysFrom($xml);
+		}
+		return true;
 	}
 
 	/**
-	 * Fetch discovery XML from the editor server and cache it.
-	 *
-	 * @throws \Exception if the request fails
+	 * @throws \Exception if the request fails or the answer is too large
 	 */
-	public function fetch(): string {
+	private function fetch(string $editorUrl): string {
 		$client = $this->clientService->newClient();
-		$url = $this->getEditorUrl() . '/hosting/discovery';
-
-		$response = $client->get($url, $this->getRequestOptions());
-		$body = (string)$response->getBody();
-
-		$cache = $this->cacheFactory->createDistributed('office');
-		$cache->set(self::CACHE_KEY, $body, self::CACHE_TTL);
-
-		return $body;
+		$response = $client->get($editorUrl . '/hosting/discovery', $this->getRequestOptions());
+		$body = $response->getBody();
+		if (!is_resource($body)) {
+			throw new \UnexpectedValueException('The discovery answer is not a stream');
+		}
+		try {
+			$xml = stream_get_contents($body, self::MAX_DOCUMENT_SIZE + 1);
+		} finally {
+			fclose($body);
+		}
+		if ($xml === false || strlen($xml) > self::MAX_DOCUMENT_SIZE) {
+			throw new \LengthException('The discovery answer is larger than ' . self::MAX_DOCUMENT_SIZE . ' bytes');
+		}
+		return $xml;
 	}
 
+	/**
+	 * Forget everything learned from the previous editor server, after its URL changed.
+	 */
 	public function resetCache(): void {
-		$cache = $this->cacheFactory->createDistributed('office');
-		$cache->remove(self::CACHE_KEY);
+		$this->appConfig->deleteKey(Application::APP_ID, self::DISCOVERY_CONFIG);
+		$this->appConfig->deleteKey(Application::APP_ID, self::MIMES_CONFIG);
 		// Only clears this node; other nodes retry once their marker expires.
 		$this->cacheFactory->createLocal('office')->remove(self::FAILURE_CACHE_KEY);
 		// A different editor server has different keys.
@@ -113,11 +168,19 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Whether discovery can be read right now, so callers can tell an unreachable or
-	 * unconfigured editor server apart from a file type it doesn't handle.
+	 * Whether a discovery document is stored. Never fetches.
 	 */
 	public function isAvailable(): bool {
 		return $this->get() !== null;
+	}
+
+	/**
+	 * For an explicit editor open: whether discovery can be read, fetching it once when nothing
+	 * is stored yet (fresh install, before the background job ran), so callers can tell an
+	 * unreachable or unconfigured editor server apart from a file type it doesn't handle.
+	 */
+	public function ensureAvailable(): bool {
+		return $this->isAvailable() || $this->refresh();
 	}
 
 	/**
@@ -139,8 +202,7 @@ class DiscoveryService {
 		}
 
 		try {
-			// LIBXML_NONET prevents libxml from making network requests while parsing (e.g. external DTD subsets).
-			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+			$parsed = $this->parse($xml);
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
 			return null;
@@ -158,26 +220,36 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Return all MIME types advertised by the editor's discovery XML.
+	 * The MIME types files can be opened as: the stored discovery's, or FALLBACK_MIMES while
+	 * nothing is stored for the configured editor. Empty without an editor URL. Never fetches,
+	 * and doesn't load the discovery document.
 	 *
-	 * Returns an empty array if discovery XML is unavailable or unparseable.
-	 *
-	 * @return string[]
+	 * @return list<string>
 	 */
-	public function getSupportedMimeTypes(): array {
-		$xml = $this->get();
-		if ($xml === null) {
+	public function getOpenableMimeTypes(): array {
+		if ($this->getEditorUrl() === '') {
 			return [];
 		}
+		return $this->storedMimeTypes() ?? self::FALLBACK_MIMES;
+	}
 
-		try {
-			$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
-		} catch (\Exception $e) {
-			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
-			return [];
+	/**
+	 * @return list<string>|null null when no list is stored for the current editor URL
+	 */
+	private function storedMimeTypes(): ?array {
+		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
+		$mimes = $stored['mimes'] ?? null;
+		if (($stored['url'] ?? null) !== $this->getEditorUrl() || !is_array($mimes)) {
+			return null;
 		}
+		return array_values(array_filter($mimes, 'is_string'));
+	}
 
-		$names = $parsed->xpath('//app/@name');
+	/**
+	 * @return list<string>
+	 */
+	private function parseMimeTypes(SimpleXMLElement $discovery): array {
+		$names = $discovery->xpath('//app/@name');
 		$mimes = [];
 		foreach (is_array($names) ? $names : [] as $name) {
 			$mime = (string)$name;
@@ -185,7 +257,6 @@ class DiscoveryService {
 				$mimes[] = $mime;
 			}
 		}
-
 		return array_values(array_unique($mimes));
 	}
 
@@ -228,7 +299,7 @@ class DiscoveryService {
 	 * Reread the proof keys from the editor now, at most once per PROOF_REFRESH_PERIOD;
 	 * otherwise return the known keys.
 	 *
-	 * The known keys and the cached discovery stay in place until the new keys are stored,
+	 * The known keys and the stored discovery stay in place until the new keys are stored,
 	 * so requests arriving during the fetch use them rather than fetching too.
 	 */
 	public function refreshProofKeys(): ?WopiProofKeys {
@@ -236,7 +307,8 @@ class DiscoveryService {
 			return $this->getProofKeys();
 		}
 
-		return $this->storeProofKeysFrom($this->fetchUnlessFailing());
+		// Not forced: while this web server remembers a failed fetch, the known keys stay.
+		return $this->refresh() ? $this->storeProofKeysFrom($this->get()) : $this->storedProofKeys();
 	}
 
 	/**
@@ -268,9 +340,43 @@ class DiscoveryService {
 	 * @throws \Exception on malformed XML
 	 */
 	private function parseProofKeys(string $xml): ?WopiProofKeys {
-		$parsed = new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+		return $this->proofKeysIn($this->parse($xml));
+	}
 
-		$elements = $parsed->xpath('//proof-key');
+	/**
+	 * @throws \Exception on malformed XML, without a PHP warning per libxml error: the
+	 *                    background job would log them on every run while the editor answers
+	 *                    with something else
+	 */
+	private function parse(string $xml): SimpleXMLElement {
+		$previous = libxml_use_internal_errors(true);
+		try {
+			// LIBXML_NONET prevents libxml from making network requests while parsing (e.g. external DTD subsets).
+			return new SimpleXMLElement($xml, LIBXML_NONET | LIBXML_NOCDATA);
+		} finally {
+			libxml_clear_errors();
+			libxml_use_internal_errors($previous);
+		}
+	}
+
+	/**
+	 * Whether the editor has been seen signing: the stored document has keys, or keys are
+	 * remembered without one (stored before discovery was kept in app config).
+	 */
+	private function hasKnownProofKeys(): bool {
+		if ($this->storedProofKeys() !== null) {
+			return true;
+		}
+		$stored = $this->get();
+		try {
+			return $stored !== null && $this->parseProofKeys($stored) !== null;
+		} catch (\Exception) {
+			return false;
+		}
+	}
+
+	private function proofKeysIn(SimpleXMLElement $discovery): ?WopiProofKeys {
+		$elements = $discovery->xpath('//proof-key');
 		if (!is_array($elements) || $elements === []) {
 			return null;
 		}
@@ -363,6 +469,16 @@ class DiscoveryService {
 		$options = [
 			'connect_timeout' => 5,
 			'timeout' => 15,
+			// Nextcloud's client receives the whole body into php://temp, `stream` or not; this
+			// stops the transfer once it is too large. It counts the bytes on the wire, so a
+			// compressed answer is capped again when fetch() reads it.
+			'progress' => static function (int $downloadTotal, int $downloaded): void {
+				if ($downloadTotal > self::MAX_DOCUMENT_SIZE || $downloaded > self::MAX_DOCUMENT_SIZE) {
+					throw new \LengthException('The discovery answer is larger than ' . self::MAX_DOCUMENT_SIZE . ' bytes');
+				}
+			},
+			// The received body as a resource, so fetch() reads at most MAX_DOCUMENT_SIZE of it.
+			'stream' => true,
 			'nextcloud' => ['allow_local_address' => true],
 		];
 

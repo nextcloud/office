@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
 	Representative Collabora-style WOPI discovery document. App names are MIME
-	types, not product names - this is the shape DiscoveryService::getSupportedMimeTypes()
-	was written against, in contrast to discovery-onlyoffice.xml.
+	types, not product names - this is the shape DiscoveryService reads its mimetype list
+	from, in contrast to discovery-onlyoffice.xml.
 -->
 <wopi-discovery>
 	<net-zone name="external-http">

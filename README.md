@@ -11,7 +11,7 @@ authority, lock manager); Euro-Office acts as the WOPI client (rendering, editin
 - **Full-page editor** at `/apps/office/open?fileId=N`
 - **Document overview** — browse, filter, search, and create office documents
 - **WOPI host implementation** — see [WOPI spec compliance](#wopi-spec-compliance) below
-- **Files app integration** — DEFAULT file action for all MIME types advertised by the editor
+- **Files app integration** — DEFAULT file action for all MIME types advertised by the editor; before its discovery is stored, for the OOXML and ODF documents, spreadsheets and presentations, and opening one fetches it
 - **Public share support** — guest tokens for link-share access
 - **Range reads** — partial file delivery via HTTP Range for large documents
 - **Conflict-free close** — editor close returns the user to the overview via `history.back()`
@@ -184,7 +184,7 @@ Browser                  NC (WOPI host)                  Euro-Office (WOPI clien
 | `WopiProofMiddleware` / `WopiProofVerifier` | Require the editor's proof signature when discovery publishes keys |
 | `WopiAllowlistMiddleware` | Optional `wopi_allowlist` of editor addresses for the WOPI endpoints |
 | `TokenManager` | Creates and validates WOPI tokens; manages token TTL and guest vs user access |
-| `DiscoveryService` | Fetches and caches the editor's discovery XML; resolves MIME → action URL |
+| `DiscoveryService` | Stores the editor's discovery XML (fetched in the background by `RefreshDiscoveryJob`; Files pages never fetch, opening a file fetches once if nothing is stored); resolves MIME → action URL |
 | `ShareController` | Issues guest tokens for public share links |
 | `WopiMapper` / `WopiLockMapper` | Persistence for WOPI tokens and file locks |
 | `CleanupJob` | Background job — expires stale locks and tokens |
@@ -200,8 +200,11 @@ is in the page of whoever opened the document, the app also checks the caller:
   request must carry a valid `X-WOPI-Proof` / `X-WOPI-ProofOld` signature and an
   `X-WOPI-TimeStamp` no older than 20 minutes, or it gets 403. Collabora always signs;
   Euro-Office signs when its WOPI keys are configured (its images generate them with
-  `WOPI_ENABLED=true`, the same switch that turns WOPI on). The integration tests run
-  against a stub editor that publishes a proof key and signs their requests.
+  `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor has
+  published keys, a discovery without them is only accepted when an admin saves the
+  Office settings, so a fetch that reached something else can't switch the check off.
+  The integration tests run against a stub editor that publishes a proof key and signs
+  their requests.
 - **Allowlist.** `occ config:app:set office wopi_allowlist --value="10.0.0.0/24 192.0.2.7"`
   restricts the WOPI endpoints to those addresses (IPs or CIDR ranges); empty leaves
   them open.

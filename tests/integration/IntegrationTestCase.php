@@ -83,7 +83,10 @@ abstract class IntegrationTestCase extends TestCase {
 			$appConfig->deleteKey(Application::APP_ID, $key);
 		}
 		$appConfig->setValueString(Application::APP_ID, 'wopi_url', $editor->url);
-		Server::get(DiscoveryService::class)->resetCache();
+		// What saving the admin settings does: forget the previous editor, fetch this one's discovery.
+		$discovery = Server::get(DiscoveryService::class);
+		$discovery->resetCache();
+		self::assertTrue($discovery->refresh(force: true), 'discovery from the stub editor');
 		self::waitForWebServerConfig();
 
 		register_shutdown_function(static function () use ($editor, $saved): void {
@@ -95,7 +98,10 @@ abstract class IntegrationTestCase extends TestCase {
 					$appConfig->setValueString(Application::APP_ID, $key, $value);
 				}
 			}
-			Server::get(DiscoveryService::class)->resetCache();
+			$discovery = Server::get(DiscoveryService::class);
+			$discovery->resetCache();
+			// Back to the restored editor right away, not after the next background job.
+			$discovery->refresh(force: true);
 			$editor->stop();
 		});
 

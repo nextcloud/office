@@ -39,7 +39,7 @@ final class LoadAdditionalScriptsListener implements IEventListener {
 		}
 
 		try {
-			$mimes = $this->discoveryService->getSupportedMimeTypes();
+			$mimes = $this->discoveryService->getOpenableMimeTypes();
 		} catch (\Throwable) {
 			$mimes = [];
 		}

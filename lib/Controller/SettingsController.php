@@ -63,14 +63,25 @@ class SettingsController extends Controller {
 			}
 		}
 
-		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', rtrim($wopi_url, '/'));
+		$wopiUrl = rtrim($wopi_url, '/');
+		$editorChanged = $wopiUrl !== $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
+		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($public_wopi_url, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callback_url, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disable_certificate_verification === 'yes' ? 'yes' : 'no');
 
-		// The discovery document depends on wopi_url; a settings change must not
-		// serve actions cached from the previous editor server for up to CACHE_TTL.
-		$this->discoveryService->resetCache();
+		// The discovery document and proof keys belong to the editor at wopi_url: forget the
+		// previous editor's, but keep a working copy when the save fails to fetch from the same one.
+		if ($editorChanged) {
+			$this->discoveryService->resetCache();
+		}
+		// Fetch now, so the file actions don't wait for the background job and the admin sees
+		// whether Nextcloud reaches the editor server.
+		if ($wopiUrl !== '' && !$this->discoveryService->refresh(force: true, acceptUnsigned: true)) {
+			return new DataResponse([
+				'error' => "Settings saved, but the editor server's discovery could not be read from $wopiUrl/hosting/discovery. The Nextcloud log has the details.",
+			], Http::STATUS_BAD_GATEWAY);
+		}
 
 		return new DataResponse([]);
 	}

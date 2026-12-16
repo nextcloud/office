@@ -5,8 +5,8 @@
 	server-side), so this fixture is hand-built from the OnlyOffice WOPI docs
 	(https://api.onlyoffice.com/docs/docs-api/using-wopi/overview/) rather than
 	captured output. App names are product names ("Word", "Excel", ...), NOT MIME
-	types - this is what makes DiscoveryService::getSupportedMimeTypes() return []
-	against this fixture (see DiscoveryServiceTest::testGetSupportedMimeTypesReturnsEmptyArrayForOnlyOfficeStyleDiscovery).
+	types - this is what makes DiscoveryService::getOpenableMimeTypes() return []
+	against this fixture (see DiscoveryServiceTest::testGetOpenableMimeTypesReturnsEmptyArrayForOnlyOfficeStyleDiscovery).
 -->
 <wopi-discovery>
 	<net-zone name="external-http">
