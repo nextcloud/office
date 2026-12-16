@@ -105,14 +105,6 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->addToAssertionCount(1);
 	}
 
-	public function testChecksTheProofAgainstATokenSentAsHeader(): void {
-		unset($this->params['access_token']);
-		$this->headers['X-Office-Access-Token'] = $this->fixture['accessToken'];
-
-		$this->middleware->beforeController($this->wopiController(), 'getFile');
-		$this->addToAssertionCount(1);
-	}
-
 	/**
 	 * tests/fixtures/wopi-proof-euro-office-header.json: a request signed by Euro-Office's
 	 * prepareWopiRequest (DocService/sources/wopiUtils.js) given access_header
