@@ -57,14 +57,17 @@ final class UserDeletedListener implements IEventListener {
 	}
 
 	private function rememberFilesInHome(IUser $user): void {
+		$uid = $user->getUID();
+		// What an earlier, stopped deletion of this user found is stale.
+		unset($this->inHome[$uid]);
 		try {
 			$storageId = $this->mountProviderCollection->getHomeMountForUser($user)->getNumericStorageId();
 			if ($storageId !== null) {
-				$this->inHome[$user->getUID()] = $this->sessionFilesInFolder->findInStorage($storageId);
+				$this->inHome[$uid] = $this->sessionFilesInFolder->findInStorage($storageId);
 			}
 		} catch (\Throwable $e) {
 			// Housekeeping must not stop the user's deletion.
-			$this->logger->error('Could not find the editing sessions in the home of user {uid} before it is deleted.', ['uid' => $user->getUID(), 'exception' => $e]);
+			$this->logger->error('Could not find the editing sessions in the home of user {uid} before it is deleted.', ['uid' => $uid, 'exception' => $e]);
 		}
 	}
 

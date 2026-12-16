@@ -128,6 +128,24 @@ final class UserDeletedListenerTest extends TestCase {
 		$this->listener->handle(new BeforeUserDeletedEvent($this->user('alice')));
 	}
 
+	public function testWhatAStoppedDeletionFoundIsNotUsedByTheNextOne(): void {
+		$calls = 0;
+		$this->sessionFilesInFolder->method('findInStorage')->willReturnCallback(static function () use (&$calls): array {
+			if ($calls++ === 0) {
+				return [11];
+			}
+			throw new \RuntimeException('database gone');
+		});
+		$this->logger->expects($this->once())->method('error');
+
+		// The first deletion fails after its before event; the second finds nothing.
+		$this->listener->handle(new BeforeUserDeletedEvent($this->user('alice')));
+		$this->listener->handle(new BeforeUserDeletedEvent($this->user('alice')));
+		$this->listener->handle(new UserDeletedEvent($this->user('alice')));
+
+		$this->assertSame(['tokens of alice', 'tokens on ', 'locks on '], $this->calls);
+	}
+
 	public function testOtherEventsAreIgnored(): void {
 		$this->listener->handle(new Event());
 
