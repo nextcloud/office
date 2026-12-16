@@ -123,8 +123,9 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->lazyKeys = [];
 	}
 
+	/** Store $xml as the document of the current wopi_url. */
 	private function withDiscoveryXml(string $xml): void {
-		$this->write('discovery', $xml, lazy: true);
+		$this->write('discovery', ($this->config['wopi_url'] ?? '') . "\n" . $xml, lazy: true);
 	}
 
 	private function mockFetchReturns(string $body): IClient&MockObject {
@@ -239,7 +240,8 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testRefreshKeepsTheStoredDocumentAndRemembersTheFailure(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<stored/>');
 		$this->mockFetchFails();
 		// The stored copy still works, so an outage doesn't log an error every job run.
 		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
@@ -268,8 +270,27 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame([], $this->service->getSupportedMimeTypes());
 	}
 
+	public function testAnEditorUrlChangeDuringTheFetchDoesNotPassTheOldDocumentOff(): void {
+		// The admin points wopi_url at another editor while the background job fetches from
+		// the previous one.
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$response = $this->createMock(IResponse::class);
+		$response->method('getBody')->willReturnCallback(function (): string {
+			$this->config['wopi_url'] = 'http://new-eo';
+			return $this->fixture('discovery-collabora.xml');
+		});
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturn($response);
+		$this->clientService->method('newClient')->willReturn($client);
+
+		$this->service->refresh(force: true);
+
+		$this->assertNull($this->service->get());
+		$this->assertSame([], $this->service->getSupportedMimeTypes());
+	}
+
 	public function testRefreshStoresTheDocumentOfTheNewEditorUrl(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<wopi-discovery/>', 'discovery_url' => 'http://old-eo']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => "http://old-eo\n<wopi-discovery/>"]);
 		$this->mockFetchReturns('<wopi-discovery/>');
 
 		$this->assertTrue($this->service->refresh());
@@ -277,7 +298,8 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testRefreshDoesNotStoreAnUnparsableAnswer(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<stored/>');
 		$this->mockFetchReturns('<html>proxy error');
 
 		$this->assertFalse(@$this->service->refresh());
@@ -286,7 +308,8 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testRefreshDoesNotStoreAnAnswerThatIsNotWopiDiscovery(): void {
 		// E.g. the login page of an authenticating proxy, or a misrouted virtual host.
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>', 'discovery_url' => 'http://eo']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<stored/>');
 		$this->mockFetchReturns('<html><body><form>Log in</form></body></html>');
 
 		$this->assertFalse($this->service->refresh());
@@ -294,7 +317,7 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testADocumentWithProofKeysIsNotReplacedByOneWithout(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery_url' => 'http://eo']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->withDiscoveryXml(self::SIGNING);
 		$this->service->getProofKeys();
 		$this->mockFetchReturns('<wopi-discovery/>');
@@ -322,7 +345,7 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testTheAdminSaveReplacesADocumentWithProofKeysByOneWithoutAtOnce(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery_url' => 'http://eo']);
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->withDiscoveryXml(self::SIGNING);
 		$this->service->getProofKeys();
 		$this->mockFetchReturns('<wopi-discovery/>');

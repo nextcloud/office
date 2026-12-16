@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Migration;
 
 use OCA\Office\Migration\RefreshDiscovery;
 use OCA\Office\Service\DiscoveryService;
+use OCP\IAppConfig;
 use OCP\Migration\IOutput;
 use PHPUnit\Framework\TestCase;
 
@@ -19,7 +20,14 @@ class RefreshDiscoveryTest extends TestCase {
 		$discovery = $this->createMock(DiscoveryService::class);
 		$discovery->expects($this->once())->method('refresh')->with(true)->willReturn(false);
 
-		(new RefreshDiscovery($discovery))->run($this->createMock(IOutput::class));
+		(new RefreshDiscovery($discovery, $this->createMock(IAppConfig::class)))->run($this->createMock(IOutput::class));
+	}
+
+	public function testRemovesTheEditorUrlKeyOfEarlierBuilds(): void {
+		$appConfig = $this->createMock(IAppConfig::class);
+		$appConfig->expects($this->once())->method('deleteKey')->with('office', 'discovery_url');
+
+		(new RefreshDiscovery($this->createMock(DiscoveryService::class), $appConfig))->run($this->createMock(IOutput::class));
 	}
 
 	public function testIsRegisteredAsInstallAndPostMigrationStep(): void {
