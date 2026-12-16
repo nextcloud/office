@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Controller;
 
 use OCA\Office\Controller\EditorController;
+use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\TokenManager;
@@ -94,8 +95,19 @@ final class EditorControllerTest extends TestCase {
 		$this->assertSame(1700036000000, $this->initialState['editor']['accessTokenTtl']);
 		$this->assertSame('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123', $this->initialState['editor']['editorUrl']);
 		$this->assertSame([], $response->getParams(), 'the page data comes from the initial state');
-		$this->assertTrue($this->initialState['editor']['accessHeader']);
+		$this->assertSame(WopiController::ACCESS_TOKEN_HEADER, $this->initialState['editor']['accessTokenHeader']);
 		$this->assertStringNotContainsString('eo-internal', $policy);
+	}
+
+	public function testEditorPageNamesNoTokenHeaderWhenTheEditorDoesNotAnnounceIt(): void {
+		$this->discoveryService->method('buildEditorUrl')
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
+		$this->discoveryService->method('supportsAccessHeader')->willReturn(false);
+
+		$response = $this->controller->open(82);
+
+		$this->assertInstanceOf(TemplateResponse::class, $response);
+		$this->assertNull($this->initialState['editor']['accessTokenHeader']);
 	}
 
 	public function testUnusableEditorUrlFailsInsteadOfRenderingABlockedPage(): void {

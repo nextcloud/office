@@ -97,7 +97,8 @@ final class EditorController extends Controller {
 			'editorUrl' => $editorUrl,
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
 			'accessTokenTtl' => $wopi->getExpiry() * 1000,
-			'accessHeader' => $this->discoveryService->supportsAccessHeader(),
+			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
+			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? WopiController::ACCESS_TOKEN_HEADER : null,
 			'postMessageOrigin' => $wopi->getServerHost(),
 			'fileName' => $file->getName(),
 		]);

@@ -64,11 +64,11 @@ describe('Editor', () => {
 		wrapper.unmount()
 	})
 
-	it('posts the token as access_header instead of access_token when the editor supports it', () => {
+	it('posts the token as access_header, in the header the editor initial state names, when the editor supports it', () => {
 		setEditorData({
 			editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
 			accessTokenTtl: 1700036000000,
-			accessHeader: true,
+			accessTokenHeader: 'X-Test-Access-Token',
 			postMessageOrigin: 'http://nc',
 			fileName: 'test.docx',
 		})
@@ -76,7 +76,7 @@ describe('Editor', () => {
 
 		const wrapper = mount(Editor)
 
-		expect(wrapper.get('input[name="access_header"]').attributes('value')).toBe('X-Office-Access-Token: secret-token')
+		expect(wrapper.get('input[name="access_header"]').attributes('value')).toBe('X-Test-Access-Token: secret-token')
 		expect(wrapper.find('input[name="access_token"]').exists()).toBe(false)
 		expect(wrapper.get('input[name="access_token_ttl"]').attributes('value')).toBe('1700036000000')
 		expect(new URL(wrapper.get('form').attributes('action')!).searchParams.has('access_token')).toBe(false)
