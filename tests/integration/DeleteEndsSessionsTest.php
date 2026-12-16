@@ -97,6 +97,27 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 		$this->assertSame(1, $this->rowCount('office_wopi', ['fileid' => $file->getId(), 'editor_uid' => $this->u1]), 'the owner\'s own token');
 	}
 
+	public function testDeletingAUserEndsTheirSessionsAndDropsTheLocksOnTheirFiles(): void {
+		$own = $this->upload($this->u1, 'template.odt', '/own.odt')->getId();
+		$theirs = $this->upload($this->u2, 'template.odt', '/theirs.odt')->getId();
+		$other = $this->upload($this->u3, 'template.odt', '/other.odt')->getId();
+		$this->openAndLock($this->u1, $own);
+		$this->session($this->u1, $this->u2, $own);
+		$this->guestSession($this->u1, 'deletedUsersLink', $own);
+		$this->openAndLock($this->u2, $theirs);
+		$this->session($this->u2, $this->u1, $theirs);
+		$this->openAndLock($this->u3, $other);
+
+		$this->ocsDelete('/ocs/v2.php/cloud/users/' . $this->u1, 'admin', 'admin');
+
+		$this->assertSame(0, $this->rowCount('office_wopi', ['editor_uid' => $this->u1]), 'tokens with the user as editor');
+		$this->assertSame(0, $this->rowCount('office_wopi', ['owner_uid' => $this->u1]), 'tokens on the user\'s files');
+		$this->assertSame(0, $this->rowCount('office_wopi_locks', ['fileid' => $own]), 'the lock on the user\'s file');
+		$this->assertSame(1, $this->rowCount('office_wopi', ['fileid' => $theirs]), 'the other owner\'s own token');
+		$this->assertSame(1, $this->rowCount('office_wopi_locks', ['fileid' => $theirs]), 'the lock on another owner\'s file the user edited');
+		$this->assertSessions(1, $other);
+	}
+
 	/**
 	 * /dir/a.odt with a session and a lock, /dir/sub/b.odt with a session, /dir/sub/c.odt with
 	 * only a lock, and /dir2/d.odt with a session and a lock, kept.
