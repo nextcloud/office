@@ -17,7 +17,6 @@ use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
 use OCP\IAppConfig;
-use OCP\ICache;
 use OCP\ICacheFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -28,8 +27,10 @@ final class DiscoveryServiceTest extends TestCase {
 	private ICacheFactory&MockObject $cacheFactory;
 	private IAppConfig&MockObject $appConfig;
 	private LoggerInterface&MockObject $logger;
-	private ICache&MockObject $cache;
-	private ICache&MockObject $localCache;
+	private MemoryCache $cache;
+	private MemoryCache $localCache;
+	/** @var array<string, bool> Whether each app config key was last written as lazy. */
+	private array $lazyKeys = [];
 	private DiscoveryService $service;
 	/** @var array<string, string|int> In-memory app config. */
 	private array $config = [];
@@ -39,8 +40,6 @@ final class DiscoveryServiceTest extends TestCase {
 	private bool $claimTakenElsewhere = false;
 	private ITimeFactory&MockObject $time;
 	private WindowClaims&MockObject $windowClaims;
-	private MemoryCache $memoryCache;
-	private MemoryCache $memoryLocalCache;
 	private int $fetches = 0;
 
 	protected function setUp(): void {
@@ -53,23 +52,30 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->appConfig->method('getValueInt')->willReturnCallback(
 			fn (string $app, string $key, int $default = 0): int => (int)($this->config[$key] ?? $default),
 		);
-		$this->appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value): bool {
+		$this->appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value, bool $lazy = false): bool {
 			$this->config[$key] = $value;
+			$this->lazyKeys[$key] = $lazy;
 			return true;
 		});
 		$this->appConfig->method('setValueInt')->willReturnCallback(function (string $app, string $key, int $value): bool {
 			$this->config[$key] = $value;
 			return true;
 		});
+		$this->appConfig->method('getValueArray')->willReturnCallback(
+			fn (string $app, string $key, array $default = []): array => (array)($this->config[$key] ?? $default),
+		);
+		$this->appConfig->method('setValueArray')->willReturnCallback(function (string $app, string $key, array $value, bool $lazy = false): bool {
+			$this->config[$key] = $value;
+			$this->lazyKeys[$key] = $lazy;
+			return true;
+		});
 		$this->appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
 			unset($this->config[$key]);
 		});
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->cache = $this->createMock(ICache::class);
-		$this->localCache = $this->createMock(ICache::class);
+		$this->cache = new MemoryCache();
+		$this->localCache = new MemoryCache();
 
-		$this->memoryCache = new MemoryCache();
-		$this->memoryLocalCache = new MemoryCache();
 		$this->time = $time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 
@@ -81,8 +87,8 @@ final class DiscoveryServiceTest extends TestCase {
 			->willReturn($this->localCache);
 
 		// The windows on the same fake clock; $claimTakenElsewhere: another request holds them.
-		$this->windowClaims = $windowClaims = $this->createMock(WindowClaims::class);
-		$windowClaims->method('claim')->willReturnCallback(function (string $name, int $seconds): bool {
+		$this->windowClaims = $this->createMock(WindowClaims::class);
+		$this->windowClaims->method('claim')->willReturnCallback(function (string $name, int $seconds): bool {
 			if ($this->claimTakenElsewhere || ($this->claimedUntil[$name] ?? 0) > $this->now) {
 				return false;
 			}
@@ -96,7 +102,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->appConfig,
 			$this->logger,
 			$time,
-			$windowClaims,
+			$this->windowClaims,
 		);
 	}
 
@@ -110,10 +116,10 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	private function withDiscoveryXml(string $xml): void {
-		$this->cache->method('get')->with('discovery')->willReturn($xml);
+		$this->config['discovery'] = $xml;
 	}
 
-	private function mockFetchReturns(string $body): void {
+	private function mockFetchReturns(string $body): IClient&MockObject {
 		$response = $this->createMock(IResponse::class);
 		$response->method('getBody')->willReturn($body);
 
@@ -121,6 +127,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$client->method('get')->willReturn($response);
 
 		$this->clientService->method('newClient')->willReturn($client);
+		return $client;
 	}
 
 	// --- supportsAccessHeader() ---
@@ -143,46 +150,41 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testSupportsAccessHeaderIsFalseWithoutDiscovery(): void {
-		$this->cache->method('get')->willReturn(null);
-
 		$this->assertFalse($this->service->supportsAccessHeader());
 	}
 
-	// --- get() / fetch() / resetCache() ---
-
-	public function testGetReturnsCachedValueWithoutFetching(): void {
-		$this->cache->method('get')->with('discovery')->willReturn('<cached/>');
-		$this->clientService->expects($this->never())->method('newClient');
-
-		$this->assertSame('<cached/>', $this->service->get());
-	}
-
-	public function testGetFetchesAndCachesOnCacheMiss(): void {
-		$this->cache->method('get')->willReturn(null);
-		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$this->mockFetchReturns('<fresh/>');
-
-		$this->cache->expects($this->once())
-			->method('set')
-			->with('discovery', '<fresh/>', 3600);
-
-		$this->assertSame('<fresh/>', $this->service->get());
-	}
-
-	public function testGetReturnsNullAndLogsWhenFetchThrows(): void {
-		$this->cache->method('get')->willReturn(null);
-		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-
+	private function mockFetchFails(): void {
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willThrowException(new \Exception('connection refused'));
 		$this->clientService->method('newClient')->willReturn($client);
+	}
 
-		$this->logger->expects($this->once())->method('error');
+	// --- get() / refresh() / resetCache() ---
+
+	public function testGetReturnsTheStoredDocumentWithoutFetching(): void {
+		$this->withDiscoveryXml('<stored/>');
+		$this->clientService->expects($this->never())->method('newClient');
+
+		$this->assertSame('<stored/>', $this->service->get());
+	}
+
+	public function testGetNeverFetchesEvenWhenNothingIsStored(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->clientService->expects($this->never())->method('newClient');
 
 		$this->assertNull($this->service->get());
 	}
 
-	public function testFetchRequestsDiscoveryUrlWithOptions(): void {
+	public function testRefreshStoresTheFetchedDocumentAsLazyConfig(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<fresh/>');
+
+		$this->assertTrue($this->service->refresh());
+		$this->assertSame('<fresh/>', $this->service->get());
+		$this->assertTrue($this->lazyKeys['discovery']);
+	}
+
+	public function testRefreshRequestsDiscoveryUrlWithOptions(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 
 		$response = $this->createMock(IResponse::class);
@@ -203,10 +205,10 @@ final class DiscoveryServiceTest extends TestCase {
 			->willReturn($response);
 		$this->clientService->method('newClient')->willReturn($client);
 
-		$this->assertSame('<discovery/>', $this->service->fetch());
+		$this->assertTrue($this->service->refresh());
 	}
 
-	public function testFetchDisablesCertificateVerificationWhenConfigured(): void {
+	public function testRefreshDisablesCertificateVerificationWhenConfigured(): void {
 		$this->mockAppConfig([
 			'wopi_url' => 'http://eo',
 			'disable_certificate_verification' => 'yes',
@@ -225,59 +227,88 @@ final class DiscoveryServiceTest extends TestCase {
 			->willReturn($response);
 		$this->clientService->method('newClient')->willReturn($client);
 
-		$this->service->fetch();
+		$this->service->refresh();
 	}
 
-	public function testResetCacheRemovesDiscoveryAndThisNodesFailureMarker(): void {
-		$this->cache->expects($this->once())->method('remove')->with('discovery');
-		$this->localCache->expects($this->once())->method('remove')->with('discovery_failed');
+	public function testRefreshKeepsTheStoredDocumentAndRemembersTheFailure(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>']);
+		$this->mockFetchFails();
+		$this->logger->expects($this->once())->method('error');
 
-		$this->service->resetCache();
+		$this->assertFalse($this->service->refresh());
+		$this->assertSame('<stored/>', $this->service->get());
+		$this->assertTrue($this->localCache->hasKey('discovery_failed'));
 	}
 
-	public function testGetDoesNotFetchWhenEditorUrlIsNotConfigured(): void {
-		$this->cache->method('get')->willReturn(null);
+	public function testRefreshDoesNotStoreAnUnparsableAnswer(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'discovery' => '<stored/>']);
+		$this->mockFetchReturns('<html>proxy error');
+
+		$this->assertFalse(@$this->service->refresh());
+		$this->assertSame('<stored/>', $this->service->get());
+	}
+
+	public function testRefreshDoesNotFetchWhenEditorUrlIsNotConfigured(): void {
 		$this->mockAppConfig([]);
 		$this->clientService->expects($this->never())->method('newClient');
 		$this->logger->expects($this->never())->method('error');
 
-		$this->assertNull($this->service->get());
+		$this->assertFalse($this->service->refresh());
 	}
 
-	public function testGetRemembersAFailedFetchBriefly(): void {
-		$this->cache->method('get')->willReturn(null);
-		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-
-		$client = $this->createMock(IClient::class);
-		$client->method('get')->willThrowException(new \Exception('connection timed out'));
-		$this->clientService->method('newClient')->willReturn($client);
-
-		$this->cache->expects($this->never())->method('set');
-		$this->localCache->expects($this->once())->method('set')->with('discovery_failed', true, 60);
-
-		$this->assertNull($this->service->get());
-	}
-
-	public function testGetDoesNotRetryWhileAFailureIsRemembered(): void {
-		$this->cache->method('get')->willReturn(null);
-		$this->localCache->method('get')->with('discovery_failed')->willReturn(true);
+	public function testRefreshDoesNotRetryWhileAFailureIsRemembered(): void {
+		$this->localCache->set('discovery_failed', true);
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->clientService->expects($this->never())->method('newClient');
 
-		$this->assertNull($this->service->get());
+		$this->assertFalse($this->service->refresh());
 	}
 
-	public function testIsAvailableReflectsWhetherDiscoveryCanBeRead(): void {
-		$this->cache->method('get')->willReturn(null);
-		$this->mockAppConfig([]);
+	public function testForcedRefreshIgnoresARememberedFailure(): void {
+		$this->localCache->set('discovery_failed', true);
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<fresh/>');
+
+		$this->assertTrue($this->service->refresh(force: true));
+		$this->assertFalse($this->localCache->hasKey('discovery_failed'));
+	}
+
+	public function testResetCacheForgetsTheDocumentAndThisNodesFailureMarker(): void {
+		$this->withDiscoveryXml('<stored/>');
+		$this->localCache->set('discovery_failed', true);
+
+		$this->service->resetCache();
+
+		$this->assertNull($this->service->get());
+		$this->assertFalse($this->localCache->hasKey('discovery_failed'));
+	}
+
+	public function testIsAvailableNeverFetches(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->clientService->expects($this->never())->method('newClient');
 
 		$this->assertFalse($this->service->isAvailable());
 	}
 
-	public function testIsAvailableWithCachedDiscovery(): void {
+	public function testIsAvailableWithAStoredDocument(): void {
 		$this->withDiscoveryXml('<wopi-discovery/>');
 
 		$this->assertTrue($this->service->isAvailable());
+	}
+
+	public function testEnsureAvailableFetchesOnceWhenNothingIsStored(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<wopi-discovery/>')->expects($this->once())->method('get');
+
+		$this->assertTrue($this->service->ensureAvailable());
+		$this->assertTrue($this->service->ensureAvailable());
+	}
+
+	public function testEnsureAvailableIsFalseWhileTheEditorIsUnreachable(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchFails();
+
+		$this->assertFalse($this->service->ensureAvailable());
 	}
 
 	// --- getUrlSrc() ---
@@ -324,13 +355,9 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNull($this->service->getUrlSrc('odt', 'edit'));
 	}
 
-	public function testGetUrlSrcReturnsNullWhenDiscoveryFetchFails(): void {
-		$this->cache->method('get')->willReturn(null);
+	public function testGetUrlSrcReturnsNullBeforeTheFirstFetch(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-
-		$client = $this->createMock(IClient::class);
-		$client->method('get')->willThrowException(new \Exception('timeout'));
-		$this->clientService->method('newClient')->willReturn($client);
+		$this->clientService->expects($this->never())->method('newClient');
 
 		$this->assertNull($this->service->getUrlSrc('docx'));
 	}
@@ -343,48 +370,64 @@ final class DiscoveryServiceTest extends TestCase {
 
 	// --- getSupportedMimeTypes() ---
 
+	/** @return list<string> */
+	private function mimesAfterFetching(string $xml): array {
+		$this->config['wopi_url'] = 'http://eo';
+		$this->mockFetchReturns($xml);
+		$this->assertTrue($this->service->refresh());
+		return $this->service->getSupportedMimeTypes();
+	}
+
 	public function testGetSupportedMimeTypesReturnsEmptyArrayForOnlyOfficeStyleDiscovery(): void {
-		// KNOWN BUG (documented, not fixed): getSupportedMimeTypes() assumes app
+		// KNOWN BUG (documented, not fixed): the mimetypes assume app
 		// name === MIME type (Collabora-style). OnlyOffice/Euro-Office discovery
 		// names apps "Word"/"Excel"/etc, so this always returns [] against it.
-		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
-		$this->assertSame([], $this->service->getSupportedMimeTypes());
+		$this->assertSame([], $this->mimesAfterFetching($this->fixture('discovery-onlyoffice.xml')));
 	}
 
 	public function testGetSupportedMimeTypesReturnsMimeTypesForCollaboraStyleDiscovery(): void {
-		$this->withDiscoveryXml($this->fixture('discovery-collabora.xml'));
-		$mimes = $this->service->getSupportedMimeTypes();
+		$mimes = $this->mimesAfterFetching($this->fixture('discovery-collabora.xml'));
 
 		$this->assertContains('application/vnd.openxmlformats-officedocument.wordprocessingml.document', $mimes);
 		$this->assertContains('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $mimes);
 	}
 
 	public function testGetSupportedMimeTypesDeduplicatesRepeatedMimeTypes(): void {
-		// discovery-collabora.xml has two <app name="...wordprocessingml.document">
-		// entries (edit action's app matches itself once, but the XPath selects
-		// //app/@name so a MIME type appearing on more than one <app> must not
-		// be duplicated in the result).
-		$this->withDiscoveryXml($this->fixture('discovery-collabora.xml'));
-		$mimes = $this->service->getSupportedMimeTypes();
+		// discovery-collabora.xml lists a MIME type on more than one <app>.
+		$mimes = $this->mimesAfterFetching($this->fixture('discovery-collabora.xml'));
 
 		$this->assertSame(array_values(array_unique($mimes)), $mimes);
 	}
 
-	public function testGetSupportedMimeTypesReturnsEmptyArrayWhenDiscoveryUnavailable(): void {
-		$this->cache->method('get')->willReturn(null);
+	public function testGetSupportedMimeTypesNeverFetches(): void {
+		// Runs while rendering every Files page.
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-
-		$client = $this->createMock(IClient::class);
-		$client->method('get')->willThrowException(new \Exception('timeout'));
-		$this->clientService->method('newClient')->willReturn($client);
+		$this->clientService->expects($this->never())->method('newClient');
 
 		$this->assertSame([], $this->service->getSupportedMimeTypes());
 	}
 
-	public function testGetSupportedMimeTypesReturnsEmptyArrayAndLogsOnMalformedXml(): void {
-		$this->withDiscoveryXml('<not valid xml');
-		$this->logger->expects($this->once())->method('error');
-		$this->assertSame([], @$this->service->getSupportedMimeTypes());
+	public function testGetSupportedMimeTypesAreStoredNextToTheDocument(): void {
+		// Every node reads document and mimetypes from app config, never a list parsed
+		// from an older document; the list is small enough to load with every request.
+		$this->config['wopi_url'] = 'http://eo';
+		$first = $this->createMock(IResponse::class);
+		$first->method('getBody')->willReturn($this->fixture('discovery-collabora.xml'));
+		$second = $this->createMock(IResponse::class);
+		$second->method('getBody')->willReturn('<wopi-discovery><net-zone><app name="text/plain"/></net-zone></wopi-discovery>');
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnOnConsecutiveCalls($first, $second);
+		$this->clientService->method('newClient')->willReturn($client);
+
+		$this->service->refresh();
+		$this->assertNotSame([], $this->service->getSupportedMimeTypes());
+		$this->assertFalse($this->lazyKeys['supported_mimes']);
+
+		$this->service->refresh();
+		$this->assertSame(['text/plain'], $this->service->getSupportedMimeTypes());
+
+		$this->service->resetCache();
+		$this->assertSame([], $this->service->getSupportedMimeTypes());
 	}
 
 	// --- buildEditorUrl() ---
@@ -587,16 +630,10 @@ final class DiscoveryServiceTest extends TestCase {
 	private const string SIGNING = '<wopi-discovery><proof-key modulus="Q3Vy" exponent="AQAB" oldmodulus="T2xk" oldexponent="AQAB"/></wopi-discovery>';
 	private const string ROTATED = '<wopi-discovery><proof-key modulus="TmV3" exponent="AQAB" oldmodulus="Q3Vy" oldexponent="AQAB"/></wopi-discovery>';
 
-	/** @param list<?string> $documents what successive discovery reads return (null: unavailable) */
-	private function discoveryReturns(array $documents): void {
-		$this->cache->method('get')->willReturnCallback(static function () use (&$documents): ?string {
-			return count($documents) > 1 ? array_shift($documents) : $documents[0];
-		});
-	}
-
 	public function testKnownKeysAreReusedWithoutRereadingDiscoveryForAnHour(): void {
-		$this->discoveryReturns([self::SIGNING, self::ROTATED]);
+		$this->withDiscoveryXml(self::SIGNING);
 		$this->service->getProofKeys();
+		$this->withDiscoveryXml(self::ROTATED);
 
 		$this->now += 3599;
 		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
@@ -605,14 +642,10 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('TmV3', $this->service->getProofKeys()?->modulus);
 	}
 
-	public function testLastKnownKeysStayInForceWhileDiscoveryIsUnreadable(): void {
-		// Not cached any more, and the editor can't be reached for a fresh copy.
-		$this->discoveryReturns([self::SIGNING, null]);
-		$this->config['wopi_url'] = 'http://eo';
-		$client = $this->createMock(IClient::class);
-		$client->method('get')->willThrowException(new \Exception('connection refused'));
-		$this->clientService->method('newClient')->willReturn($client);
+	public function testLastKnownKeysStayInForceWhileNoDocumentIsStored(): void {
+		$this->withDiscoveryXml(self::SIGNING);
 		$this->service->getProofKeys();
+		unset($this->config['discovery']);
 
 		$this->now += 7200;
 
@@ -620,8 +653,9 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testAnEditorThatStopsSigningIsSeenAfterTheNextCheck(): void {
-		$this->discoveryReturns([self::SIGNING, '<wopi-discovery/>']);
+		$this->withDiscoveryXml(self::SIGNING);
 		$this->service->getProofKeys();
+		$this->withDiscoveryXml('<wopi-discovery/>');
 
 		$this->now += 3600;
 
@@ -653,18 +687,20 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->clientService->method('newClient')->willReturn($client);
 	}
 
-	/** A request on one web server: in-memory caches, config, clock and claims shared with the others. */
+	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		$cacheFactory = $this->createMock(ICacheFactory::class);
-		$cacheFactory->method('createDistributed')->willReturn($this->memoryCache);
-		$cacheFactory->method('createLocal')->willReturn($this->memoryLocalCache);
+		return new DiscoveryService($this->clientService, $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
+	}
 
-		return new DiscoveryService($this->clientService, $cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
+	/** The background job's fetch, then a WOPI request reading the keys from it. */
+	private function learnKeys(): void {
+		$this->request()->refresh(force: true);
+		$this->request()->getProofKeys();
 	}
 
 	public function testRefreshPicksUpRotatedKeysAtOncePerPeriod(): void {
 		$this->fetchesReturn([self::SIGNING, self::ROTATED]);
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 
 		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
 		$this->now += 59;
@@ -684,7 +720,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testRefreshNotClaimedKeepsTheKnownKeysWithoutRereadingDiscovery(): void {
 		$this->fetchesReturn([self::SIGNING, self::ROTATED]);
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 		$this->claimTakenElsewhere = true;
 
 		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
@@ -696,7 +732,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->fetchesReturn([self::SIGNING, self::ROTATED], function () use (&$seen): void {
 			$seen[] = [$this->config['proof_keys_checked_at'] ?? null, $this->config['proof_keys'] ?? null];
 		});
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 		$known = [$this->config['proof_keys_checked_at'], $this->config['proof_keys']];
 		$this->now += 10;
 
@@ -715,7 +751,7 @@ final class DiscoveryServiceTest extends TestCase {
 				$other = $this->request()->getProofKeys()?->modulus;
 			}
 		});
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 		$this->now += 10;
 
 		$this->request()->refreshProofKeys();
@@ -726,7 +762,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testAFailedRefreshKeepsTheKnownKeys(): void {
 		$this->fetchesReturn([self::SIGNING, new \Exception('connection refused')]);
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 		$stored = $this->config;
 		$this->now += 10;
 		$this->logger->expects($this->once())->method('error');
@@ -734,12 +770,12 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
 
 		$this->assertSame($stored, $this->config, 'the keys and their check time are unchanged');
-		$this->assertTrue($this->memoryLocalCache->hasKey('discovery_failed'), 'this server remembers the failure');
+		$this->assertTrue($this->localCache->hasKey('discovery_failed'), 'this server remembers the failure');
 	}
 
 	public function testARefreshReadingMalformedDiscoveryKeepsTheKnownKeys(): void {
 		$this->fetchesReturn([self::SIGNING, '<wopi-discovery']);
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 		$stored = $this->config;
 		$this->now += 10;
 		$this->logger->expects($this->once())->method('error');
@@ -750,8 +786,8 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testARefreshSkipsTheFetchWhileThisServerRemembersAFailure(): void {
 		$this->fetchesReturn([self::SIGNING]);
-		$this->request()->getProofKeys();
-		$this->memoryLocalCache->set('discovery_failed', true);
+		$this->learnKeys();
+		$this->localCache->set('discovery_failed', true);
 
 		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
 		$this->assertSame(1, $this->fetches);
@@ -759,7 +795,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testARefreshFindingAnEditorThatStoppedSigningStoresNoKeys(): void {
 		$this->fetchesReturn([self::SIGNING, '<wopi-discovery/>']);
-		$this->request()->getProofKeys();
+		$this->learnKeys();
 		$this->now += 10;
 
 		$this->assertNull($this->request()->refreshProofKeys());
@@ -768,7 +804,7 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testResetCacheForgetsTheKeysOfThePreviousEditor(): void {
-		$this->discoveryReturns([self::SIGNING, '<wopi-discovery/>']);
+		$this->withDiscoveryXml(self::SIGNING);
 		$this->service->getProofKeys();
 
 		$this->service->resetCache();
