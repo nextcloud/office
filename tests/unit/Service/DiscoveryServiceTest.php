@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Db\WindowClaims;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
@@ -32,6 +34,14 @@ final class DiscoveryServiceTest extends TestCase {
 	/** @var array<string, string|int> In-memory app config. */
 	private array $config = [];
 	private int $now = 1793016000;
+	/** @var array<string, int> Until when each window is claimed. */
+	private array $claimedUntil = [];
+	private bool $claimTakenElsewhere = false;
+	private ITimeFactory&MockObject $time;
+	private WindowClaims&MockObject $windowClaims;
+	private MemoryCache $memoryCache;
+	private MemoryCache $memoryLocalCache;
+	private int $fetches = 0;
 
 	protected function setUp(): void {
 		$this->clientService = $this->createMock(IClientService::class);
@@ -58,7 +68,9 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->cache = $this->createMock(ICache::class);
 		$this->localCache = $this->createMock(ICache::class);
 
-		$time = $this->createMock(ITimeFactory::class);
+		$this->memoryCache = new MemoryCache();
+		$this->memoryLocalCache = new MemoryCache();
+		$this->time = $time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 
 		$this->cacheFactory->method('createDistributed')
@@ -68,12 +80,23 @@ final class DiscoveryServiceTest extends TestCase {
 			->with('office')
 			->willReturn($this->localCache);
 
+		// The windows on the same fake clock; $claimTakenElsewhere: another request holds them.
+		$this->windowClaims = $windowClaims = $this->createMock(WindowClaims::class);
+		$windowClaims->method('claim')->willReturnCallback(function (string $name, int $seconds): bool {
+			if ($this->claimTakenElsewhere || ($this->claimedUntil[$name] ?? 0) > $this->now) {
+				return false;
+			}
+			$this->claimedUntil[$name] = $this->now + $seconds;
+			return true;
+		});
+
 		$this->service = new DiscoveryService(
 			$this->clientService,
 			$this->cacheFactory,
 			$this->appConfig,
 			$this->logger,
 			$time,
+			$windowClaims,
 		);
 	}
 
@@ -580,23 +603,143 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNull($this->service->getProofKeys());
 	}
 
-	public function testRefreshPicksUpRotatedKeysAtOncePerPeriod(): void {
-		$this->discoveryReturns([self::SIGNING, self::ROTATED]);
-		$this->service->getProofKeys();
-		$this->cache->expects($this->once())->method('remove')->with('discovery');
+	/**
+	 * Discovery fetches return $bodies in turn, the last one repeating; an exception fails that
+	 * fetch. $during runs inside each fetch, as another request would while it's under way.
+	 *
+	 * @param non-empty-list<string|\Exception> $bodies
+	 */
+	private function fetchesReturn(array $bodies, ?\Closure $during = null): void {
+		$this->config['wopi_url'] = 'http://eo';
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnCallback(function () use (&$bodies, $during): IResponse {
+			$this->fetches++;
+			if ($during !== null) {
+				$during();
+			}
+			$body = count($bodies) > 1 ? array_shift($bodies) : $bodies[0];
+			if ($body instanceof \Exception) {
+				throw $body;
+			}
+			$response = $this->createMock(IResponse::class);
+			$response->method('getBody')->willReturn($body);
+			return $response;
+		});
+		$this->clientService->method('newClient')->willReturn($client);
+	}
 
-		$this->assertSame('TmV3', $this->service->refreshProofKeys()?->modulus);
-		$this->now += 60;
-		$this->service->refreshProofKeys();
+	/** A request on one web server: in-memory caches, config, clock and claims shared with the others. */
+	private function request(): DiscoveryService {
+		$cacheFactory = $this->createMock(ICacheFactory::class);
+		$cacheFactory->method('createDistributed')->willReturn($this->memoryCache);
+		$cacheFactory->method('createLocal')->willReturn($this->memoryLocalCache);
+
+		return new DiscoveryService($this->clientService, $cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
+	}
+
+	public function testRefreshPicksUpRotatedKeysAtOncePerPeriod(): void {
+		$this->fetchesReturn([self::SIGNING, self::ROTATED]);
+		$this->request()->getProofKeys();
+
+		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
+		$this->now += 59;
+		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame(2, $this->fetches, 'one fetch to learn the keys, one for the refresh');
 	}
 
 	public function testRefreshIsAllowedAgainAfterThePeriod(): void {
-		$this->discoveryReturns([self::SIGNING]);
-		$this->cache->expects($this->exactly(2))->method('remove')->with('discovery');
+		$this->fetchesReturn([self::SIGNING]);
 
-		$this->service->refreshProofKeys();
-		$this->now += 300;
-		$this->service->refreshProofKeys();
+		$this->request()->refreshProofKeys();
+		$this->now += 60;
+		$this->request()->refreshProofKeys();
+
+		$this->assertSame(2, $this->fetches);
+	}
+
+	public function testRefreshNotClaimedKeepsTheKnownKeysWithoutRereadingDiscovery(): void {
+		$this->fetchesReturn([self::SIGNING, self::ROTATED]);
+		$this->request()->getProofKeys();
+		$this->claimTakenElsewhere = true;
+
+		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame(1, $this->fetches);
+	}
+
+	public function testRefreshStoresTheNewKeysOnlyOnceFetched(): void {
+		$seen = [];
+		$this->fetchesReturn([self::SIGNING, self::ROTATED], function () use (&$seen): void {
+			$seen[] = [$this->config['proof_keys_checked_at'] ?? null, $this->config['proof_keys'] ?? null];
+		});
+		$this->request()->getProofKeys();
+		$known = [$this->config['proof_keys_checked_at'], $this->config['proof_keys']];
+		$this->now += 10;
+
+		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
+
+		$this->assertSame(2, $this->fetches);
+		$this->assertSame($known, $seen[1], 'the known keys and their check time are untouched while the fetch runs');
+		$this->assertSame($this->now, $this->config['proof_keys_checked_at']);
+		$this->assertStringStartsWith('TmV3|', (string)$this->config['proof_keys']);
+	}
+
+	public function testARequestDuringTheRefreshKeepsTheKnownKeysWithoutFetching(): void {
+		$other = 'not asked';
+		$this->fetchesReturn([self::SIGNING, self::ROTATED], function () use (&$other): void {
+			if ($this->fetches === 2) {
+				$other = $this->request()->getProofKeys()?->modulus;
+			}
+		});
+		$this->request()->getProofKeys();
+		$this->now += 10;
+
+		$this->request()->refreshProofKeys();
+
+		$this->assertSame('Q3Vy', $other, 'the other request keeps the known keys');
+		$this->assertSame(2, $this->fetches, 'and does not fetch discovery itself');
+	}
+
+	public function testAFailedRefreshKeepsTheKnownKeys(): void {
+		$this->fetchesReturn([self::SIGNING, new \Exception('connection refused')]);
+		$this->request()->getProofKeys();
+		$stored = $this->config;
+		$this->now += 10;
+		$this->logger->expects($this->once())->method('error');
+
+		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+
+		$this->assertSame($stored, $this->config, 'the keys and their check time are unchanged');
+		$this->assertTrue($this->memoryLocalCache->hasKey('discovery_failed'), 'this server remembers the failure');
+	}
+
+	public function testARefreshReadingMalformedDiscoveryKeepsTheKnownKeys(): void {
+		$this->fetchesReturn([self::SIGNING, '<wopi-discovery']);
+		$this->request()->getProofKeys();
+		$stored = $this->config;
+		$this->now += 10;
+		$this->logger->expects($this->once())->method('error');
+
+		$this->assertSame('Q3Vy', @$this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame($stored, $this->config);
+	}
+
+	public function testARefreshSkipsTheFetchWhileThisServerRemembersAFailure(): void {
+		$this->fetchesReturn([self::SIGNING]);
+		$this->request()->getProofKeys();
+		$this->memoryLocalCache->set('discovery_failed', true);
+
+		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame(1, $this->fetches);
+	}
+
+	public function testARefreshFindingAnEditorThatStoppedSigningStoresNoKeys(): void {
+		$this->fetchesReturn([self::SIGNING, '<wopi-discovery/>']);
+		$this->request()->getProofKeys();
+		$this->now += 10;
+
+		$this->assertNull($this->request()->refreshProofKeys());
+		$this->assertSame('', $this->config['proof_keys']);
+		$this->assertSame($this->now, $this->config['proof_keys_checked_at']);
 	}
 
 	public function testResetCacheForgetsTheKeysOfThePreviousEditor(): void {

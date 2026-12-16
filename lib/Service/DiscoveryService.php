@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Db\WindowClaims;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
@@ -33,12 +34,12 @@ class DiscoveryService {
 	// fetch must not switch the checks off.
 	private const string PROOF_KEYS_CONFIG = 'proof_keys';
 	private const string PROOF_KEYS_CHECKED_AT_CONFIG = 'proof_keys_checked_at';
-	private const string PROOF_KEYS_REFRESHED_AT_CONFIG = 'proof_keys_refreshed_at';
 	private const int PROOF_KEYS_TTL = 3600;
 	// A proof that doesn't verify against the known keys may mean the editor's keys changed;
 	// rereading discovery for it is allowed once per period, so forged proofs can't turn every
-	// WOPI request into a discovery fetch.
-	private const int PROOF_REFRESH_PERIOD = 300;
+	// WOPI request into a discovery fetch. One request claims each period.
+	private const string PROOF_REFRESH_CLAIM = 'proof_keys_refresh';
+	private const int PROOF_REFRESH_PERIOD = 60;
 
 	public function __construct(
 		private IClientService $clientService,
@@ -46,6 +47,7 @@ class DiscoveryService {
 		private IAppConfig $appConfig,
 		private LoggerInterface $logger,
 		private ITimeFactory $timeFactory,
+		private WindowClaims $windowClaims,
 	) {
 	}
 
@@ -60,6 +62,14 @@ class DiscoveryService {
 			return $cached;
 		}
 
+		return $this->fetchUnlessFailing();
+	}
+
+	/**
+	 * Fetch discovery, unless the editor server isn't configured or this web server failed
+	 * to reach it within FAILURE_CACHE_TTL; a failure is logged and remembered.
+	 */
+	private function fetchUnlessFailing(): ?string {
 		$localCache = $this->cacheFactory->createLocal('office');
 		if ($this->getEditorUrl() === '' || $localCache->get(self::FAILURE_CACHE_KEY) !== null) {
 			return null;
@@ -191,7 +201,29 @@ class DiscoveryService {
 			return $this->storedProofKeys();
 		}
 
-		$xml = $this->get();
+		return $this->storeProofKeysFrom($this->get());
+	}
+
+	/**
+	 * Reread the proof keys from the editor now, at most once per PROOF_REFRESH_PERIOD;
+	 * otherwise return the known keys.
+	 *
+	 * The known keys and the cached discovery stay in place until the new keys are stored,
+	 * so requests arriving during the fetch use them rather than fetching too.
+	 */
+	public function refreshProofKeys(): ?WopiProofKeys {
+		if (!$this->windowClaims->claim(self::PROOF_REFRESH_CLAIM, self::PROOF_REFRESH_PERIOD)) {
+			return $this->getProofKeys();
+		}
+
+		return $this->storeProofKeysFrom($this->fetchUnlessFailing());
+	}
+
+	/**
+	 * Store the proof keys read from $xml as the known keys, checked now, and return them.
+	 * Without a document, or with one that can't be parsed, the known keys stay in force.
+	 */
+	private function storeProofKeysFrom(?string $xml): ?WopiProofKeys {
 		if ($xml === null) {
 			return $this->storedProofKeys();
 		}
@@ -207,24 +239,9 @@ class DiscoveryService {
 		$this->appConfig->setValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG, $keys === null
 			? ''
 			: implode('|', [$keys->modulus, $keys->exponent, $keys->oldModulus, $keys->oldExponent]));
-		$this->appConfig->setValueInt(Application::APP_ID, self::PROOF_KEYS_CHECKED_AT_CONFIG, $now);
+		$this->appConfig->setValueInt(Application::APP_ID, self::PROOF_KEYS_CHECKED_AT_CONFIG, $this->timeFactory->getTime());
 
 		return $keys;
-	}
-
-	/**
-	 * Reread the proof keys from the editor now, at most once per PROOF_REFRESH_PERIOD;
-	 * otherwise return the known keys.
-	 */
-	public function refreshProofKeys(): ?WopiProofKeys {
-		$now = $this->timeFactory->getTime();
-		if ($this->appConfig->getValueInt(Application::APP_ID, self::PROOF_KEYS_REFRESHED_AT_CONFIG) <= $now - self::PROOF_REFRESH_PERIOD) {
-			$this->appConfig->setValueInt(Application::APP_ID, self::PROOF_KEYS_REFRESHED_AT_CONFIG, $now);
-			$this->appConfig->setValueInt(Application::APP_ID, self::PROOF_KEYS_CHECKED_AT_CONFIG, 0);
-			$this->cacheFactory->createDistributed('office')->remove(self::CACHE_KEY);
-		}
-
-		return $this->getProofKeys();
 	}
 
 	/**

@@ -61,6 +61,7 @@ require_once __DIR__ . '/integration/IntegrationTestCase.php';
 require_once __DIR__ . '/integration/EditorProfile.php';
 require_once __DIR__ . '/integration/WopiSession.php';
 require_once __DIR__ . '/integration/ScenarioTestCase.php';
+require_once __DIR__ . '/integration/ConnectionInterleaving.php';
 
 \OC_App::loadApp(OCA\Office\AppInfo\Application::APP_ID);
 OC_Hook::clear();
