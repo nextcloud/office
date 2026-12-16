@@ -73,6 +73,21 @@ final class NewDocumentCreatorsTest extends IntegrationTestCase {
 		} finally {
 			$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
 			$discovery->resetCache();
+			$this->assertTrue($discovery->refresh(force: true), 'discovery from the stub editor');
+		}
+	}
+
+	/**
+	 * Before the background job first stores discovery, the formats an editor is assumed to
+	 * edit are offered; opening the new file fetches discovery.
+	 */
+	public function testListsTheFallbackKindsBeforeDiscoveryIsStored(): void {
+		$discovery = Server::get(DiscoveryService::class);
+		$discovery->resetCache();
+		try {
+			$this->assertSame(['.docx', '.xlsx', '.pptx'], $this->officeCreatorExtensions());
+		} finally {
+			$this->assertTrue($discovery->refresh(force: true), 'discovery from the stub editor');
 		}
 	}
 

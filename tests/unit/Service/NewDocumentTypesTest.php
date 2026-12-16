@@ -19,10 +19,7 @@ final class NewDocumentTypesTest extends TestCase {
 	/** @param list<string> $editable Extensions discovery has an edit action for */
 	private function types(array $editable): NewDocumentTypes {
 		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('getUrlSrc')->willReturnCallback(
-			static fn (string $extension, string $action = 'edit'): ?string
-				=> $action === 'edit' && in_array($extension, $editable, true) ? 'http://editor.invalid/edit?' : null,
-		);
+		$discovery->method('getEditableExtensions')->willReturn($editable);
 		$l10n = $this->createMock(IL10N::class);
 		$l10n->method('t')->willReturnArgument(0);
 

@@ -66,9 +66,10 @@ final class NewDocumentTypes {
 	 * @return list<TemplateFileCreator>
 	 */
 	public function editableCreators(): array {
+		$editable = $this->discoveryService->getEditableExtensions();
 		$creators = [];
 		foreach (self::TYPES as $extension => $type) {
-			if ($this->discoveryService->getUrlSrc($extension, 'edit') === null) {
+			if (!in_array($extension, $editable, true)) {
 				continue;
 			}
 			$creator = new TemplateFileCreator(Application::APP_ID, $this->label($extension), '.' . $extension);

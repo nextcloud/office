@@ -544,6 +544,56 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNull($this->service->getUrlSrc('docx'));
 	}
 
+	// --- getEditableExtensions() ---
+
+	public function testGetEditableExtensionsListsEachExtensionWithAnEditActionOnceStored(): void {
+		// As Euro-Office does: an app named for the ODG mimetype with only a view action.
+		$this->config['wopi_url'] = 'http://eo';
+		$this->mockFetchReturns(<<<XML
+			<wopi-discovery><net-zone name="external-http">
+				<app name="Word">
+					<action name="view" ext="docx" urlsrc="http://eo/view?"/>
+					<action name="edit" ext="docx" urlsrc="http://eo/edit?"/>
+				</app>
+				<app name="Excel"><action name="edit" ext="xlsx" urlsrc="http://eo/edit?"/></app>
+				<app name="Excel"><action name="edit" ext="xlsx" urlsrc="http://eo/edit?"/></app>
+				<app name="application/vnd.oasis.opendocument.graphics"><action name="view" ext="odg" urlsrc="http://eo/view?"/></app>
+			</net-zone></wopi-discovery>
+			XML);
+		$this->assertTrue($this->service->refresh());
+
+		$this->assertSame(['docx', 'xlsx'], $this->service->getEditableExtensions());
+	}
+
+	public function testGetEditableExtensionsFallsBackWithoutFetchingWhileNothingIsStored(): void {
+		// Runs while rendering every Files page, like getOpenableMimeTypes().
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->clientService->expects($this->never())->method('newClient');
+
+		$this->assertSame(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'], $this->service->getEditableExtensions());
+		$this->assertNotContains('discovery', $this->readKeys);
+	}
+
+	public function testGetEditableExtensionsIsEmptyWithoutAnEditor(): void {
+		$this->mockAppConfig([]);
+
+		$this->assertSame([], $this->service->getEditableExtensions());
+	}
+
+	public function testGetEditableExtensionsIgnoresAListStoredForAnotherEditor(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->write('supported_mimes', ['url' => 'http://old', 'mimes' => [], 'editable' => ['md']], lazy: false);
+
+		$this->assertSame(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'], $this->service->getEditableExtensions());
+	}
+
+	public function testGetEditableExtensionsFallsBackForAListStoredBeforeItHeldThem(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain']], lazy: false);
+
+		$this->assertSame(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'], $this->service->getEditableExtensions());
+	}
+
 	// --- getOpenableMimeTypes() ---
 
 	/** @return list<string> */

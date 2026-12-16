@@ -32,9 +32,7 @@ final class RegisterTemplateCreatorListenerTest extends TestCase {
 		$appManager = $this->createMock(IAppManager::class);
 		$appManager->method('isEnabledForUser')->willReturnCallback(fn (string $app): bool => $app === 'office' && $this->appEnabled);
 		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('getUrlSrc')->willReturnCallback(
-			fn (string $extension): ?string => in_array($extension, $this->editable, true) ? 'http://editor.invalid/edit?' : null,
-		);
+		$discovery->method('getEditableExtensions')->willReturn($this->editable);
 		$l10n = $this->createMock(IL10N::class);
 		$l10n->method('t')->willReturnArgument(0);
 
