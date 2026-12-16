@@ -10,6 +10,7 @@ use OCA\Office\Listener\LoadAdditionalScriptsListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Listener\NodeDeletedListener;
 use OCA\Office\Listener\RegisterTemplateCreatorListener;
+use OCA\Office\Listener\ShareDeletedListener;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
@@ -24,6 +25,7 @@ use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Files\Template\FileCreatedFromTemplateEvent;
 use OCP\Files\Template\RegisterTemplateCreatorEvent;
 use OCP\Navigation\Events\LoadAdditionalEntriesEvent;
+use OCP\Share\Events\ShareDeletedEvent;
 
 final class Application extends App implements IBootstrap {
 	public const APP_ID = 'office';
@@ -44,6 +46,7 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(FileCreatedFromTemplateEvent::class, FileCreatedFromTemplateListener::class);
 		$context->registerEventListener(BeforeNodeDeletedEvent::class, NodeDeletedListener::class);
 		$context->registerEventListener(NodeDeletedEvent::class, NodeDeletedListener::class);
+		$context->registerEventListener(ShareDeletedEvent::class, ShareDeletedListener::class);
 		// Cheap address check first, then the signature, then the token and the rights it carries.
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);
