@@ -12,6 +12,7 @@ namespace OCA\Office\Service;
 use OCA\Office\AppInfo\Application;
 use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 /**
  * Replaces the stored capabilities with the configured editor server's current ones.
@@ -34,7 +35,8 @@ final class EditorCapabilitiesRefresher {
 
 	/**
 	 * A failure is logged and keeps what is stored. Not every editor server answers
-	 * /hosting/capabilities, so that is logged at info level.
+	 * /hosting/capabilities, so a 404 or 405 is logged at info level; any other failure is a
+	 * fault worth a warning.
 	 */
 	public function refresh(): void {
 		$editorUrl = rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
@@ -48,7 +50,9 @@ final class EditorCapabilitiesRefresher {
 			);
 			$this->store->put($editorUrl, $capabilities);
 		} catch (\Throwable $e) {
-			$this->logger->info('Could not fetch the editor capabilities: ' . $e->getMessage(), ['exception' => $e]);
+			// Nextcloud's HTTP client reports an error status as the exception code.
+			$level = in_array($e->getCode(), [404, 405], true) ? LogLevel::INFO : LogLevel::WARNING;
+			$this->logger->log($level, 'Could not fetch the editor capabilities: ' . $e->getMessage(), ['exception' => $e]);
 		}
 	}
 }

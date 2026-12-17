@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\Service\EditorCapabilitiesStore;
+use OCA\Office\Service\EditorServerClient;
 use OCP\Server;
 
 /**
@@ -32,5 +33,18 @@ final class EditorCapabilitiesFetchTest extends IntegrationTestCase {
 		$this->assertNotNull($capabilities);
 		$this->assertSame(StubEditor::PRODUCT_VERSION, $capabilities->productVersion);
 		$this->assertTrue($capabilities->hasTemplateSource);
+	}
+
+	/**
+	 * EditorCapabilitiesRefresher tells an editor without the endpoint from a fault by the
+	 * exception code; this is where that code comes from.
+	 */
+	public function testAMissingEndpointFailsWithItsHttpStatusAsTheCode(): void {
+		try {
+			Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/no-such-endpoint', 1024);
+			$this->fail('A missing endpoint was fetched');
+		} catch (\Exception $e) {
+			$this->assertSame(404, $e->getCode());
+		}
 	}
 }

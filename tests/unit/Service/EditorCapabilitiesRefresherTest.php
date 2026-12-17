@@ -20,9 +20,11 @@ use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
 use OCP\IAppConfig;
 use OCP\Migration\IOutput;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 final class EditorCapabilitiesRefresherTest extends TestCase {
 	/** @var array<string, mixed> */
@@ -116,19 +118,30 @@ final class EditorCapabilitiesRefresherTest extends TestCase {
 		$this->assertNull($this->store->get());
 	}
 
-	public function testAFailedFetchIsLoggedAtInfoLevel(): void {
+	/** @return array<string, array{int}> */
+	public static function missingEndpoint(): array {
+		return ['404' => [404], '405' => [405]];
+	}
+
+	#[DataProvider('missingEndpoint')]
+	public function testAnEditorWithoutTheEndpointIsLoggedAtInfoLevel(int $status): void {
 		// Not every editor server answers /hosting/capabilities: that's no warning.
-		$this->answer = static fn (): string => throw new \RuntimeException('404 Not Found');
-		$this->logger->expects($this->once())->method('info');
-		$this->logger->expects($this->never())->method('warning');
-		$this->logger->expects($this->never())->method('error');
+		$this->answer = static fn (): string => throw new \RuntimeException('Client error', $status);
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::INFO);
+
+		$this->refresher->refresh();
+	}
+
+	public function testAnyOtherFailedFetchIsAWarning(): void {
+		$this->answer = static fn (): string => throw new \RuntimeException('Connection refused');
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
 		$this->refresher->refresh();
 	}
 
 	public function testAFailedStoreWriteDoesNotEscape(): void {
 		$this->storeFails = true;
-		$this->logger->expects($this->once())->method('info');
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
 		$this->refresher->refresh();
 
