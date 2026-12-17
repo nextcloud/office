@@ -11,6 +11,7 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesStore;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -25,6 +26,7 @@ class SettingsController extends Controller {
 		IRequest $request,
 		private IAppConfig $appConfig,
 		private DiscoveryService $discoveryService,
+		private EditorCapabilitiesStore $capabilitiesStore,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -74,6 +76,8 @@ class SettingsController extends Controller {
 		// previous editor's, but keep a working copy when the save fails to fetch from the same one.
 		if ($editorChanged) {
 			$this->discoveryService->resetCache();
+			// RefreshEditorCapabilitiesJob fetches the new editor's; the save doesn't wait for them.
+			$this->capabilitiesStore->clear();
 		}
 		// Fetch now, so the file actions don't wait for the background job and the admin sees
 		// whether Nextcloud reaches the editor server.

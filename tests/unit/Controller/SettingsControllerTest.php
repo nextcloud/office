@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Controller;
 
 use OCA\Office\Controller\SettingsController;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesStore;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\AuthorizedAdminSetting;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -35,14 +36,29 @@ final class SettingsControllerTest extends TestCase {
 		}
 	}
 
+	/** @var list<string> The app config keys deleted, in order */
+	private array $capabilityCalls = [];
+
 	/**
 	 * @param list<string> $calls the DiscoveryService calls, in order
 	 */
 	private function controller(string $storedWopiUrl, array &$calls, bool $fetches = true): SettingsController {
+		$config = ['wopi_url' => $storedWopiUrl];
 		$appConfig = $this->createMock(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(
-			fn (string $app, string $key, string $default = ''): string => $key === 'wopi_url' ? $storedWopiUrl : $default,
+			function (string $app, string $key, string $default = '') use (&$config): string {
+				return $config[$key] ?? $default;
+			},
 		);
+		$appConfig->method('setValueString')->willReturnCallback(
+			function (string $app, string $key, string $value) use (&$config): bool {
+				$config[$key] = $value;
+				return true;
+			},
+		);
+		$appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
+			$this->capabilityCalls[] = 'delete:' . $key;
+		});
 		$discovery = $this->createMock(DiscoveryService::class);
 		$discovery->method('resetCache')->willReturnCallback(function () use (&$calls): void {
 			$calls[] = 'reset';
@@ -51,7 +67,9 @@ final class SettingsControllerTest extends TestCase {
 			$calls[] = 'refresh' . ($force ? ':forced' : '') . ($acceptUnsigned ? ':unsigned' : '');
 			return $fetches;
 		});
-		return new SettingsController('office', $this->createMock(IRequest::class), $appConfig, $discovery);
+		$store = new EditorCapabilitiesStore($appConfig);
+
+		return new SettingsController('office', $this->createMock(IRequest::class), $appConfig, $discovery, $store);
 	}
 
 	public function testSavingANewEditorUrlFetchesItsDiscoveryRightAway(): void {
@@ -88,5 +106,29 @@ final class SettingsControllerTest extends TestCase {
 
 		$this->assertSame(['reset'], $calls);
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testSavingANewEditorUrlForgetsThePreviousEditorsCapabilitiesWithoutWaitingForNewOnes(): void {
+		$calls = [];
+
+		$this->controller('https://old-eo.example.com', $calls)->setAdmin('https://eo.example.com/');
+
+		$this->assertSame(['delete:capabilities'], $this->capabilityCalls);
+	}
+
+	public function testSavingTheSameEditorUrlKeepsItsCapabilities(): void {
+		$calls = [];
+
+		$this->controller('https://eo.example.com', $calls)->setAdmin('https://eo.example.com');
+
+		$this->assertSame([], $this->capabilityCalls);
+	}
+
+	public function testClearingTheEditorUrlForgetsItsCapabilities(): void {
+		$calls = [];
+
+		$this->controller('https://eo.example.com', $calls)->setAdmin('');
+
+		$this->assertSame(['delete:capabilities'], $this->capabilityCalls);
 	}
 }
