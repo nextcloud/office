@@ -443,8 +443,9 @@ class DiscoveryService {
 	 * @param string $urlsrc Raw urlsrc from discovery XML
 	 * @param string $wopiSrc The WOPI host URL (our CheckFileInfo endpoint)
 	 * @param string $token WOPI access token
+	 * @param ?EditorLaunchSettings $settings filled into the urlsrc placeholders the editor offers for them
 	 */
-	public function buildEditorUrl(string $urlsrc, string $wopiSrc, string $token): string {
+	public function buildEditorUrl(string $urlsrc, string $wopiSrc, string $token, ?EditorLaunchSettings $settings = null): string {
 		// Rewrite the internal wopi_url origin to the public_wopi_url origin so browsers can reach the editor.
 		// NC server fetches discovery via the internal Docker hostname (wopi_url); the browser must use the
 		// public hostname (public_wopi_url).  Mirrors the eurooffice DocumentServerInternalUrl/DocumentServerUrl split.
@@ -459,8 +460,15 @@ class DiscoveryService {
 		// Editors read the parameter case-sensitively: Euro-Office names it in its WOPI_SOURCE
 		// placeholder (wopisrc), Collabora has no placeholders and only reads WOPISrc.
 		$wopiSrcName = preg_match('/<([A-Za-z]+)=WOPI_SOURCE&>/', $urlsrc, $matches) === 1 ? $matches[1] : 'WOPISrc';
-		// Strip WOPI template placeholders like <wopisrc=WOPI_SOURCE&> leaving bare ? and & separators.
-		$url = rtrim((string)preg_replace('/<[^>]+>/', '', $urlsrc), '?&');
+		// Fill the placeholders there is a value for, as the WOPI spec describes (<ui=UI_LLCC&> becomes
+		// ui=de-DE&), and drop every other one, leaving bare ? and & separators.
+		$values = $settings?->placeholderValues() ?? [];
+		$filled = (string)preg_replace_callback(
+			'/<([A-Za-z]+)=([A-Z_]+)&>/',
+			static fn (array $match): string => isset($values[$match[2]]) ? $match[1] . '=' . rawurlencode($values[$match[2]]) . '&' : '',
+			$urlsrc,
+		);
+		$url = rtrim((string)preg_replace('/<[^>]+>/', '', $filled), '?&');
 		// Preserve the ? already in the base URL if present; otherwise start the query string.
 		$separator = str_contains($url, '?') ? '&' : '?';
 		$url .= $separator . $wopiSrcName . '=' . urlencode($wopiSrc) . '&access_token=' . urlencode($token);

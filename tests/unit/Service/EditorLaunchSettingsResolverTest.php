@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Service;
+
+use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCP\Config\IUserConfig;
+use OCP\IUser;
+use OCP\IUserSession;
+use OCP\L10N\IFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class EditorLaunchSettingsResolverTest extends TestCase {
+	private function resolve(string $language = 'en', string $locale = 'en_US', ?string $enabledThemes = null): \OCA\Office\Service\EditorLaunchSettings {
+		$factory = $this->createMock(IFactory::class);
+		$factory->method('findLanguage')->willReturn($language);
+		$factory->method('findLocale')->willReturn($locale);
+		$userSession = $this->createMock(IUserSession::class);
+		$userConfig = $this->createMock(IUserConfig::class);
+		if ($enabledThemes !== null) {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn('alice');
+			$userSession->method('getUser')->willReturn($user);
+			$userConfig->method('getValueString')->willReturnCallback(
+				static fn (string $uid, string $app, string $key): string => $uid === 'alice' && $app === 'theming' && $key === 'enabled-themes' ? $enabledThemes : '',
+			);
+		}
+		return (new EditorLaunchSettingsResolver($factory, $userSession, $userConfig))->forCurrentRequest();
+	}
+
+	/** @return array<string, array{string, ?string}> */
+	public static function languages(): array {
+		return [
+			'a language' => ['de', 'de'],
+			'with a country, case kept' => ['de_DE', 'de-DE'],
+			'with a script' => ['sr_Latn_RS', 'sr-Latn-RS'],
+			'a variant the editor can\'t name' => ['sr@latin', null],
+			'markup' => ['de"><x', null],
+			'empty' => ['', null],
+		];
+	}
+
+	#[DataProvider('languages')]
+	public function testTakesTheLanguageNextcloudUsesInTheEditorsForm(string $nextcloud, ?string $editor): void {
+		$this->assertSame($editor, $this->resolve(language: $nextcloud)->language);
+	}
+
+	public function testTakesTheRegionFromTheLocale(): void {
+		$this->assertSame('de-AT', $this->resolve(locale: 'de_AT')->region);
+	}
+
+	/** @return array<string, array{string, ?string}> */
+	public static function themes(): array {
+		return [
+			'dark' => ['["dark"]', '2'],
+			'dark high contrast' => ['["dark-highcontrast"]', '2'],
+			'light' => ['["light"]', '1'],
+			'after a font theme' => ['["opendyslexic","dark"]', '2'],
+			'following the system' => ['["default"]', null],
+			'none chosen' => ['', null],
+			'not a list' => ['{"theme":"dark"}', null],
+		];
+	}
+
+	#[DataProvider('themes')]
+	public function testTakesTheFirstThemeWithAnEditorCounterpart(string $enabledThemes, ?string $themeId): void {
+		$this->assertSame($themeId, $this->resolve(enabledThemes: $enabledThemes)->theme);
+	}
+
+	public function testKnowsNoThemeWithoutAUser(): void {
+		$this->assertNull($this->resolve()->theme);
+	}
+}
