@@ -3,6 +3,12 @@
 	<testsuite name="Office Integration Tests">
 		<directory suffix="Test.php">integration</directory>
 	</testsuite>
+	<groups>
+		<exclude>
+			<!-- Needs a server with per-user encryption keys: tests/integration/WopiEncryptionTest.php -->
+			<group>encryption</group>
+		</exclude>
+	</groups>
 	<source>
 		<include>
 			<directory suffix=".php">../appinfo</directory>
