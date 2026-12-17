@@ -432,11 +432,13 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Build the final editor URL by substituting the wopisrc template parameter.
+	 * Build the final editor URL: the urlsrc template without its placeholders, plus the
+	 * WOPISrc and the access token.
 	 *
 	 * The WOPI urlsrc is a template like:
 	 *   http://editor/hosting/wopi/word/edit?<wopisrc=WOPI_SOURCE&>&
-	 * This method replaces <wopisrc=WOPI_SOURCE&> with the actual WOPISrc value.
+	 * or, as Collabora sends it, a plain URL without placeholders:
+	 *   http://editor/browser/1a2b3c/cool.html?
 	 *
 	 * @param string $urlsrc Raw urlsrc from discovery XML
 	 * @param string $wopiSrc The WOPI host URL (our CheckFileInfo endpoint)
@@ -454,11 +456,14 @@ class DiscoveryService {
 
 		$wopiSrc = $this->editorReachableUrl($wopiSrc);
 
+		// Editors read the parameter case-sensitively: Euro-Office names it in its WOPI_SOURCE
+		// placeholder (wopisrc), Collabora has no placeholders and only reads WOPISrc.
+		$wopiSrcName = preg_match('/<([A-Za-z]+)=WOPI_SOURCE&>/', $urlsrc, $matches) === 1 ? $matches[1] : 'WOPISrc';
 		// Strip WOPI template placeholders like <wopisrc=WOPI_SOURCE&> leaving bare ? and & separators.
 		$url = rtrim((string)preg_replace('/<[^>]+>/', '', $urlsrc), '?&');
 		// Preserve the ? already in the base URL if present; otherwise start the query string.
 		$separator = str_contains($url, '?') ? '&' : '?';
-		$url .= $separator . 'wopisrc=' . urlencode($wopiSrc) . '&access_token=' . urlencode($token);
+		$url .= $separator . $wopiSrcName . '=' . urlencode($wopiSrc) . '&access_token=' . urlencode($token);
 		return $url;
 	}
 

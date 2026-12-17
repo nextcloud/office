@@ -692,7 +692,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig([]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/index.php/apps/office/wopi/files/82',
 			'tok123',
 		);
@@ -703,11 +703,67 @@ final class DiscoveryServiceTest extends TestCase {
 		);
 	}
 
+	public function testBuildEditorUrlNamesWopiSrcAsTheWopiSourcePlaceholderDoes(): void {
+		$this->mockAppConfig([]);
+
+		// Euro-Office's urlsrc, which reads only the lower-case name.
+		$url = $this->service->buildEditorUrl(
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><fs=FULLSCREEN&><hid=HOST_SESSION_ID&><rec=RECORDING&><sc=SESSION_CONTEXT&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>&',
+			'http://nc.local/index.php/apps/office/wopi/files/82',
+			'tok123',
+		);
+
+		$this->assertSame(
+			'http://eo/hosting/wopi/word/edit?wopisrc=' . urlencode('http://nc.local/index.php/apps/office/wopi/files/82') . '&access_token=tok123',
+			$url,
+		);
+	}
+
+	public function testBuildEditorUrlKeepsTheCasingOfTheWopiSourcePlaceholder(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://editor/edit?<WopiSrc=WOPI_SOURCE&>&',
+			'http://nc.local/wopi',
+			'tok',
+		);
+
+		$this->assertSame('http://editor/edit?WopiSrc=' . urlencode('http://nc.local/wopi') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlIgnoresAWopiSourcePlaceholderNameThatIsNotLetters(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://editor/edit?<access_token=WOPI_SOURCE&>&',
+			'http://nc.local/wopi',
+			'tok',
+		);
+
+		$this->assertSame('http://editor/edit?WOPISrc=' . urlencode('http://nc.local/wopi') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlAppendsWopiSrcInTheSpecCaseWithoutAWopiSourcePlaceholder(): void {
+		$this->mockAppConfig([]);
+
+		// Collabora's urlsrc has no placeholders, and Collabora reads only WOPISrc.
+		$url = $this->service->buildEditorUrl(
+			'http://code:9980/browser/1a2b3c/cool.html?',
+			'http://nc.local/index.php/apps/office/wopi/files/82',
+			'tok123',
+		);
+
+		$this->assertSame(
+			'http://code:9980/browser/1a2b3c/cool.html?WOPISrc=' . urlencode('http://nc.local/index.php/apps/office/wopi/files/82') . '&access_token=tok123',
+			$url,
+		);
+	}
+
 	public function testBuildEditorUrlUsesAmpersandSeparatorWhenQueryStringRemains(): void {
 		$this->mockAppConfig([]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/x?foo=bar&<rs=DC_LLCC&>',
+			'http://eo/x?foo=bar&<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi',
 			'tok',
 		);
@@ -719,7 +775,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig([]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><dchat=DISABLE_CHAT&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><dchat=DISABLE_CHAT&><wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi',
 			'tok',
 		);
@@ -736,7 +792,7 @@ final class DiscoveryServiceTest extends TestCase {
 		]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi',
 			'tok',
 		);
@@ -751,7 +807,7 @@ final class DiscoveryServiceTest extends TestCase {
 		]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://other-host/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://other-host/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi',
 			'tok',
 		);
@@ -763,7 +819,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi',
 			'tok',
 		);
@@ -775,7 +831,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['callback_url' => 'http://nc-internal:8080']);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'https://nc.public.example.com:443/index.php/apps/office/wopi/files/82',
 			'tok',
 		);
@@ -788,7 +844,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['callback_url' => 'http://nc-internal:8080']);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'https://nc.public.example.com:8443',
 			'tok',
 		);
@@ -800,7 +856,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig(['callback_url' => 'http://nc-internal:8080']);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'not-a-url',
 			'tok',
 		);
@@ -816,7 +872,7 @@ final class DiscoveryServiceTest extends TestCase {
 		]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
 			'https://nc.public.example.com/index.php/apps/office/wopi/files/82',
 			'tok',
 		);
@@ -832,7 +888,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->mockAppConfig([]);
 
 		$url = $this->service->buildEditorUrl(
-			'http://eo/hosting/wopi/word/edit',
+			'http://eo/hosting/wopi/word/edit?<wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi?a=b',
 			'tok en/2',
 		);
