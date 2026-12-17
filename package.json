@@ -14,6 +14,7 @@
     "watch": "vite --mode development build --watch",
     "test:e2e": "playwright test",
     "test:e2e:euro-office": "OFFICE_E2E_EDITOR=euro-office playwright test",
+    "test:e2e:office-collabora": "OFFICE_E2E_EDITOR=office-collabora playwright test",
     "start:nextcloud": "node playwright/start-nextcloud-server.mjs"
   },
   "browserslist": [
