@@ -28,12 +28,12 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertFalse($body['IsAnonymousUser']);
 	}
 
-	public function testCheckFileInfoReturns403ForUnknownToken(): void {
+	public function testCheckFileInfoReturns401ForUnknownToken(): void {
 		$file = $this->createTestFile('checkfileinfo-unknown.docx');
 
 		$response = static::$http->get($this->wopiFilesUrl($file->getId(), 'not-a-real-token'));
 
-		$this->assertSame(403, $response->getStatusCode());
+		$this->assertSame(401, $response->getStatusCode());
 	}
 
 	public function testGetFileReturnsBinaryBody(): void {

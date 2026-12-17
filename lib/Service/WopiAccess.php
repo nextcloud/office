@@ -9,16 +9,19 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
+use OCA\Office\Wopi\Rights;
 use OCP\Files\File;
+use OCP\IUser;
 
 /**
- * What a WOPI token may do right now: the file and the effective rights.
+ * What a WOPI token reaches right now: the file, the live rights on it and the editor's
+ * account (null for an anonymous link visitor).
  */
-final class WopiAccess {
+final readonly class WopiAccess {
 	public function __construct(
-		public readonly File $file,
-		public readonly bool $canWrite,
-		public readonly bool $hideDownload,
+		public File $file,
+		public Rights $rights,
+		public ?IUser $editor,
 	) {
 	}
 }

@@ -17,9 +17,11 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
@@ -58,6 +60,9 @@ final class WopiControllerLockTest extends TestCase {
 	private array $scopeEvents = [];
 	/** @var list<string> Accounts the user scope finds; any other uid is a deleted account. */
 	private array $existingUids = ['admin', 'alice', 'bob'];
+	/** @var list<string> Accounts that exist but are disabled. */
+	private array $disabledUids = [];
+	private IUserManager&MockObject $accounts;
 	private IFilenameValidator&MockObject $filenameValidator;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
 	private array $forbiddenNames = [];
@@ -74,7 +79,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->shareManager = $this->createMock(IShareManager::class);
 
 		// Every user token resolves through the editor's folder; by default it holds an ordinary file.
-		$this->userFolderNodes = [$this->fileForRename('report.docx')];
+		$this->userFolderNodes = [$this->fileForRename('report.docx', $this->creatableFolder())];
 		$userFolder = $this->createMock(Folder::class);
 		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => $id === 82 ? $this->userFolderNodes : []);
 		$this->rootFolder->method('getUserFolder')->willReturnCallback(function (string $uid) use ($userFolder): Folder {
@@ -83,20 +88,22 @@ final class WopiControllerLockTest extends TestCase {
 			return $userFolder;
 		});
 
-		$scopeUsers = $this->createMock(IUserManager::class);
-		$scopeUsers->method('get')->willReturnCallback(function (string $uid): ?IUser {
+		$this->accounts = $this->createMock(IUserManager::class);
+		$this->accounts->method('get')->willReturnCallback(function (string $uid): ?IUser {
 			if (!in_array($uid, $this->existingUids, true)) {
 				return null;
 			}
 			$user = $this->createMock(IUser::class);
 			$user->method('getUID')->willReturn($uid);
+			$user->method('getDisplayName')->willReturn($uid . '-displayname');
+			$user->method('isEnabled')->willReturn(!in_array($uid, $this->disabledUids, true));
 			return $user;
 		});
 		$userSession = $this->createMock(IUserSession::class);
 		$userSession->method('setVolatileActiveUser')->willReturnCallback(function (?IUser $user): void {
 			$this->scopeEvents[] = 'actAs:' . ($user?->getUID() ?? 'none');
 		});
-		$this->userScope = new WopiUserScope($userSession, $scopeUsers, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+		$this->userScope = new WopiUserScope($userSession, $this->accounts, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
 
 		// Behaves like the server's validator for what these tests touch: '/' and '\\' are always
 		// forbidden, as are control characters, plus whatever the admin forbade.
@@ -121,30 +128,45 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/**
+	 * The controller behind the real gate, as the framework runs it.
+	 *
 	 * @param array<string, string> $headers
 	 * @param array<string, mixed> $params
 	 */
-	private function controller(array $headers, array $params = ['access_token' => 'tok123']): WopiController {
+	private function controller(array $headers, array $params = ['access_token' => 'tok123'], ?\Closure $build = null): GatedWopiController {
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(
 			static fn (string $name): string => $headers[$name] ?? ''
 		);
 		$request->method('getParam')->willReturnCallback(
-			static fn (string $name, mixed $default = null): mixed => $params[$name] ?? $default
+			static function (string $name, mixed $default = null) use (&$params): mixed {
+				return $params[$name] ?? $default;
+			}
 		);
 
-		return new WopiController(
-			'office',
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator);
+		$accessToken = new AccessTokenReader($request);
+		$gate = new WopiGateMiddleware(
 			$request,
-			new WopiAccessResolver($this->rootFolder, $this->shareManager),
-			$this->wopiLockMapper,
-			$this->userManager,
-			$this->lockManager,
-			$this->logger,
+			$accessToken,
+			new WopiTokenLookup($accessToken, $this->wopiMapper),
 			$this->userScope,
-			$this->filenameValidator,
-			new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper),
+			new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts),
+			$this->logger,
 		);
+
+		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
+			$params['fileId'] = $fileId;
+		});
+	}
+
+	private function creatableFolder(): Folder&MockObject {
+		$folder = $this->createMock(Folder::class);
+		$folder->method('isCreatable')->willReturn(true);
+		$folder->method('getPath')->willReturn('/admin/files');
+		$folder->method('get')->willThrowException(new NotFoundException());
+
+		return $folder;
 	}
 
 	/** @param array<string, mixed> $overrides */
@@ -171,8 +193,13 @@ final class WopiControllerLockTest extends TestCase {
 		return $lock;
 	}
 
-	private function fileForRename(string $name): File&MockObject {
+	private function fileForRename(string $name, ?Folder $parent = null): File&MockObject {
 		$file = $this->createMock(File::class);
+		if ($parent !== null) {
+			$file->method('getParent')->willReturn($parent);
+		}
+		// Not reached through a share.
+		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
 		$file->method('getName')->willReturn($name);
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
 		$file->method('isReadable')->willReturn(true);
@@ -189,6 +216,8 @@ final class WopiControllerLockTest extends TestCase {
 		$share = $this->createMock(\OCP\Share\IShare::class);
 		$share->method('getPermissions')->willReturn($permissions);
 		$share->method('getHideDownload')->willReturn($hideDownload);
+		$share->method('canSeeContent')->willReturn(true);
+		$share->method('canDownload')->willReturn(true);
 		$share->method('getNode')->willReturn($node ?? $this->sharedFile());
 
 		return $share;
@@ -330,14 +359,12 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$request = $this->createMock(IRequest::class);
-		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $name === 'X-WOPI-Lock' ? 'eo-lock' : '');
-		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope, $this->filenameValidator, new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper)) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
 			}
-		};
+		});
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
 	}
@@ -363,6 +390,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file = $this->fileForRename('Original.docx');
 		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
 		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
 		$parent->method('get')->willThrowException(new NotFoundException());
 		$parent->method('getPath')->willReturn('/admin/files');
 		$file->method('getParent')->willReturn($parent);
@@ -546,14 +574,27 @@ final class WopiControllerLockTest extends TestCase {
 
 	// --- executeOperation() dispatch guard ---
 
-	public function testAllOverridesReturn403WhenTokenCannotWrite(): void {
+	public function testWritingOverridesReturn403WhenTokenCannotWrite(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['canwrite' => false]));
 
-		foreach (['LOCK', 'UNLOCK', 'REFRESH_LOCK', 'GET_LOCK', 'RENAME_FILE'] as $override) {
-			$controller = $this->controller(['X-WOPI-Override' => $override, 'X-WOPI-Lock' => 'abc']);
+		foreach (['LOCK', 'REFRESH_LOCK', 'RENAME_FILE'] as $override) {
+			$controller = $this->controller(['X-WOPI-Override' => $override, 'X-WOPI-Lock' => 'abc', 'X-WOPI-RequestedName' => 'Renamed']);
 			$response = $controller->executeOperation(82);
 			$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus(), "override $override should be 403");
 		}
+	}
+
+	public function testReadOnlyTokenCanReadAndReleaseTheLock(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['canwrite' => false]));
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('abc'));
+		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'abc')->willReturn(null);
+
+		$getLock = $this->controller(['X-WOPI-Override' => 'GET_LOCK'])->executeOperation(82);
+		$unlock = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'abc'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $getLock->getStatus());
+		$this->assertSame('abc', $this->header($getLock, 'X-WOPI-Lock'));
+		$this->assertSame(Http::STATUS_OK, $unlock->getStatus());
 	}
 
 	public function testUnknownOverrideReturns501(): void {
@@ -565,13 +606,13 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $response->getStatus());
 	}
 
-	public function testExecuteOperationReturns403WhenFileIdMismatch(): void {
+	public function testExecuteOperationReturns404WhenFileIdMismatch(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['fileid' => 82]));
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'abc']);
 		$response = $controller->executeOperation(999);
 
-		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
 	}
 
 	public function testExecuteOperationReturns401WhenTokenExpired(): void {
@@ -583,13 +624,13 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_UNAUTHORIZED, $response->getStatus());
 	}
 
-	public function testExecuteOperationReturns403WhenTokenUnknown(): void {
+	public function testExecuteOperationReturns401WhenTokenUnknown(): void {
 		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'abc']);
 		$response = $controller->executeOperation(82);
 
-		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+		$this->assertSame(Http::STATUS_UNAUTHORIZED, $response->getStatus());
 	}
 
 	// --- LOCK ---
@@ -781,6 +822,7 @@ final class WopiControllerLockTest extends TestCase {
 		$originalFile->method('move')->willReturn($renamedFile);
 
 		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
 		$parent->method('get')->with('Renamed.docx')->willThrowException(new NotFoundException());
 		$parent->method('getPath')->willReturn('/admin/files');
 		$originalFile->method('getParent')->willReturn($parent);
@@ -886,6 +928,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file = $this->fileForRename('Original.docx');
 		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
 		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
 		$parent->method('get')->willThrowException(new NotFoundException());
 		$parent->method('getPath')->willReturn('/admin/files');
 		$file->method('getParent')->willReturn($parent);
@@ -901,7 +944,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->forbiddenNames = ['Secret.docx'];
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
-		$file = $this->fileForRename('Original.docx');
+		$file = $this->fileForRename('Original.docx', $this->creatableFolder());
 		$file->expects($this->never())->method('move');
 		$this->mockFileLookup($file);
 
@@ -918,6 +961,7 @@ final class WopiControllerLockTest extends TestCase {
 		$originalFile = $this->fileForRename('Original.docx');
 		$existing = $this->fileForRename('Renamed.docx');
 		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
 		$parent->method('get')->with('Renamed.docx')->willReturn($existing);
 		$originalFile->method('getParent')->willReturn($parent);
 

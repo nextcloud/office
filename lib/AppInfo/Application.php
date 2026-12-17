@@ -10,6 +10,7 @@ use OCA\Office\Listener\LoadAdditionalScriptsListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Listener\RegisterTemplateCreatorListener;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
+use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
@@ -38,9 +39,10 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(BeforeTemplateRenderedEvent::class, LoadAdditionalScriptsListener::class);
 		$context->registerEventListener(RegisterTemplateCreatorEvent::class, RegisterTemplateCreatorListener::class);
 		$context->registerEventListener(FileCreatedFromTemplateEvent::class, FileCreatedFromTemplateListener::class);
-		// Cheap address check first, then the signature.
+		// Cheap address check first, then the signature, then the token and the rights it carries.
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);
+		$context->registerMiddleware(WopiGateMiddleware::class);
 	}
 
 	#[\Override]

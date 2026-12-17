@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Middleware;
+use OCA\Office\Http\AccessTokenReader;
 use Psr\Http\Message\RequestInterface;
 
 /**
@@ -108,8 +109,11 @@ final class StubEditor {
 				return $request;
 			}
 
+			// The token the request carries, read the way the server reads it: a non-empty
+			// access_token parameter, else the header (an editor using access_header signs that).
 			parse_str($request->getUri()->getQuery(), $query);
-			$accessToken = is_string($query['access_token'] ?? null) ? $query['access_token'] : '';
+			$param = $query['access_token'] ?? null;
+			$accessToken = is_string($param) && $param !== '' ? $param : $request->getHeaderLine(AccessTokenReader::HEADER);
 			foreach ($this->proofHeaders($accessToken, (string)$request->getUri()) as $name => $value) {
 				$request = $request->withHeader($name, $value);
 			}

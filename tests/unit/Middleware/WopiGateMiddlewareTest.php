@@ -1,0 +1,427 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Middleware;
+
+use OCA\Office\Controller\SettingsController;
+use OCA\Office\Controller\WopiController;
+use OCA\Office\Db\Wopi;
+use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Exception\ExpiredTokenException;
+use OCA\Office\Exception\UnknownTokenException;
+use OCA\Office\Exception\WopiRequestRefused;
+use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Middleware\Attribute\WopiEndpoint;
+use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Middleware\WopiGateMiddleware;
+use OCA\Office\Middleware\WopiProofMiddleware;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiTokenLookup;
+use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\MemoryCache;
+use OCA\Office\Tests\Unit\Support\RightsList;
+use OCA\Office\Wopi\WopiOverride;
+use OCA\Office\Wopi\WopiRequestContext;
+use OCA\Office\Wopi\WopiRight;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\FrontpageRoute;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Encryption\IManager as IEncryptionManager;
+use OCP\Files\File;
+use OCP\Files\Folder;
+use OCP\Files\IFilenameValidator;
+use OCP\Files\IRootFolder;
+use OCP\Files\Lock\ILockManager;
+use OCP\Files\Mount\IMountPoint;
+use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
+use OCP\Files\Storage\IStorage;
+use OCP\IAppConfig;
+use OCP\ICacheFactory;
+use OCP\IRequest;
+use OCP\IURLGenerator;
+use OCP\IUser;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Share\IManager as IShareManager;
+use OCP\User\Exceptions\UserNotFoundException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+final class WopiGateMiddlewareTest extends TestCase {
+	/** @var array<string, string> */
+	private array $headers = [];
+	/** @var array<string, mixed> */
+	private array $params = ['access_token' => 'tok123', 'fileId' => '82'];
+	private IRequest&MockObject $request;
+	private WopiMapper&MockObject $wopiMapper;
+	private IRootFolder&MockObject $rootFolder;
+	private LoggerInterface&MockObject $logger;
+	private File&MockObject $file;
+	private bool $updateable = true;
+	private WopiTokenLookup $tokenLookup;
+	private WopiGateMiddleware $gate;
+
+	protected function setUp(): void {
+		$this->request = $this->createMock(IRequest::class);
+		$this->request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
+		$this->request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
+
+		$this->wopiMapper = $this->createMock(WopiMapper::class);
+		$this->logger = $this->createMock(LoggerInterface::class);
+
+		$this->file = $this->createMock(File::class);
+		$this->file->method('getId')->willReturn(82);
+		$this->file->method('isReadable')->willReturn(true);
+		$this->file->method('isUpdateable')->willReturnCallback(fn (): bool => $this->updateable);
+		$this->file->method('getStorage')->willReturn($this->createMock(IStorage::class));
+		$this->file->method('getInternalPath')->willReturn('files/report.docx');
+		$this->file->method('getMountPoint')->willReturn($this->createMock(IMountPoint::class));
+		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
+		$this->file->method('getParent')->willReturn($parent);
+		$userFolder = $this->createMock(Folder::class);
+		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => $id === 82 ? [$this->file] : []);
+		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
+
+		$users = $this->createMock(IUserManager::class);
+		$users->method('get')->willReturnCallback(function (string $uid): IUser {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+			$user->method('isEnabled')->willReturn(true);
+			return $user;
+		});
+		$userScope = new WopiUserScope($this->createMock(IUserSession::class), $users, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+
+		$accessToken = new AccessTokenReader($this->request);
+		$this->tokenLookup = new WopiTokenLookup($accessToken, $this->wopiMapper);
+		$this->gate = new WopiGateMiddleware(
+			$this->request,
+			$accessToken,
+			$this->tokenLookup,
+			$userScope,
+			new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users),
+			$this->logger,
+		);
+	}
+
+	/** @param array<string, mixed> $overrides */
+	private function token(array $overrides = []): Wopi {
+		$wopi = new Wopi();
+		$wopi->setFileid($overrides['fileid'] ?? 82);
+		$wopi->setOwnerUid('alice');
+		$wopi->setEditorUid('alice');
+		$wopi->setCanwrite($overrides['canwrite'] ?? true);
+		$wopi->setHideDownload($overrides['hideDownload'] ?? false);
+		$this->wopiMapper->method('getWopiForToken')->willReturn($wopi);
+
+		return $wopi;
+	}
+
+	private function controller(): WopiController {
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class));
+	}
+
+	/**
+	 * The status the gate answers, or 0 when it lets the request through.
+	 */
+	private function gateStatus(string $method, ?WopiController $controller = null): int {
+		$controller ??= $this->controller();
+		try {
+			$this->gate->beforeController($controller, $method);
+			return 0;
+		} catch (\Exception $e) {
+			$response = $this->gate->afterException($controller, $method, $e);
+			$this->assertInstanceOf(JSONResponse::class, $response);
+			$this->assertSame([], $response->getData(), 'a refusal carries no body');
+			return $response->getStatus();
+		}
+	}
+
+	private function context(WopiController $controller): WopiRequestContext {
+		$context = (new \ReflectionProperty(WopiController::class, 'context'))->getValue($controller);
+		$this->assertInstanceOf(WopiRequestContext::class, $context);
+		return $context;
+	}
+
+	/** @return array<string, array{string, array<string, string>}> */
+	public static function endpoints(): array {
+		return [
+			'CheckFileInfo' => ['checkFileInfo', []],
+			'GetFile' => ['getFile', []],
+			'PutFile' => ['putFile', ['X-WOPI-Override' => 'PUT']],
+			'LOCK' => ['executeOperation', ['X-WOPI-Override' => 'LOCK']],
+		];
+	}
+
+	// --- the status table, per endpoint ---
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('endpoints')]
+	public function testAValidTokenIsLetThrough(string $method, array $headers): void {
+		$this->headers = $headers;
+		$this->token();
+
+		$this->assertSame(0, $this->gateStatus($method));
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('endpoints')]
+	public function testNoTokenIs401(string $method, array $headers): void {
+		$this->headers = $headers;
+		$this->params = ['fileId' => '82'];
+		$this->wopiMapper->expects($this->never())->method('getWopiForToken');
+
+		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus($method));
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('endpoints')]
+	public function testUnknownTokenIs401(string $method, array $headers): void {
+		$this->headers = $headers;
+		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
+
+		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus($method));
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('endpoints')]
+	public function testExpiredTokenIs401(string $method, array $headers): void {
+		$this->headers = $headers;
+		$this->wopiMapper->method('getWopiForToken')->willThrowException(new ExpiredTokenException('expired'));
+
+		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus($method));
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('endpoints')]
+	public function testTokenForAnotherFileIs404(string $method, array $headers): void {
+		$this->headers = $headers;
+		$this->token(['fileid' => 83]);
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method));
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('endpoints')]
+	public function testARouteIdThatOnlyCastsToTheTokensIs404(string $method, array $headers): void {
+		$this->headers = $headers;
+		$this->params['fileId'] = '082';
+		$this->token();
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method));
+	}
+
+	/** @return array<string, array{\Throwable}> */
+	public static function noAccess(): array {
+		return [
+			'file gone' => [new NotFoundException('gone')],
+			'not permitted' => [new NotPermittedException('no')],
+			'no such user' => [new UserNotFoundException('none')],
+		];
+	}
+
+	#[DataProvider('noAccess')]
+	public function testNoAccessIs404OnEveryEndpoint(\Throwable $failure): void {
+		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->rootFolder->method('getUserFolder')->willThrowException($failure);
+		$this->setUpGateWith($this->rootFolder);
+		$this->token();
+
+		foreach (self::endpoints() as $name => [$method, $headers]) {
+			$this->headers = $headers;
+			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method), $name);
+		}
+	}
+
+	public function testAnUnexpectedFailureIsLoggedAndAnswered500WithoutDetail(): void {
+		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->rootFolder->method('getUserFolder')->willThrowException(new \RuntimeException('storage exploded'));
+		$this->setUpGateWith($this->rootFolder);
+		$this->token();
+		$this->logger->expects($this->once())->method('error')->with(
+			$this->anything(),
+			$this->callback(static fn (array $context): bool => ($context['exception'] ?? null) instanceof \RuntimeException),
+		);
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->gateStatus('checkFileInfo'));
+	}
+
+	private function setUpGateWith(IRootFolder $rootFolder): void {
+		$users = $this->createMock(IUserManager::class);
+		$users->method('get')->willReturnCallback(function (string $uid): IUser {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+			$user->method('isEnabled')->willReturn(true);
+			return $user;
+		});
+		$this->gate = new WopiGateMiddleware(
+			$this->request,
+			new AccessTokenReader($this->request),
+			$this->tokenLookup,
+			new WopiUserScope($this->createMock(IUserSession::class), $users, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users),
+			$this->logger,
+		);
+	}
+
+	// --- rights ---
+
+	public function testMissingRightIs403(): void {
+		$this->updateable = false;
+		$this->token();
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('putFile'));
+		$this->headers = ['X-WOPI-Override' => 'LOCK'];
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('executeOperation'));
+		$this->headers = [];
+		$this->assertSame(0, $this->gateStatus('checkFileInfo'));
+	}
+
+	public function testATokenIssuedReadOnlyStaysReadOnly(): void {
+		$this->token(['canwrite' => false]);
+		$controller = $this->controller();
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('putFile'));
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$this->assertFalse($this->context($controller)->rights->has(WopiRight::Write));
+	}
+
+	public function testATokenIssuedWithoutDownloadStaysWithoutIt(): void {
+		$this->token(['hideDownload' => true]);
+		$controller = $this->controller();
+
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$this->assertSame([WopiRight::Read, WopiRight::Write], RightsList::of($this->context($controller)->rights));
+	}
+
+	/** @return array<string, array{string, int}> */
+	public static function overridesForAReadOnlySession(): array {
+		return [
+			'LOCK' => ['LOCK', Http::STATUS_FORBIDDEN],
+			'REFRESH_LOCK' => ['REFRESH_LOCK', Http::STATUS_FORBIDDEN],
+			'RENAME_FILE' => ['RENAME_FILE', Http::STATUS_FORBIDDEN],
+			'UNLOCK' => ['UNLOCK', 0],
+			'GET_LOCK' => ['GET_LOCK', 0],
+		];
+	}
+
+	#[DataProvider('overridesForAReadOnlySession')]
+	public function testEachOverrideNeedsItsRight(string $override, int $status): void {
+		$this->updateable = false;
+		$this->token();
+		$this->headers = ['X-WOPI-Override' => $override];
+
+		$this->assertSame($status, $this->gateStatus('executeOperation'));
+	}
+
+	public function testTheContextCarriesTheOverride(): void {
+		$this->token();
+		$this->headers = ['X-WOPI-Override' => 'GET_LOCK'];
+		$controller = $this->controller();
+
+		$this->assertSame(0, $this->gateStatus('executeOperation', $controller));
+		$this->assertSame(WopiOverride::GetLock, $this->context($controller)->override);
+		$this->assertSame($this->file, $this->context($controller)->file);
+	}
+
+	public function testAnUnsupportedOverrideIs501OnceTheTokenChecksOut(): void {
+		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+		$this->token();
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->gateStatus('executeOperation'));
+	}
+
+	public function testAnUnsupportedOverrideWithAnUnknownTokenIs401(): void {
+		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
+		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus('executeOperation'));
+	}
+
+	// --- fails closed ---
+
+	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
+		$this->token();
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class)) extends WopiController {
+			public function unguarded(int $fileId): JSONResponse {
+				return new JSONResponse(['reached' => $fileId]);
+			}
+		};
+		$this->logger->expects($this->once())->method('error')->with(
+			$this->stringContains('{method}'),
+			$this->equalTo(['method' => 'unguarded']),
+		);
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('unguarded', $controller));
+	}
+
+	public function testEveryRoutedWopiMethodCarriesExactlyOneEndpointAttribute(): void {
+		$routed = [];
+		foreach ((new \ReflectionClass(WopiController::class))->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+			if ($method->getAttributes(FrontpageRoute::class) === []) {
+				continue;
+			}
+			$routed[] = $method->getName();
+			$count = count($method->getAttributes(WopiEndpoint::class)) + count($method->getAttributes(WopiOverrideEndpoint::class));
+			$this->assertSame(1, $count, $method->getName());
+		}
+		$this->assertSame(['checkFileInfo', 'getFile', 'putFile', 'executeOperation'], $routed);
+	}
+
+	public function testOtherControllersAreLeftAlone(): void {
+		$this->wopiMapper->expects($this->never())->method('getWopiForToken');
+
+		$this->gate->beforeController($this->createMock(SettingsController::class), 'index');
+		$this->addToAssertionCount(1);
+	}
+
+	// --- one lookup per request ---
+
+	public function testTheProofCheckAndTheGateShareOneTokenLookup(): void {
+		$wopi = new Wopi();
+		$wopi->setFileid(82);
+		$wopi->setEditorUid('alice');
+		$wopi->setCanwrite(true);
+		$this->wopiMapper->expects($this->once())->method('getWopiForToken')->willReturn($wopi);
+		// The editor signs, but no keys are cached: the proof check looks the token up before it refreshes.
+		$this->headers = ['X-WOPI-Proof' => 'proof'];
+		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('getProofKeys')->willReturn(null);
+		$discovery->expects($this->once())->method('refreshProofKeys')->willReturn(null);
+		$cacheFactory = $this->createMock(ICacheFactory::class);
+		$cacheFactory->method('createLocal')->willReturn(new MemoryCache());
+		$proof = new WopiProofMiddleware($this->request, $discovery, new WopiProofVerifier($this->createMock(ITimeFactory::class)), $this->createMock(IURLGenerator::class), $this->logger, new LogThrottle($cacheFactory), new AccessTokenReader($this->request), $this->tokenLookup);
+		$controller = $this->controller();
+
+		$proof->beforeController($controller, 'checkFileInfo');
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+	}
+
+	public function testARefusalFromElsewhereIsNotTheGatesToAnswer(): void {
+		$this->expectException(\RuntimeException::class);
+		$this->gate->afterException($this->controller(), 'checkFileInfo', new \RuntimeException('not ours'));
+	}
+
+	public function testRefusalsAreOnlyEverTheTableStatuses(): void {
+		$statuses = [];
+		foreach (['unauthorized', 'notFound', 'forbidden', 'notImplemented'] as $factory) {
+			$statuses[] = WopiRequestRefused::$factory('reason')->status;
+		}
+		$statuses[] = WopiRequestRefused::failed(new \RuntimeException())->status;
+
+		$this->assertSame([401, 404, 403, 501, 500], $statuses);
+	}
+}
