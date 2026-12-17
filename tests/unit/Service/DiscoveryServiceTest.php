@@ -103,7 +103,7 @@ final class DiscoveryServiceTest extends TestCase {
 		});
 
 		$this->service = new DiscoveryService(
-			new EditorServerClient($this->clientService, $this->appConfig),
+			new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)),
 			$this->cacheFactory,
 			$this->appConfig,
 			$this->logger,
@@ -393,25 +393,18 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testRefreshStopsATransferLargerThanOneMebibyte(): void {
+		// Nextcloud's client stops the transfer once the inflated body passes max_body_size;
+		// EditorServerClientTest (integration) shows it on a compressed answer.
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$progress = null;
+		$maxBodySize = null;
 		$client = $this->mockFetchReturns('<wopi-discovery/>');
-		$client->method('get')->with($this->anything(), $this->callback(function (array $options) use (&$progress): bool {
-			$progress = $options['progress'];
+		$client->method('get')->with($this->anything(), $this->callback(function (array $options) use (&$maxBodySize): bool {
+			$maxBodySize = $options['nextcloud']['max_body_size'] ?? null;
 			return true;
 		}));
 		$this->service->refresh();
-		$this->assertIsCallable($progress);
 
-		$progress(0, 1024 * 1024);
-		$progress(1024 * 1024, 1024);
-		foreach ([[0, 1024 * 1024 + 1], [300 * 1024 * 1024, 0]] as [$total, $downloaded]) {
-			try {
-				$progress($total, $downloaded);
-				$this->fail("$total/$downloaded bytes went on");
-			} catch (\LengthException) {
-			}
-		}
+		$this->assertSame(1024 * 1024, $maxBodySize);
 	}
 
 	public function testRefreshDoesNotFetchWhenEditorUrlIsNotConfigured(): void {
@@ -945,7 +938,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
+		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
 	}
 
 	/** The background job's fetch, then a WOPI request reading the keys from it. */

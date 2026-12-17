@@ -12,16 +12,22 @@ namespace OCA\Office\Service;
 use OCA\Office\AppInfo\Application;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\UriInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * Fetches a capped document from the configured editor server. The one place the
- * connection options are set: timeouts, certificate verification and local addresses.
+ * connection options are set: timeouts, certificate verification, local addresses, the
+ * size limit and which redirects are followed.
  */
 final class EditorServerClient {
 	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
 	public function __construct(
 		private IClientService $clientService,
 		private IAppConfig $appConfig,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -33,7 +39,7 @@ final class EditorServerClient {
 	 */
 	public function fetch(string $editorUrl, string $path, int $maxBytes): string {
 		$client = $this->clientService->newClient();
-		$response = $client->get($editorUrl . $path, $this->requestOptions($path, $maxBytes));
+		$response = $client->get($editorUrl . $path, $this->requestOptions($editorUrl, $maxBytes));
 		$body = $response->getBody();
 		if (!is_resource($body)) {
 			throw new \UnexpectedValueException("The answer from $path is not a stream");
@@ -49,21 +55,31 @@ final class EditorServerClient {
 		return $document;
 	}
 
-	private function requestOptions(string $path, int $maxBytes): array {
+	private function requestOptions(string $editorUrl, int $maxBytes): array {
 		$options = [
 			'connect_timeout' => 5,
 			'timeout' => 15,
-			// Nextcloud's client receives the whole body into php://temp, `stream` or not; this
-			// stops the transfer once it is too large. It counts the bytes on the wire, so a
-			// compressed answer is capped again when fetch() reads it.
-			'progress' => static function (int $downloadTotal, int $downloaded) use ($path, $maxBytes): void {
-				if ($downloadTotal > $maxBytes || $downloaded > $maxBytes) {
-					throw new \LengthException("The answer from $path is larger than $maxBytes bytes");
-				}
-			},
 			// The received body as a resource, so fetch() reads at most $maxBytes of it.
 			'stream' => true,
-			'nextcloud' => ['allow_local_address' => true],
+			'nextcloud' => [
+				'allow_local_address' => true,
+				// Counted after decompression, and the transfer stops once it is passed: a small
+				// compressed answer can't fill the disk with what it inflates to.
+				'max_body_size' => $maxBytes,
+			],
+			// Nextcloud checks where a redirect leads only for requests that may not reach local
+			// addresses, and the editor server often is one; so this checks it instead.
+			'allow_redirects' => [
+				'max' => 3,
+				'strict' => true,
+				'protocols' => ['http', 'https'],
+				'on_redirect' => function (RequestInterface $request, ResponseInterface $response, UriInterface $target) use ($editorUrl): void {
+					if (!self::staysWithEditor($editorUrl, $target)) {
+						$this->logger->warning('Refused a redirect from the editor server to {host}', ['host' => $target->getHost()]);
+						throw new \RuntimeException('The editor server redirected to another server');
+					}
+				},
+			],
 		];
 
 		if ($this->appConfig->getValueString(Application::APP_ID, 'disable_certificate_verification') === 'yes') {
@@ -71,5 +87,38 @@ final class EditorServerClient {
 		}
 
 		return $options;
+	}
+
+	/**
+	 * Whether a redirect target is still the configured editor server: the same host and port,
+	 * with the same scheme or upgraded from http to https. With that upgrade the port may change
+	 * from 80 to 443. Never a downgrade, never another host or port.
+	 */
+	private static function staysWithEditor(string $editorUrl, UriInterface $target): bool {
+		$editor = parse_url($editorUrl);
+		if (!is_array($editor) || !isset($editor['scheme'], $editor['host'])) {
+			return false;
+		}
+		$editorScheme = strtolower($editor['scheme']);
+		$editorPort = $editor['port'] ?? self::defaultPort($editorScheme);
+		$targetScheme = strtolower($target->getScheme());
+		$targetPort = $target->getPort() ?? self::defaultPort($targetScheme);
+
+		if (strtolower($target->getHost()) !== strtolower($editor['host'])) {
+			return false;
+		}
+		if ($targetScheme === $editorScheme) {
+			return $targetPort === $editorPort;
+		}
+		return $editorScheme === 'http' && $targetScheme === 'https'
+			&& ($targetPort === $editorPort || ($editorPort === 80 && $targetPort === 443));
+	}
+
+	private static function defaultPort(string $scheme): ?int {
+		return match ($scheme) {
+			'http' => 80,
+			'https' => 443,
+			default => null,
+		};
 	}
 }
