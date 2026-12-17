@@ -322,6 +322,34 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame([WopiRight::Read, WopiRight::Write, WopiRight::Rename], RightsList::of($this->context($controller)->rights));
 	}
 
+	/**
+	 * No endpoint reports Download today, so it's asked for here by an endpoint made up for the test:
+	 * the token's ceiling has to hold for any right an endpoint asks for.
+	 *
+	 * @return array<string, array{bool, list<WopiRight>}>
+	 */
+	public static function downloadByToken(): array {
+		return [
+			'issued with download' => [false, [WopiRight::Read, WopiRight::Download]],
+			'issued without download' => [true, [WopiRight::Read]],
+		];
+	}
+
+	/** @param list<WopiRight> $rights */
+	#[DataProvider('downloadByToken')]
+	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
+		$this->token(['hideDownload' => $hideDownload]);
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class)) extends WopiController {
+			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
+			public function reportsDownload(int $fileId): JSONResponse {
+				return new JSONResponse([]);
+			}
+		};
+
+		$this->assertSame(0, $this->gateStatus('reportsDownload', $controller));
+		$this->assertSame($rights, RightsList::of($this->context($controller)->rights));
+	}
+
 	/** @return array<string, array{string, int}> */
 	public static function overridesForAReadOnlySession(): array {
 		return [
