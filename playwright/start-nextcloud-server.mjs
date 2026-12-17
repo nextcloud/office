@@ -9,6 +9,7 @@ import {
 	configureNextcloud,
 	docker,
 	getContainer,
+	getContainerName,
 	runOcc,
 	setSystemConfig,
 	startNextcloud,
@@ -18,16 +19,18 @@ import {
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const NEXTCLOUD_PORT = 8089
+// The editor containers are named after the Nextcloud one, which is named after the
+// checkout. The names and ports can be changed to run a second stack beside this one.
+const NEXTCLOUD_PORT = Number(process.env.NEXTCLOUD_PORT ?? 8089)
 // collabora: richdocuments with Collabora CODE. euro-office: this app's own
 // WOPI host with Euro-Office as the editor.
 const EDITOR = process.env.OFFICE_E2E_EDITOR ?? 'collabora'
 const COLLABORA_PORT = Number(process.env.COLLABORA_PORT ?? 9980)
 const COLLABORA_IMAGE = 'collabora/code:latest'
-const COLLABORA_CONTAINER = 'nextcloud-e2e-office-collabora'
+const COLLABORA_CONTAINER = process.env.COLLABORA_CONTAINER ?? `${getContainerName()}-collabora`
 const EURO_OFFICE_PORT = Number(process.env.EURO_OFFICE_PORT ?? 9981)
 const EURO_OFFICE_IMAGE = readFileSync(new URL('./euro-office/Dockerfile', import.meta.url), 'utf8').match(/^FROM (\S+)/m)[1]
-const EURO_OFFICE_CONTAINER = 'nextcloud-e2e-office-euro-office'
+const EURO_OFFICE_CONTAINER = process.env.EURO_OFFICE_CONTAINER ?? `${getContainerName()}-euro-office`
 const EDITOR_DISCOVERY = EDITOR === 'euro-office'
 	? `http://127.0.0.1:${EURO_OFFICE_PORT}/hosting/discovery`
 	: `http://127.0.0.1:${COLLABORA_PORT}/hosting/discovery`
@@ -61,10 +64,19 @@ async function pull(image) {
 	await new Promise((resolve, reject) => docker.modem.followProgress(stream, (err) => err ? reject(err) : resolve()))
 }
 
-async function removeEditors() {
-	for (const name of [COLLABORA_CONTAINER, EURO_OFFICE_CONTAINER]) {
-		await docker.getContainer(name).remove({ force: true }).catch(() => {})
-	}
+// The editor container this run created, the only one it removes again.
+let editorContainer = null
+
+async function createEditor(options) {
+	// A container of the same name is this stack's leftover from an interrupted run.
+	await docker.getContainer(options.name).remove({ force: true }).catch(() => {})
+	editorContainer = await docker.createContainer(options)
+	await editorContainer.start()
+	return editorContainer
+}
+
+async function removeEditor() {
+	await editorContainer?.remove({ force: true }).catch(() => {})
 }
 
 async function waitForDiscovery(container, name) {
@@ -84,8 +96,7 @@ async function waitForDiscovery(container, name) {
 async function startCollabora(nextcloudIp) {
 	console.log('Starting Collabora container… 🚀')
 	await pull(COLLABORA_IMAGE)
-	await removeEditors()
-	const container = await docker.createContainer({
+	const container = await createEditor({
 		Image: COLLABORA_IMAGE,
 		name: COLLABORA_CONTAINER,
 		Env: [
@@ -100,7 +111,6 @@ async function startCollabora(nextcloudIp) {
 			PortBindings: { '9980/tcp': [{ HostIp: '127.0.0.1', HostPort: String(COLLABORA_PORT) }] },
 		},
 	})
-	await container.start()
 	return waitForDiscovery(container, 'Collabora')
 }
 
@@ -110,8 +120,7 @@ async function startCollabora(nextcloudIp) {
 async function startEuroOffice() {
 	console.log('Starting Euro-Office container… 🚀')
 	await pull(EURO_OFFICE_IMAGE)
-	await removeEditors()
-	const container = await docker.createContainer({
+	const container = await createEditor({
 		Image: EURO_OFFICE_IMAGE,
 		name: EURO_OFFICE_CONTAINER,
 		Env: [
@@ -125,7 +134,6 @@ async function startEuroOffice() {
 			PortBindings: { '80/tcp': [{ HostIp: '127.0.0.1', HostPort: String(EURO_OFFICE_PORT) }] },
 		},
 	})
-	await container.start()
 	return waitForDiscovery(container, 'Euro-Office')
 }
 
@@ -181,7 +189,7 @@ let started = false
 async function stop(exitCode = 0) {
 	if (started) {
 		process.stderr.write('Stopping Nextcloud server…\n')
-		await removeEditors()
+		await removeEditor()
 		await stopNextcloud()
 	}
 	process.exit(exitCode)
