@@ -95,6 +95,7 @@ final class EditorServerClientTest extends TestCase {
 			'a link-local address' => ['http://eo.example.com', 'http', '169.254.169.254', null],
 			'another port' => ['http://eo.example.com', 'http', 'eo.example.com', 8080],
 			'https to http' => ['https://eo.example.com', 'http', 'eo.example.com', null],
+			'https to http on the same port' => ['https://eo.example.com:8443', 'http', 'eo.example.com', 8443],
 			'http to https on another port' => ['http://eo.example.com:8080', 'https', 'eo.example.com', 8443],
 			'another scheme' => ['http://eo.example.com', 'ftp', 'eo.example.com', null],
 		];

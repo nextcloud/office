@@ -21,20 +21,15 @@ final class EditorServerClientTest extends IntegrationTestCase {
 	private const int CAP = 1024 * 1024;
 
 	public function testRefusesARedirectToAnotherHost(): void {
-		$decoy = StubEditor::start();
+		// The same server and port under another host name, so only the host differs.
+		$otherHost = str_replace('127.0.0.1', 'localhost', static::$editor->url) . '/hit.php';
 		try {
-			// The decoy listens on the same machine, under a host name other than the editor's.
-			$decoyUrl = str_replace('127.0.0.1', 'localhost', $decoy->url) . '/hit.php';
-			try {
-				Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/redirect.php?to=' . rawurlencode($decoyUrl), self::CAP);
-				$this->fail('The redirect to another host was followed');
-			} catch (\RuntimeException $e) {
-				$this->assertSame('The editor server redirected to another server', $e->getMessage());
-			}
-			$this->assertFalse($decoy->wasHit(), 'nothing reached the other host');
-		} finally {
-			$decoy->stop();
+			Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/redirect.php?to=' . rawurlencode($otherHost), self::CAP);
+			$this->fail('The redirect to another host was followed');
+		} catch (\RuntimeException $e) {
+			$this->assertSame('The editor server redirected to another server', $e->getMessage());
 		}
+		$this->assertFalse(static::$editor->wasHit(), 'nothing was requested from the other host');
 	}
 
 	public function testFollowsARedirectOnTheSameHost(): void {
