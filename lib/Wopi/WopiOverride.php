@@ -23,9 +23,9 @@ enum WopiOverride: string {
 
 	public function requiredRight(): WopiRight {
 		return match ($this) {
-			self::Lock, self::RefreshLock => WopiRight::Write,
-			// Releasing a lock never widens access, and a session whose write was revoked can still let go.
-			self::Unlock => WopiRight::Read,
+			// Locks are per file, not per session: releasing one ends another session's hold on the file.
+			// A session whose write was revoked can't let go either; its lock expires.
+			self::Lock, self::RefreshLock, self::Unlock => WopiRight::Write,
 			// The validator and Collabora send it from read-only sessions too.
 			self::GetLock => WopiRight::Read,
 			self::RenameFile => WopiRight::Rename,

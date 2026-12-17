@@ -72,8 +72,7 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 		} else {
 			$this->assertStatus(403, $editor->lock(), 'LOCK');
 			$this->assertStatus(403, $editor->putFile(self::fixture('template.ods'), lockFirst: false), 'PutFile');
-			// Let through by the gate; there's no lock to release.
-			$this->assertStatus(409, $editor->unlockWith('no-such-lock'), 'UNLOCK');
+			$this->assertStatus(403, $editor->unlockWith('no-such-lock'), 'UNLOCK');
 		}
 		$this->assertStatus($canRename ? 200 : 403, $editor->rename('renamed-by-matrix'), 'RENAME_FILE');
 	}

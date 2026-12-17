@@ -315,7 +315,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			'LOCK' => ['LOCK', Http::STATUS_FORBIDDEN],
 			'REFRESH_LOCK' => ['REFRESH_LOCK', Http::STATUS_FORBIDDEN],
 			'RENAME_FILE' => ['RENAME_FILE', Http::STATUS_FORBIDDEN],
-			'UNLOCK' => ['UNLOCK', 0],
+			'UNLOCK' => ['UNLOCK', Http::STATUS_FORBIDDEN],
 			'GET_LOCK' => ['GET_LOCK', 0],
 		];
 	}

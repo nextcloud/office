@@ -585,17 +585,18 @@ final class WopiControllerLockTest extends TestCase {
 		}
 	}
 
-	public function testReadOnlyTokenCanReadAndReleaseTheLock(): void {
+	public function testReadOnlyTokenCanReadButNotReleaseTheLock(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['canwrite' => false]));
 		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('abc'));
-		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'abc')->willReturn(null);
+		$this->wopiLockMapper->expects($this->never())->method('unlock');
 
 		$getLock = $this->controller(['X-WOPI-Override' => 'GET_LOCK'])->executeOperation(82);
 		$unlock = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'abc'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $getLock->getStatus());
 		$this->assertSame('abc', $this->header($getLock, 'X-WOPI-Lock'));
-		$this->assertSame(Http::STATUS_OK, $unlock->getStatus());
+		$this->assertSame(Http::STATUS_FORBIDDEN, $unlock->getStatus());
+		$this->assertNull($this->header($unlock, 'X-WOPI-Lock'), 'a refused UNLOCK names no lock');
 	}
 
 	public function testUnknownOverrideReturns501(): void {

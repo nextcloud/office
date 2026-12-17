@@ -20,7 +20,7 @@ final class WopiOverrideTest extends TestCase {
 		return [
 			'LOCK' => ['LOCK', WopiRight::Write],
 			'REFRESH_LOCK' => ['REFRESH_LOCK', WopiRight::Write],
-			'UNLOCK' => ['UNLOCK', WopiRight::Read],
+			'UNLOCK' => ['UNLOCK', WopiRight::Write],
 			'GET_LOCK' => ['GET_LOCK', WopiRight::Read],
 			'RENAME_FILE' => ['RENAME_FILE', WopiRight::Rename],
 		];

@@ -118,19 +118,40 @@ final class WopiGateTest extends ScenarioTestCase {
 
 	// --- rights worked out on every request ---
 
-	public function testAReadOnlySessionCanReadAndReleaseTheLock(): void {
+	public function testAReadOnlySessionCanReadButNotReleaseTheLock(): void {
 		$file = $this->upload($this->u1, 'template.odt', '/gate-readonly-lock.odt');
 		$this->share($this->u1, ['path' => '/gate-readonly-lock.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => self::SHARE_READ]);
 		$owner = $this->open($this->u1, $file, EditorProfile::euroOffice());
 		$this->assertStatus(200, $owner->lock(), 'owner LOCK');
-		$lockId = $owner->lockId();
+		$lockId = (string)$owner->lockId();
 
 		$reader = $this->open($this->u2, $file, EditorProfile::euroOffice());
 		$getLock = $reader->getLock();
 		$this->assertStatus(200, $getLock, 'read-only GET_LOCK');
 		$this->assertSame($lockId, $getLock->getHeaderLine('X-WOPI-Lock'));
-		$this->assertStatus(200, $reader->unlockWith($lockId), 'read-only UNLOCK with the current lock id');
-		$this->assertSame('', $owner->getLock()->getHeaderLine('X-WOPI-Lock'), 'the lock is released');
+		$this->assertTheWriterKeepsTheLock($owner, $reader, $lockId);
+	}
+
+	public function testAReadOnlyLinkSessionCannotReleaseAWritersLock(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/gate-link-lock.odt');
+		$link = $this->share($this->u1, ['path' => '/gate-link-lock.odt', 'shareType' => 3, 'permissions' => self::SHARE_READ]);
+		$owner = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $owner->lock(), 'owner LOCK');
+
+		$visitor = $this->openShare((string)$link['token'], EditorProfile::euroOffice());
+		$this->assertCheckFileInfo($visitor, ['UserCanWrite' => '']);
+		$this->assertTheWriterKeepsTheLock($owner, $visitor, (string)$owner->lockId());
+	}
+
+	/** $other's UNLOCK, with the right lock id or a wrong one, is refused without naming the lock, and $writer can still save. */
+	private function assertTheWriterKeepsTheLock(WopiSession $writer, WopiSession $other, string $lockId): void {
+		foreach (['the current lock id' => $lockId, 'a wrong lock id' => 'not-' . $lockId] as $label => $id) {
+			$unlock = $other->unlockWith($id);
+			$this->assertStatus(403, $unlock, 'UNLOCK without write, with ' . $label);
+			$this->assertSame('', $unlock->getHeaderLine('X-WOPI-Lock'), 'a refused UNLOCK names no lock');
+		}
+		$this->assertSame($lockId, $writer->getLock()->getHeaderLine('X-WOPI-Lock'), 'the writer still holds the lock');
+		$this->assertStatus(200, $writer->putFile(self::fixture('template.ods'), lockFirst: false), 'the writer saves under its lock');
 	}
 
 	public function testAUserWhoLosesWriteIsReadOnlyOnTheNextRequest(): void {
