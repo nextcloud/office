@@ -22,8 +22,8 @@ use Psr\Http\Message\ResponseInterface;
 
 final class WopiCostTest extends ScenarioTestCase {
 	private static string $queryLog = '';
-	/** @var array<string, list<string>> the queries of each measured request, for the evidence file */
-	private array $queries = [];
+	/** @var array<string, mixed> counts and queries of each measured request, for the evidence file */
+	private static array $evidence = [];
 
 	public static function setUpBeforeClass(): void {
 		parent::setUpBeforeClass();
@@ -32,6 +32,10 @@ final class WopiCostTest extends ScenarioTestCase {
 	}
 
 	public static function tearDownAfterClass(): void {
+		$out = getenv('OFFICE_COST_OUT');
+		if (is_string($out) && $out !== '') {
+			file_put_contents($out, json_encode(self::$evidence, JSON_PRETTY_PRINT) . "\n");
+		}
 		$config = Server::get(IConfig::class);
 		$config->deleteSystemValue('query_log_file');
 		$config->deleteSystemValue('query_log_file_requestid');
@@ -44,22 +48,34 @@ final class WopiCostTest extends ScenarioTestCase {
 		$this->share($this->u1, ['path' => '/cost.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
 		$this->receiveFolderShares($this->u2, 0, 10);
 		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+
+		$this->assertNoCostPerMount('user', $editor, $this->u2);
+	}
+
+	/** A link session reaches the file through the sharer's files: the sharer's mounts are the ones that count. */
+	public function testALinkSessionsRequestsDoNotCostAQueryPerMount(): void {
+		$this->upload($this->u1, 'template.odt', '/cost-link.odt');
+		$link = $this->share($this->u1, ['path' => '/cost-link.odt', 'shareType' => 3, 'permissions' => 3]);
+		$this->receiveFolderShares($this->u1, 0, 10);
+		$editor = $this->openShare((string)$link['token'], EditorProfile::euroOffice());
+
+		$this->assertNoCostPerMount('link', $editor, $this->u1);
+	}
+
+	/** Measure at 10 mounts of $mountsOf, give them 90 more, measure again. */
+	private function assertNoCostPerMount(string $scenario, WopiSession $editor, string $mountsOf): void {
 		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
 		$this->assertStatus(200, $editor->lock(), 'LOCK');
-		$at10 = $this->measure($editor, '10');
+		$at10 = $this->measure($editor, $scenario . ' 10');
+		$this->receiveFolderShares($mountsOf, 10, 100);
+		$at100 = $this->measure($editor, $scenario . ' 100');
+		self::$evidence[$scenario] = ['10' => $at10, '100' => $at100];
 
-		$this->receiveFolderShares($this->u2, 10, 100);
-		$at100 = $this->measure($editor, '100');
-
-		$out = getenv('OFFICE_COST_OUT');
-		if (is_string($out) && $out !== '') {
-			file_put_contents($out, json_encode(['10' => $at10, '100' => $at100, 'queries' => $this->queries], JSON_PRETTY_PRINT) . "\n");
-		}
 		// 90 mounts are added, so a query for even one mount in twenty shows. Saving varies by two
-		// queries from one save to the next (the version's file cache row is inserted or updated),
-		// whatever the mounts.
+		// or three queries from one save to the next (the version's file cache row is inserted or
+		// updated; PostgreSQL reads the new id back), whatever the mounts.
 		foreach ($at10 as $name => $count) {
-			$this->assertLessThan(5, abs($at100[$name] - $count), $name . ': ' . $count . ' queries at 10 mounts, ' . $at100[$name] . ' at 100');
+			$this->assertLessThan(5, abs($at100[$name] - $count), $scenario . ' ' . $name . ': ' . $count . ' queries at 10 mounts, ' . $at100[$name] . ' at 100');
 		}
 	}
 
@@ -89,9 +105,10 @@ final class WopiCostTest extends ScenarioTestCase {
 		$this->assertNotSame('', $requestId, 'the server names its request');
 		clearstatcache();
 		$lines = file(self::$queryLog, FILE_IGNORE_NEW_LINES) ?: [];
-		$this->queries[$label] = array_values(array_filter($lines, static fn (string $line): bool => str_starts_with($line, $requestId . "\t")));
-		$this->assertNotEmpty($this->queries[$label], 'queries logged for request ' . $requestId);
-		return count($this->queries[$label]);
+		$queries = array_values(array_filter($lines, static fn (string $line): bool => str_starts_with($line, $requestId . "\t")));
+		$this->assertNotEmpty($queries, 'queries logged for request ' . $requestId);
+		self::$evidence['queries'][$label] = $queries;
+		return count($queries);
 	}
 
 	/** Folders of u3's, shared with $uid: each is one more mount in $uid's files. */
