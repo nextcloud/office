@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Controller;
+
+use OCA\Office\Controller\WopiController;
+use OCA\Office\Db\Wopi;
+use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRequestContext;
+use OCA\Office\Wopi\WopiRight;
+use OCP\Files\File;
+use OCP\Files\IFilenameValidator;
+use OCP\Files\Lock\ILockManager;
+use OCP\IRequest;
+use OCP\IUser;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+/**
+ * Each right-shaped CheckFileInfo key follows its own right, and nothing else.
+ */
+final class WopiCheckFileInfoTest extends TestCase {
+	private const KEYS = [
+		'UserCanWrite', 'EnableOwnerTermination', 'SupportsRename', 'UserCanRename',
+		'HideExportOption', 'DisableExport', 'DisablePrint', 'HidePrintOption', 'DisableCopy', 'CopyPasteRestrictions',
+	];
+
+	private const EVERYTHING = [
+		'UserCanWrite' => true, 'EnableOwnerTermination' => true, 'SupportsRename' => true, 'UserCanRename' => true,
+		'HideExportOption' => false, 'DisableExport' => false, 'DisablePrint' => false, 'HidePrintOption' => false,
+		'DisableCopy' => false, 'CopyPasteRestrictions' => null,
+	];
+
+	/** @return array<string, array{list<WopiRight>, array<string, bool|string|null>}> */
+	public static function missingRights(): array {
+		return [
+			'every right' => [[], []],
+			'no Write' => [[WopiRight::Write], ['UserCanWrite' => false, 'EnableOwnerTermination' => false]],
+			'no Rename' => [[WopiRight::Rename], ['UserCanRename' => false]],
+			'no Export' => [[WopiRight::Export], ['HideExportOption' => true, 'DisableExport' => true]],
+			'no Print' => [[WopiRight::Print], ['DisablePrint' => true, 'HidePrintOption' => true]],
+			'no Copy' => [[WopiRight::Copy], ['DisableCopy' => true, 'CopyPasteRestrictions' => 'BlockAll']],
+			// GetFile's right: the editor's own download and export are Export.
+			'no Download' => [[WopiRight::Download], []],
+		];
+	}
+
+	/**
+	 * @param list<WopiRight> $missing
+	 * @param array<string, bool|string|null> $changed
+	 */
+	#[DataProvider('missingRights')]
+	public function testEachKeyFollowsItsRight(array $missing, array $changed): void {
+		$data = $this->checkFileInfo(Rights::all()->without(...$missing), $this->userToken());
+
+		$actual = [];
+		foreach (self::KEYS as $key) {
+			$actual[$key] = $data[$key] ?? null;
+		}
+		$this->assertSame(array_merge(self::EVERYTHING, $changed), $actual);
+	}
+
+	public function testAShareSessionNeverOffersOwnerTermination(): void {
+		$token = $this->userToken();
+		$token->setShareToken('link-token');
+
+		$data = $this->checkFileInfo(Rights::all(), $token);
+
+		$this->assertTrue($data['UserCanWrite']);
+		$this->assertTrue($data['UserCanRename'], 'the rights decide renaming, not the kind of session');
+		$this->assertFalse($data['EnableOwnerTermination']);
+	}
+
+	private function userToken(): Wopi {
+		$wopi = new Wopi();
+		$wopi->setFileid(82);
+		$wopi->setCanwrite(true);
+		$wopi->setOwnerUid('alice');
+		$wopi->setEditorUid('alice');
+		$wopi->setServerHost('http://editor.local/');
+		$wopi->setToken('tok123');
+		$wopi->setHideDownload(false);
+		return $wopi;
+	}
+
+	/** @return array<string, mixed> */
+	private function checkFileInfo(Rights $rights, Wopi $token): array {
+		$file = $this->createMock(File::class);
+		$file->method('getName')->willReturn('report.docx');
+		$file->method('getMTime')->willReturn(1700000000);
+		$editor = $this->createMock(IUser::class);
+		$editor->method('getDisplayName')->willReturn('Alice');
+		$lockManager = $this->createMock(ILockManager::class);
+		$lockManager->method('getLocks')->willReturn([]);
+
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class));
+		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
+
+		$data = $controller->checkFileInfo()->getData();
+		$this->assertIsArray($data);
+		return $data;
+	}
+}

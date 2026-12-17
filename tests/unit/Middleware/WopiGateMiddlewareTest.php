@@ -306,7 +306,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$controller = $this->controller();
 
 		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
-		$this->assertSame([WopiRight::Read, WopiRight::Write], RightsList::of($this->context($controller)->rights));
+		$this->assertSame([WopiRight::Read, WopiRight::Write, WopiRight::Rename], RightsList::of($this->context($controller)->rights));
 	}
 
 	/** @return array<string, array{string, int}> */

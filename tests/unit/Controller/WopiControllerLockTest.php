@@ -224,7 +224,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	private function sharedFile(int $id = 82): File&MockObject {
-		$file = $this->fileForRename('report.docx');
+		$file = $this->fileForRename('report.docx', $this->creatableFolder());
 		$file->method('getId')->willReturn($id);
 		$file->method('getMTime')->willReturn(1700000000);
 
@@ -248,7 +248,7 @@ final class WopiControllerLockTest extends TestCase {
 	public function testCheckFileInfoAdvertisesLocksWithoutAnNcLockProvider(): void {
 		$this->lockManager->method('isLockProviderAvailable')->willReturn(false);
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$file = $this->fileForRename('report.docx');
+		$file = $this->fileForRename('report.docx', $this->creatableFolder());
 		$file->method('getSize')->willReturn(1024);
 		$file->method('getMTime')->willReturn(1700000000);
 		$this->mockFileLookup($file);
@@ -546,7 +546,8 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame('bob', $data['UserId']);
 		$this->assertFalse($data['IsAnonymousUser']);
-		$this->assertFalse($data['SupportsRename']);
+		// The host supports renaming; this session may not.
+		$this->assertTrue($data['SupportsRename']);
 		$this->assertFalse($data['UserCanRename']);
 		$this->assertArrayNotHasKey('EnableShare', $data);
 		$this->assertNull($this->lookedUpUid, 'a link session must not resolve through the visitor\'s own folder');

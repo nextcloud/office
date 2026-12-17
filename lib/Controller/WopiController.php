@@ -70,9 +70,12 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
-	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export])]
+	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export])]
 	public function checkFileInfo(): JSONResponse {
+		// Every right-shaped key comes from the rights the endpoints check. Another user's Files lock
+		// is the one thing on top: it takes UserCanWrite away, as before.
 		$context = $this->context();
+		$rights = $context->rights;
 		$wopi = $context->token;
 		$file = $context->file;
 
@@ -82,7 +85,7 @@ class WopiController extends Controller {
 			? ($wopi->getGuestDisplayname() ?? 'Guest')
 			: ($context->editor?->getDisplayName() ?? $wopi->getEditorUid() ?? '');
 
-		$canWrite = $context->rights->has(WopiRight::Write);
+		$canWrite = $rights->has(WopiRight::Write);
 
 		try {
 			$locks = $this->lockManager->getLocks($wopi->getFileid());
@@ -95,7 +98,9 @@ class WopiController extends Controller {
 		} catch (NoLockProviderException|PreConditionNotMetException) {
 		}
 
-		$hideDownload = !$context->rights->has(WopiRight::Download);
+		$canExport = $rights->has(WopiRight::Export);
+		$canPrint = $rights->has(WopiRight::Print);
+		$canCopy = $rights->has(WopiRight::Copy);
 
 		return new JSONResponse([
 			'BaseFileName' => $file->getName(),
@@ -116,18 +121,17 @@ class WopiController extends Controller {
 			'SupportsLocks' => true,
 			'SupportsGetLock' => true,
 			'SupportsExtendedLockLength' => true,
-			// Share-link sessions act on someone else's file through the link: no renaming, even for a
-			// logged-in visitor.
-			'SupportsRename' => !$isShareSession,
-			'UserCanRename' => !$isShareSession,
-			'HideExportOption' => $hideDownload,
-			'DisablePrint' => $hideDownload,
-			'DisableExport' => $hideDownload,
-			'DisableCopy' => $hideDownload,
-			'HidePrintOption' => $hideDownload,
-			// Copying the document out would hand over the content the link withholds; the value
+			// The host supports renaming; whether this session may is UserCanRename.
+			'SupportsRename' => true,
+			'UserCanRename' => $rights->has(WopiRight::Rename),
+			'HideExportOption' => !$canExport,
+			'DisableExport' => !$canExport,
+			'DisablePrint' => !$canPrint,
+			'HidePrintOption' => !$canPrint,
+			'DisableCopy' => !$canCopy,
+			// Copying the document out would hand over the content the session withholds; the value
 			// is only defined as a restriction, so it is left out when there is none.
-			...($hideDownload ? ['CopyPasteRestrictions' => 'BlockAll'] : []),
+			...($canCopy ? [] : ['CopyPasteRestrictions' => 'BlockAll']),
 			'HideUserList' => '',
 			'EnableOwnerTermination' => $canWrite && !$isShareSession,
 			'HasContentRange' => true,
