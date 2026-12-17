@@ -52,6 +52,19 @@ final class WopiCostTest extends ScenarioTestCase {
 		$this->assertNoCostPerMount('user', $editor, $this->u2);
 	}
 
+	/** A file inside a shared folder isn't its mount's root, so working out Rename reads its folder too. */
+	public function testAnEditorInASharedFolderDoesNotCostAQueryPerMount(): void {
+		$this->newFolder($this->u1, '/cost-folder');
+		$file = $this->upload($this->u1, 'template.odt', '/cost-folder/cost.odt');
+		$this->share($this->u1, ['path' => '/cost-folder', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 31]);
+		$this->receiveFolderShares($this->u2, 0, 10);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		// Rename is worked out through the folder, not refused at the mount root.
+		$this->assertCheckFileInfo($editor, ['UserCanWrite' => '1', 'UserCanRename' => '1']);
+
+		$this->assertNoCostPerMount('user in a shared folder', $editor, $this->u2);
+	}
+
 	/** A link session reaches the file through the sharer's files: the sharer's mounts are the ones that count. */
 	public function testALinkSessionsRequestsDoNotCostAQueryPerMount(): void {
 		$this->upload($this->u1, 'template.odt', '/cost-link.odt');
