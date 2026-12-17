@@ -53,6 +53,9 @@ final class EditorCapabilitiesRefresherTest extends TestCase {
 			$this->config[$key] = $value;
 			return true;
 		});
+		$appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
+			unset($this->config[$key]);
+		});
 
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willReturnCallback(function (string $uri): IResponse {
