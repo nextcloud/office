@@ -18,6 +18,7 @@ use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\Constants;
@@ -136,14 +137,13 @@ final class WopiControllerLockTest extends TestCase {
 			'office',
 			$request,
 			new WopiAccessResolver($this->rootFolder, $this->shareManager),
-			$this->wopiMapper,
 			$this->wopiLockMapper,
 			$this->userManager,
 			$this->lockManager,
 			$this->logger,
 			$this->userScope,
 			$this->filenameValidator,
-			new AccessTokenReader($request),
+			new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper),
 		);
 	}
 
@@ -332,7 +332,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: false);
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $name === 'X-WOPI-Lock' ? 'eo-lock' : '');
-		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope, $this->filenameValidator, new AccessTokenReader($request)) extends WopiController {
+		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope, $this->filenameValidator, new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;

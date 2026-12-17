@@ -22,6 +22,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiProofKeys;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -94,7 +95,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		});
 
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), $this->wopiMapper, new AccessTokenReader($request));
+		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), new AccessTokenReader($request), new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper));
 	}
 
 	private function wopiController(): WopiController {

@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace OCA\Office\Middleware;
 
 use OCA\Office\Controller\WopiController;
-use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
@@ -19,6 +18,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiProofKeys;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiTokenLookup;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
@@ -43,8 +43,8 @@ final class WopiProofMiddleware extends Middleware {
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
 		private LogThrottle $logThrottle,
-		private WopiMapper $wopiMapper,
 		private AccessTokenReader $accessToken,
+		private WopiTokenLookup $tokenLookup,
 	) {
 	}
 
@@ -92,7 +92,7 @@ final class WopiProofMiddleware extends Middleware {
 	private function hasValidToken(): bool {
 		if ($this->hasValidToken === null) {
 			try {
-				$this->wopiMapper->getWopiForToken($this->accessToken->read());
+				$this->tokenLookup->find();
 				$this->hasValidToken = true;
 			} catch (UnknownTokenException|ExpiredTokenException) {
 				$this->hasValidToken = false;

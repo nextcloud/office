@@ -11,12 +11,11 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
-use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
-use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\WopiAccess;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -48,14 +47,13 @@ class WopiController extends Controller {
 		string $appName,
 		IRequest $request,
 		private WopiAccessResolver $accessResolver,
-		private WopiMapper $wopiMapper,
 		private WopiLockMapper $wopiLockMapper,
 		private IUserManager $userManager,
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
 		private WopiUserScope $userScope,
 		private IFilenameValidator $filenameValidator,
-		private AccessTokenReader $accessToken,
+		private WopiTokenLookup $tokenLookup,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -71,7 +69,7 @@ class WopiController extends Controller {
 		int $fileId,
 	): JSONResponse {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($this->accessToken->read());
+			$wopi = $this->tokenLookup->find();
 			$access = $this->resolveAccess($wopi);
 			if (!$access instanceof WopiAccess) {
 				return $access;
@@ -167,7 +165,7 @@ class WopiController extends Controller {
 		int $fileId,
 	): Http\Response {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($this->accessToken->read());
+			$wopi = $this->tokenLookup->find();
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
@@ -223,7 +221,7 @@ class WopiController extends Controller {
 		int $fileId,
 	): JSONResponse {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($this->accessToken->read());
+			$wopi = $this->tokenLookup->find();
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
@@ -329,7 +327,7 @@ class WopiController extends Controller {
 		int $fileId,
 	): Http\Response {
 		try {
-			$wopi = $this->wopiMapper->getWopiForToken($this->accessToken->read());
+			$wopi = $this->tokenLookup->find();
 		} catch (UnknownTokenException $e) {
 			$this->logger->debug($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
