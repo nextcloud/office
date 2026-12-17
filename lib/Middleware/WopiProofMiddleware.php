@@ -14,6 +14,7 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
+use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiProofKeys;
@@ -43,6 +44,7 @@ final class WopiProofMiddleware extends Middleware {
 		private LoggerInterface $logger,
 		private LogThrottle $logThrottle,
 		private WopiMapper $wopiMapper,
+		private AccessTokenReader $accessToken,
 	) {
 	}
 
@@ -90,7 +92,7 @@ final class WopiProofMiddleware extends Middleware {
 	private function hasValidToken(): bool {
 		if ($this->hasValidToken === null) {
 			try {
-				$this->wopiMapper->getWopiForToken(WopiController::accessToken($this->request));
+				$this->wopiMapper->getWopiForToken($this->accessToken->read());
 				$this->hasValidToken = true;
 			} catch (UnknownTokenException|ExpiredTokenException) {
 				$this->hasValidToken = false;
@@ -104,7 +106,7 @@ final class WopiProofMiddleware extends Middleware {
 		// The editor signs the URL it called: Nextcloud's own absolute URL, or the
 		// callback_url form of it when the editor reaches Nextcloud by another address.
 		$url = $this->urlGenerator->getAbsoluteURL($this->request->getRequestUri());
-		$accessToken = WopiController::accessToken($this->request);
+		$accessToken = $this->accessToken->read();
 		foreach (array_unique([$url, $this->discoveryService->editorReachableUrl($url)]) as $signedUrl) {
 			if ($this->verifier->isValid(
 				$keys,

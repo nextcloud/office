@@ -16,6 +16,7 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
+use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
@@ -93,7 +94,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		});
 
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), $this->wopiMapper);
+		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), $this->wopiMapper, new AccessTokenReader($request));
 	}
 
 	private function wopiController(): WopiController {

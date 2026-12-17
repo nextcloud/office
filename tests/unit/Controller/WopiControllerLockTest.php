@@ -16,6 +16,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
+use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
@@ -142,6 +143,7 @@ final class WopiControllerLockTest extends TestCase {
 			$this->logger,
 			$this->userScope,
 			$this->filenameValidator,
+			new AccessTokenReader($request),
 		);
 	}
 
@@ -210,34 +212,6 @@ final class WopiControllerLockTest extends TestCase {
 		$headers = (new \ReflectionProperty(Http\Response::class, 'headers'))->getValue($response);
 
 		return $headers[$name] ?? null;
-	}
-
-	// --- access token source ---
-
-	/** @return array<string, array{array<string, string>, array<string, mixed>, string}> */
-	public static function accessTokenSources(): array {
-		return [
-			'request parameter' => [[], ['access_token' => 'tok123'], 'tok123'],
-			'header' => [['X-Office-Access-Token' => 'tok123'], [], 'tok123'],
-			'request parameter before header' => [['X-Office-Access-Token' => 'other'], ['access_token' => 'tok123'], 'tok123'],
-			'"0" request parameter before header' => [['X-Office-Access-Token' => 'other'], ['access_token' => '0'], '0'],
-			'header instead of an array parameter' => [['X-Office-Access-Token' => 'tok123'], ['access_token' => ['tok123']], 'tok123'],
-			'neither' => [[], [], ''],
-		];
-	}
-
-	/**
-	 * @param array<string, string> $headers
-	 * @param array<string, mixed> $params
-	 */
-	#[\PHPUnit\Framework\Attributes\DataProvider('accessTokenSources')]
-	public function testReadsTheAccessTokenFromTheRequestParameterOrTheHeader(array $headers, array $params, string $expected): void {
-		$this->wopiMapper->expects($this->once())->method('getWopiForToken')->with($expected)
-			->willThrowException(new UnknownTokenException('unknown'));
-
-		$response = $this->controller($headers, $params)->checkFileInfo(82);
-
-		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
 
 	// --- CheckFileInfo lock capability ---
@@ -358,7 +332,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: false);
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $name === 'X-WOPI-Lock' ? 'eo-lock' : '');
-		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope, $this->filenameValidator) extends WopiController {
+		$controller = new class('office', $request, new WopiAccessResolver($this->rootFolder, $this->shareManager), $this->wopiMapper, $this->wopiLockMapper, $this->userManager, $this->lockManager, $this->logger, $this->userScope, $this->filenameValidator, new AccessTokenReader($request)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;

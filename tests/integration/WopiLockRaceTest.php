@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
@@ -158,6 +159,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(LoggerInterface::class),
 			Server::get(WopiUserScope::class),
 			Server::get(IFilenameValidator::class),
+			new AccessTokenReader($request),
 		);
 
 		return $controller->executeOperation($fileId);
