@@ -84,11 +84,9 @@ final class WopiCostTest extends ScenarioTestCase {
 		$at100 = $this->measure($editor, $scenario . ' 100');
 		self::$evidence[$scenario] = ['10' => $at10, '100' => $at100];
 
-		// 90 mounts are added, so a query for even one mount in twenty shows. Saving varies by two
-		// or three queries from one save to the next (the version's file cache row is inserted or
-		// updated; PostgreSQL reads the new id back), whatever the mounts.
+		// 90 mounts are added, so a query for even one mount in forty shows.
 		foreach ($at10 as $name => $count) {
-			$this->assertLessThan(5, abs($at100[$name] - $count), $scenario . ' ' . $name . ': ' . $count . ' queries at 10 mounts, ' . $at100[$name] . ' at 100');
+			$this->assertLessThanOrEqual(1, abs($at100[$name] - $count), $scenario . ' ' . $name . ': ' . $count . ' queries at 10 mounts, ' . $at100[$name] . ' at 100');
 		}
 	}
 
@@ -101,7 +99,13 @@ final class WopiCostTest extends ScenarioTestCase {
 		$calls = [
 			'CheckFileInfo' => static fn (): ResponseInterface => $editor->checkFileInfo(),
 			'GetFile' => static fn (): ResponseInterface => $editor->getFile(),
-			'PutFile' => static fn (): ResponseInterface => $editor->putFile(self::fixture('template.odt')),
+			'PutFile' => static function () use ($editor): ResponseInterface {
+				// A save keeps the content it replaces as a version named after that content's mtime, in
+				// seconds. Saving in a new second each time means the version is always a new file cache
+				// row, never an update of one stored a moment before, so every save costs the same.
+				time_sleep_until(floor(microtime(true)) + 1.1);
+				return $editor->putFile(self::fixture('template.odt'));
+			},
 		];
 		$counts = [];
 		foreach ($calls as $name => $call) {
