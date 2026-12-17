@@ -95,7 +95,9 @@ async function startCollabora(nextcloudIp) {
 			'extra_params=--o:ssl.enable=false --o:home_mode.enable=true',
 		],
 		HostConfig: {
-			PortBindings: { '9980/tcp': [{ HostPort: String(COLLABORA_PORT) }] },
+			// Loopback only: the browser and this script are its only outside clients, and
+			// this setup turns the editor's own protections off.
+			PortBindings: { '9980/tcp': [{ HostIp: '127.0.0.1', HostPort: String(COLLABORA_PORT) }] },
 		},
 	})
 	await container.start()
@@ -118,7 +120,9 @@ async function startEuroOffice() {
 			'ALLOW_PRIVATE_IP_ADDRESS=true',
 		],
 		HostConfig: {
-			PortBindings: { '80/tcp': [{ HostPort: String(EURO_OFFICE_PORT) }] },
+			// Loopback only: the browser and this script are its only outside clients, and
+			// this setup turns the editor's own protections off.
+			PortBindings: { '80/tcp': [{ HostIp: '127.0.0.1', HostPort: String(EURO_OFFICE_PORT) }] },
 		},
 	})
 	await container.start()
