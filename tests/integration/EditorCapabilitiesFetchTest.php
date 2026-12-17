@@ -40,11 +40,8 @@ final class EditorCapabilitiesFetchTest extends IntegrationTestCase {
 	 * exception code; this is where that code comes from.
 	 */
 	public function testAMissingEndpointFailsWithItsHttpStatusAsTheCode(): void {
-		try {
-			Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/no-such-endpoint', 1024);
-			$this->fail('A missing endpoint was fetched');
-		} catch (\Exception $e) {
-			$this->assertSame(404, $e->getCode());
-		}
+		$this->expectExceptionCode(404);
+
+		Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/no-such-endpoint', 1024);
 	}
 }
