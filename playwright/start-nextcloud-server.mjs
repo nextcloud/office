@@ -27,8 +27,7 @@ const NEXTCLOUD_PORT = Number(process.env.NEXTCLOUD_PORT ?? 8089)
 const EDITOR = process.env.OFFICE_E2E_EDITOR ?? 'collabora'
 // Each Collabora mode has its own default port, so neither reuses the other's server.
 const COLLABORA_PORT = Number(process.env.COLLABORA_PORT ?? (EDITOR === 'office-collabora' ? 9982 : 9980))
-const COLLABORA_IMAGE = 'collabora/code:latest'
-const COLLABORA_PINNED_IMAGE = readFileSync(new URL('./collabora/Dockerfile', import.meta.url), 'utf8').match(/^FROM (\S+)/m)[1]
+const COLLABORA_IMAGE = readFileSync(new URL('./collabora/Dockerfile', import.meta.url), 'utf8').match(/^FROM (\S+)/m)[1]
 const COLLABORA_CONTAINER = process.env.COLLABORA_CONTAINER ?? `${getContainerName()}-collabora`
 const EURO_OFFICE_PORT = Number(process.env.EURO_OFFICE_PORT ?? 9981)
 const EURO_OFFICE_IMAGE = readFileSync(new URL('./euro-office/Dockerfile', import.meta.url), 'utf8').match(/^FROM (\S+)/m)[1]
@@ -95,11 +94,11 @@ async function waitForDiscovery(container, name) {
 // Collabora calls back into Nextcloud for WOPI and Nextcloud fetches its
 // discovery, so both talk over the docker bridge; the browser reaches Collabora
 // through the published port.
-async function startCollabora(nextcloudIp, image, extraParams = []) {
+async function startCollabora(nextcloudIp, extraParams = []) {
 	console.log('Starting Collabora container… 🚀')
-	await pull(image)
+	await pull(COLLABORA_IMAGE)
 	const container = await createEditor({
-		Image: image,
+		Image: COLLABORA_IMAGE,
 		name: COLLABORA_CONTAINER,
 		Env: [
 			`aliasgroup1=http://${nextcloudIp}`,
@@ -181,7 +180,7 @@ async function start() {
 		const euroOfficeIp = await startEuroOffice()
 		await configureOffice(nextcloudIp, euroOfficeIp, `http://${euroOfficeIp}`, EURO_OFFICE_PORT)
 	} else if (EDITOR === 'office-collabora') {
-		const collaboraIp = await startCollabora(nextcloudIp, COLLABORA_PINNED_IMAGE, [
+		const collaboraIp = await startCollabora(nextcloudIp, [
 			// Only an explicit save writes, so a test sees which save reached Nextcloud.
 			'--o:per_document.idlesave_duration_secs=0',
 			'--o:per_document.autosave_duration_secs=0',
@@ -190,7 +189,7 @@ async function start() {
 		])
 		await configureOffice(nextcloudIp, collaboraIp, `http://${collaboraIp}:9980`, COLLABORA_PORT)
 	} else {
-		await configureRichdocuments(nextcloudIp, await startCollabora(nextcloudIp, COLLABORA_IMAGE))
+		await configureRichdocuments(nextcloudIp, await startCollabora(nextcloudIp))
 	}
 	console.log('└─ Office e2e environment is ready')
 }
