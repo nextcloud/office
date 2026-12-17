@@ -71,6 +71,8 @@ final class WopiGateMiddlewareTest extends TestCase {
 	private IRootFolder&MockObject $rootFolder;
 	private LoggerInterface&MockObject $logger;
 	private File&MockObject $file;
+	/** @var array<int, File&MockObject> the files the editor's folder finds, by id */
+	private array $files = [];
 	private bool $updateable = true;
 	private WopiTokenLookup $tokenLookup;
 	private WopiGateMiddleware $gate;
@@ -83,18 +85,9 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->logger = $this->createMock(LoggerInterface::class);
 
-		$this->file = $this->createMock(File::class);
-		$this->file->method('getId')->willReturn(82);
-		$this->file->method('isReadable')->willReturn(true);
-		$this->file->method('isUpdateable')->willReturnCallback(fn (): bool => $this->updateable);
-		$this->file->method('getStorage')->willReturn($this->createMock(IStorage::class));
-		$this->file->method('getInternalPath')->willReturn('files/report.docx');
-		$this->file->method('getMountPoint')->willReturn($this->createMock(IMountPoint::class));
-		$parent = $this->createMock(Folder::class);
-		$parent->method('isCreatable')->willReturn(true);
-		$this->file->method('getParent')->willReturn($parent);
+		$this->file = $this->fileWithId(82);
 		$userFolder = $this->createMock(Folder::class);
-		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => $id === 82 ? [$this->file] : []);
+		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => isset($this->files[$id]) ? [$this->files[$id]] : []);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
 		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
 
@@ -117,6 +110,21 @@ final class WopiGateMiddlewareTest extends TestCase {
 			new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users),
 			$this->logger,
 		);
+	}
+
+	private function fileWithId(int $id): File&MockObject {
+		$file = $this->createMock(File::class);
+		$file->method('getId')->willReturn($id);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('isUpdateable')->willReturnCallback(fn (): bool => $this->updateable);
+		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
+		$file->method('getInternalPath')->willReturn('files/report-' . $id . '.docx');
+		$file->method('getMountPoint')->willReturn($this->createMock(IMountPoint::class));
+		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
+		$file->method('getParent')->willReturn($parent);
+		$this->files[$id] = $file;
+		return $file;
 	}
 
 	/** @param array<string, mixed> $overrides */
@@ -211,8 +219,13 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('endpoints')]
 	public function testTokenForAnotherFileIs404(string $method, array $headers): void {
 		$this->headers = $headers;
+		$this->fileWithId(83);
 		$this->token(['fileid' => 83]);
+		$this->params['fileId'] = '83';
+		$this->assertSame(0, $this->gateStatus($method), 'the token is good for its own file');
 
+		// The token's file still resolves, so only the gate's file id check can refuse this.
+		$this->params['fileId'] = '82';
 		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method));
 	}
 
