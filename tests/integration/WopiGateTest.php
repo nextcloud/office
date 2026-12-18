@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCP\IAppConfig;
@@ -141,6 +142,44 @@ final class WopiGateTest extends ScenarioTestCase {
 		$visitor = $this->openShare((string)$link['token'], EditorProfile::euroOffice());
 		$this->assertCheckFileInfo($visitor, ['UserCanWrite' => '']);
 		$this->assertTheWriterKeepsTheLock($owner, $visitor, (string)$owner->lockId());
+	}
+
+	public function testAReadOnlySessionCannotReplaceAWritersLock(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/gate-readonly-relock.odt');
+		$this->share($this->u1, ['path' => '/gate-readonly-relock.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => self::SHARE_READ]);
+		$owner = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $owner->lock(), 'owner LOCK');
+		$lockId = (string)$owner->lockId();
+
+		$reader = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$relock = $reader->relock('taken-by-reader', $lockId);
+		$this->assertStatus(403, $relock, 'read-only LOCK with X-WOPI-OldLock set to the current lock id');
+		$this->assertSame('', $relock->getHeaderLine('X-WOPI-Lock'), 'a refused LOCK names no lock');
+		$this->assertSame($lockId, $owner->getLock()->getHeaderLine('X-WOPI-Lock'), 'the writer still holds its lock');
+	}
+
+	public function testAHolderWhoLosesWriteCannotReleaseItsLockUntilItExpires(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/gate-lose-write-unlock.odt');
+		$share = $this->share($this->u1, ['path' => '/gate-lose-write-unlock.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => self::SHARE_READ_UPDATE]);
+		$holder = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $holder->lock(), 'LOCK while writable');
+		$lockId = (string)$holder->lockId();
+		$owner = $this->open($this->u1, $file, EditorProfile::euroOffice());
+
+		$this->updateShare($this->u1, $share['id'], ['permissions' => self::SHARE_READ]);
+
+		$this->assertStatus(403, $holder->unlock(), 'UNLOCK after losing write');
+		$this->assertSame($lockId, $owner->getLock()->getHeaderLine('X-WOPI-Lock'), 'the lock stays');
+		$this->assertStatus(409, $owner->lock(), 'another writer can\'t lock while it lasts');
+
+		$locks = Server::get(WopiLockMapper::class);
+		$lock = $locks->findByFileId($file->getId());
+		$this->assertNotNull($lock);
+		$lock->setExpiry(time() - 60);
+		$locks->update($lock);
+
+		$this->assertSame('', $owner->getLock()->getHeaderLine('X-WOPI-Lock'), 'the lock has expired');
+		$this->assertStatus(200, $owner->lock(), 'another writer locks once it expired');
 	}
 
 	/** $other's UNLOCK, with the right lock id or a wrong one, is refused without naming the lock, and $writer can still save. */

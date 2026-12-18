@@ -64,6 +64,11 @@ final class WopiSession {
 		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => (string)$this->lockId]]);
 	}
 
+	/** LOCK with X-WOPI-OldLock: replace the lock $oldLockId with $newLockId in one step. */
+	public function relock(string $newLockId, string $oldLockId): ResponseInterface {
+		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => $newLockId, 'X-WOPI-OldLock' => $oldLockId]]);
+	}
+
 	/** UNLOCK with a lock id this session may not have taken itself. */
 	public function unlockWith(string $lockId): ResponseInterface {
 		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => $lockId]]);
