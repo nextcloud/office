@@ -93,6 +93,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$this->assertSame(200, $response->getStatusCode());
 		parse_str((string)parse_url($this->editorUrlFrom($response), PHP_URL_QUERY), $query);
 		$this->assertSame('fr', $query['ui'] ?? null);
+		$this->assertSame('fr', $query['rs'] ?? null, 'the locale of the language in use, not en_US');
 		$this->assertArrayNotHasKey('thm', $query, 'a guest has no theme of their own');
 	}
 

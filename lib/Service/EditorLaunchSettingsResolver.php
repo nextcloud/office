@@ -10,12 +10,13 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCP\Config\IUserConfig;
+use OCP\IConfig;
 use OCP\IUserSession;
 use OCP\L10N\IFactory;
 
 /**
  * The editor launch settings for the current request: the language and locale Nextcloud
- * uses for it, and the logged-in user's theme.
+ * uses for it, and its theme.
  */
 final class EditorLaunchSettingsResolver {
 	// Language and region codes as editors expect them: `de`, `de-DE`, `sr-Latn-RS`. The case is
@@ -36,13 +37,17 @@ final class EditorLaunchSettingsResolver {
 		private IFactory $l10nFactory,
 		private IUserSession $userSession,
 		private IUserConfig $userConfig,
+		private IConfig $config,
 	) {
 	}
 
 	public function forCurrentRequest(): EditorLaunchSettings {
+		$language = $this->l10nFactory->findLanguage();
 		return new EditorLaunchSettings(
-			self::editorCode($this->l10nFactory->findLanguage()),
-			self::editorCode($this->l10nFactory->findLocale()),
+			self::editorCode($language),
+			// Given the language, as Nextcloud's pages do: without it, a visitor with no locale of
+			// their own gets en_US formats whatever their language.
+			self::editorCode($this->l10nFactory->findLocale($language)),
 			$this->theme(),
 		);
 	}
@@ -59,26 +64,35 @@ final class EditorLaunchSettingsResolver {
 	}
 
 	/**
-	 * The first of the user's enabled themes that has an editor counterpart; the list can also
-	 * hold themes that aren't colour schemes, such as a dyslexia font.
+	 * The first theme with an editor counterpart, in the order Nextcloud's theming applies them:
+	 * a theme the admin enforces, then the user's own. The list can also hold themes that aren't
+	 * colour schemes, such as a dyslexia font.
 	 */
 	private function theme(): ?string {
+		$themes = [];
+		$enforced = $this->config->getSystemValueString('enforce_theme', '');
+		if ($enforced !== '') {
+			$themes[] = $enforced;
+		}
 		$user = $this->userSession->getUser();
-		if ($user === null) {
-			return null;
+		if ($user !== null) {
+			$themes = [...$themes, ...self::themeList(json_decode($this->userConfig->getValueString($user->getUID(), 'theming', 'enabled-themes'), true))];
 		}
-		return self::firstThemeId(json_decode($this->userConfig->getValueString($user->getUID(), 'theming', 'enabled-themes'), true));
-	}
-
-	private static function firstThemeId(mixed $enabledThemes): ?string {
-		if (!is_array($enabledThemes) || !array_is_list($enabledThemes)) {
-			return null;
-		}
-		foreach (array_filter($enabledThemes, 'is_string') as $theme) {
+		foreach ($themes as $theme) {
 			if (isset(self::THEME_IDS[$theme])) {
 				return self::THEME_IDS[$theme];
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * @return list<string> the theme names in a stored JSON list; nothing for anything else
+	 */
+	private static function themeList(mixed $decoded): array {
+		if (!is_array($decoded) || !array_is_list($decoded)) {
+			return [];
+		}
+		return array_values(array_filter($decoded, 'is_string'));
 	}
 }

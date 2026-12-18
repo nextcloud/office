@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCP\Config\IUserConfig;
+use OCP\IConfig;
 use OCP\IUser;
 use OCP\IUserSession;
 use OCP\L10N\IFactory;
@@ -18,10 +19,17 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class EditorLaunchSettingsResolverTest extends TestCase {
-	private function resolve(string $language = 'en', string $locale = 'en_US', ?string $enabledThemes = null): \OCA\Office\Service\EditorLaunchSettings {
+	/**
+	 * @param array<string, string> $localesByLanguage what findLocale() answers for a language passed to it
+	 */
+	private function resolve(string $language = 'en', string $locale = 'en_US', ?string $enabledThemes = null, string $enforcedTheme = '', array $localesByLanguage = []): \OCA\Office\Service\EditorLaunchSettings {
 		$factory = $this->createMock(IFactory::class);
 		$factory->method('findLanguage')->willReturn($language);
-		$factory->method('findLocale')->willReturn($locale);
+		$factory->method('findLocale')->willReturnCallback(static fn (?string $lang = null): string => $localesByLanguage[$lang ?? ''] ?? $locale);
+		$config = $this->createMock(IConfig::class);
+		$config->method('getSystemValueString')->willReturnCallback(
+			static fn (string $key, string $default = ''): string => $key === 'enforce_theme' ? $enforcedTheme : $default,
+		);
 		$userSession = $this->createMock(IUserSession::class);
 		$userConfig = $this->createMock(IUserConfig::class);
 		if ($enabledThemes !== null) {
@@ -32,7 +40,7 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 				static fn (string $uid, string $app, string $key): string => $uid === 'alice' && $app === 'theming' && $key === 'enabled-themes' ? $enabledThemes : '',
 			);
 		}
-		return (new EditorLaunchSettingsResolver($factory, $userSession, $userConfig))->forCurrentRequest();
+		return (new EditorLaunchSettingsResolver($factory, $userSession, $userConfig, $config))->forCurrentRequest();
 	}
 
 	/** @return array<string, array{string, ?string}> */
@@ -76,5 +84,18 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 
 	public function testKnowsNoThemeWithoutAUser(): void {
 		$this->assertNull($this->resolve()->theme);
+	}
+
+	public function testAsksForTheLocaleOfTheLanguageInUse(): void {
+		// A visitor with no locale of their own: Nextcloud's pages pass the language.
+		$this->assertSame('fr', $this->resolve(language: 'fr', localesByLanguage: ['fr' => 'fr'])->region);
+	}
+
+	public function testAThemeTheAdminEnforcesComesBeforeTheUsersOwn(): void {
+		$this->assertSame('2', $this->resolve(enabledThemes: '["light"]', enforcedTheme: 'dark')->theme);
+	}
+
+	public function testAThemeTheAdminEnforcesAppliesToVisitorsWithoutAnAccount(): void {
+		$this->assertSame('2', $this->resolve(enforcedTheme: 'dark')->theme);
 	}
 }
