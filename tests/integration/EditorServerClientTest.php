@@ -42,9 +42,9 @@ final class EditorServerClientTest extends IntegrationTestCase {
 		$this->assertStringContainsString('<wopi-discovery>', $document);
 	}
 
-	public function testStopsReadingACompressedAnswerOnceItInflatesPastTheCap(): void {
-		// 8 MiB of zeros, a few KiB on the wire: only a limit on the inflated size stops it
-		// while it is received, rather than after it has all been written out.
+	public function testRefusesACompressedAnswerThatInflatesPastTheCap(): void {
+		// 8 MiB of zeros, a few KiB on the wire. ResponseTooLargeException comes from Nextcloud's
+		// limit on the inflated size; the capped read in fetch() would throw LengthException.
 		$this->expectException(ResponseTooLargeException::class);
 
 		Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/gzip-bomb.php', self::CAP);

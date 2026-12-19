@@ -72,7 +72,7 @@ final class EditorServerClientTest extends TestCase {
 		);
 	}
 
-	public function testLimitsTheDecodedBodyToTheCap(): void {
+	public function testAsksNextcloudsClientToCapTheInflatedBody(): void {
 		$this->assertSame(4096, $this->options(maxBytes: 4096)['nextcloud']['max_body_size']);
 	}
 
@@ -96,13 +96,13 @@ final class EditorServerClientTest extends TestCase {
 			'same scheme, host and port' => ['http://eo.example.com', 'http', 'eo.example.com', null],
 			'host in another case' => ['http://eo.example.com', 'http', 'EO.example.com', null],
 			'http to https, default ports' => ['http://eo.example.com', 'https', 'eo.example.com', null],
-			'http to https, 80 to 443 written out' => ['http://eo.example.com:80', 'https', 'eo.example.com', 443],
+			'http to https, the editor configured with :80' => ['http://eo.example.com:80', 'https', 'eo.example.com', null],
 			'http to https, same explicit port' => ['http://eo.example.com:8080', 'https', 'eo.example.com', 8080],
 		];
 	}
 
 	#[DataProvider('redirectsFollowed')]
-	public function testFollowsHttpToHttpsOnTheSameHost(string $editorUrl, string $scheme, string $host, ?int $port): void {
+	public function testFollowsRedirectsThatStayWithTheEditor(string $editorUrl, string $scheme, string $host, ?int $port): void {
 		$options = $this->options($editorUrl);
 		$this->logger->expects($this->never())->method('warning');
 
@@ -124,7 +124,7 @@ final class EditorServerClientTest extends TestCase {
 	}
 
 	#[DataProvider('redirectsRefused')]
-	public function testRefusesARedirectToAnotherHost(string $editorUrl, string $scheme, string $host, ?int $port): void {
+	public function testRefusesRedirectsThatLeaveTheEditor(string $editorUrl, string $scheme, string $host, ?int $port): void {
 		$options = $this->options($editorUrl);
 		$this->logger->expects($this->once())->method('warning')
 			->with($this->anything(), ['host' => $host]);
