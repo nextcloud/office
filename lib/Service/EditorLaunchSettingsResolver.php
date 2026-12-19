@@ -19,10 +19,10 @@ use OCP\L10N\IFactory;
  * uses for it, and its theme.
  */
 final class EditorLaunchSettingsResolver {
-	// Language and region codes as editors expect them: `de`, `de-DE`, `sr-Latn-RS`. The case is
-	// kept, since Euro-Office matches its new-file template folders (`de-DE`) case-sensitively.
-	// Nextcloud codes it can't express (`sr@latin`) are left out rather than guessed.
-	private const string CODE_PATTERN = '/^[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2})?\z/';
+	// Language and region codes as editors expect them: `de`, `de-DE`, `sr-Latn-RS`, `es-419`. The
+	// case is kept, since Euro-Office matches its new-file template folders (`de-DE`)
+	// case-sensitively. Codes in any other form are left out rather than guessed.
+	private const string CODE_PATTERN = '/^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?\z/';
 	// Nextcloud themes with an editor counterpart; "default" follows the system, which the editor
 	// does by itself when no theme is given.
 	private const array THEME_IDS = [

@@ -60,8 +60,20 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 		$this->assertSame($editor, $this->resolve(language: $nextcloud)->language);
 	}
 
-	public function testTakesTheRegionFromTheLocale(): void {
-		$this->assertSame('de-AT', $this->resolve(locale: 'de_AT')->region);
+	/** @return array<string, array{string, ?string}> */
+	public static function locales(): array {
+		return [
+			'a country' => ['de_AT', 'de-AT'],
+			'a numeric region' => ['es_419', 'es-419'],
+			'English, Europe' => ['en_150', 'en-150'],
+			'English, world' => ['en_001', 'en-001'],
+			'a two-digit region' => ['en_15', null],
+		];
+	}
+
+	#[DataProvider('locales')]
+	public function testTakesTheRegionFromTheLocale(string $locale, ?string $region): void {
+		$this->assertSame($region, $this->resolve(locale: $locale)->region);
 	}
 
 	/** @return array<string, array{string, ?string}> */
