@@ -74,7 +74,7 @@ final class EditorCapabilitiesRefresherTest extends TestCase {
 
 		$this->store = new EditorCapabilitiesStore($appConfig);
 		$this->refresher = new EditorCapabilitiesRefresher(
-			new EditorServerClient($clientService, $appConfig),
+			new EditorServerClient($clientService, $appConfig, $this->createMock(LoggerInterface::class)),
 			$this->store,
 			$appConfig,
 			$this->logger = $this->createMock(LoggerInterface::class),
