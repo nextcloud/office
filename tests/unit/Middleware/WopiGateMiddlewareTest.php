@@ -61,6 +61,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 final class WopiGateMiddlewareTest extends TestCase {
 	/** @var array<string, string> */
@@ -267,7 +268,8 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->rootFolder->method('getUserFolder')->willThrowException(new \RuntimeException('storage exploded'));
 		$this->setUpGateWith($this->rootFolder);
 		$this->token();
-		$this->logger->expects($this->once())->method('error')->with(
+		$this->logger->expects($this->once())->method('log')->with(
+			LogLevel::ERROR,
 			$this->anything(),
 			$this->callback(static fn (array $context): bool => ($context['exception'] ?? null) instanceof \RuntimeException),
 		);
@@ -312,6 +314,64 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->token();
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->gateStatus('checkFileInfo'));
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function refusalLogLevels(): array {
+		return [
+			'no token' => ['no token', LogLevel::DEBUG],
+			'unknown token' => ['unknown token', LogLevel::DEBUG],
+			'token for another file' => ['another file', LogLevel::WARNING],
+			'file gone' => ['file gone', LogLevel::INFO],
+			'right missing' => ['right missing', LogLevel::INFO],
+			'unsupported override' => ['unsupported override', LogLevel::INFO],
+			'storage unavailable' => ['storage unavailable', LogLevel::WARNING],
+			'unexpected failure' => ['unexpected', LogLevel::ERROR],
+		];
+	}
+
+	#[DataProvider('refusalLogLevels')]
+	public function testEachRefusalIsLoggedAtItsLevel(string $refusal, string $level): void {
+		$method = 'checkFileInfo';
+		$failure = match ($refusal) {
+			'file gone' => new NotFoundException('gone'),
+			// Its constructor needs the server's translations; the gate only looks at its class.
+			'storage unavailable' => (new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor(),
+			'unexpected' => new \RuntimeException('storage exploded'),
+			default => null,
+		};
+		if ($failure !== null) {
+			$this->rootFolder = $this->createMock(IRootFolder::class);
+			$this->rootFolder->method('getUserFolder')->willThrowException($failure);
+			$this->setUpGateWith($this->rootFolder);
+		}
+		switch ($refusal) {
+			case 'no token':
+				unset($this->params['access_token']);
+				break;
+			case 'unknown token':
+				$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('Could not find token.'));
+				break;
+			case 'another file':
+				$this->fileWithId(83);
+				$this->token(['fileid' => 83]);
+				break;
+			case 'right missing':
+				$this->updateable = false;
+				$this->token();
+				$method = 'putFile';
+				break;
+			case 'unsupported override':
+				$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+				$this->token();
+				$method = 'executeOperation';
+				break;
+			default:
+				$this->token();
+		}
+		$this->logger->expects($this->once())->method('log')->with($level, $this->stringContains('WOPI request'), $this->anything());
+
+		$this->assertNotSame(0, $this->gateStatus($method));
 	}
 
 	private function setUpGateWith(IRootFolder $rootFolder): void {
@@ -523,12 +583,12 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testRefusalsAreOnlyEverTheTableStatuses(): void {
 		$statuses = [];
-		foreach (['unauthorized', 'notFound', 'forbidden', 'notImplemented'] as $factory) {
+		foreach (['unauthorized', 'notFound', 'anotherFilesToken', 'forbidden', 'notImplemented'] as $factory) {
 			$statuses[] = WopiRequestRefused::$factory('reason')->status;
 		}
 		$statuses[] = WopiRequestRefused::unavailable('reason', new \RuntimeException())->status;
 		$statuses[] = WopiRequestRefused::failed(new \RuntimeException())->status;
 
-		$this->assertSame([401, 404, 403, 501, 503, 500], $statuses);
+		$this->assertSame([401, 404, 404, 403, 501, 503, 500], $statuses);
 	}
 }

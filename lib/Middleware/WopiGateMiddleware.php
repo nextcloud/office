@@ -86,7 +86,7 @@ final class WopiGateMiddleware extends Middleware {
 
 		// As strings, so a route id the framework would cast to the token's (082, 82abc) doesn't match.
 		if ((string)$wopi->getFileid() !== (string)$this->request->getParam('fileId')) {
-			throw WopiRequestRefused::notFound('Token issued for another file');
+			throw WopiRequestRefused::anotherFilesToken('Token issued for another file');
 		}
 
 		$override = null;
@@ -161,10 +161,9 @@ final class WopiGateMiddleware extends Middleware {
 
 		$context = ['fileId' => $this->request->getParam('fileId'), 'status' => $exception->status, 'reason' => $exception->getMessage()];
 		if ($exception->status >= 500) {
-			$this->logger->error('WOPI request for file {fileId} failed in the gate', $context + ['exception' => $exception->getPrevious()]);
-		} else {
-			$this->logger->debug('Refused WOPI request for file {fileId} with {status}: {reason}', $context);
+			$context['exception'] = $exception->getPrevious();
 		}
+		$this->logger->log($exception->level, 'Refused WOPI request for file {fileId} with {status}: {reason}', $context);
 		return new JSONResponse([], $exception->status);
 	}
 }
