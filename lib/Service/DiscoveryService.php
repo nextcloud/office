@@ -484,6 +484,12 @@ class DiscoveryService {
 		// Preserve the ? already in the base URL if present; otherwise start the query string.
 		$separator = str_contains($url, '?') ? '&' : '?';
 		$url .= $separator . $wopiSrcName . '=' . urlencode($wopiSrc) . '&access_token=' . urlencode($token);
+		// An urlsrc without placeholders (Collabora's) has no slot for the language; such an editor
+		// reads it from `lang` instead.
+		$language = $settings?->language;
+		if (!str_contains($urlsrc, '<') && $language !== null) {
+			$url .= '&lang=' . rawurlencode($language);
+		}
 		return $url;
 	}
 
