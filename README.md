@@ -101,7 +101,11 @@ of the app store release and Text main. Example files live in
 
 `npm run test:e2e:euro-office` runs `playwright/e2e-euro-office/` instead:
 this app is the WOPI host and a Euro-Office container on port 9981
-(`EURO_OFFICE_PORT`) the editor, without richdocuments and Collabora.
+(`EURO_OFFICE_PORT`) the editor, without richdocuments and Collabora. To reuse
+a running server for this suite, start it with
+`OFFICE_E2E_EDITOR=euro-office npm run start:nextcloud`: a plain
+`npm run start:nextcloud` starts Collabora, which this suite doesn't reuse, so
+the run recreates the Nextcloud container.
 
 PHP tests:
 
