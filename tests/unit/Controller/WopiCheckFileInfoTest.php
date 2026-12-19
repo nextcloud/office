@@ -12,14 +12,24 @@ namespace OCA\Office\Tests\Unit\Controller;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiSessionAccess;
+use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
+use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
 use OCP\Files\IFilenameValidator;
+use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
+use OCP\IAppConfig;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\IUser;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Share\IManager as IShareManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -92,6 +102,14 @@ final class WopiCheckFileInfoTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
+	/** For a controller whose PutFile isn't called. */
+	private function idleSessionAccess(): WopiSessionAccess {
+		return new WopiSessionAccess(
+			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
+		);
+	}
+
 	private function checkFileInfo(Rights $rights, Wopi $token): array {
 		$file = $this->createMock(File::class);
 		$file->method('getName')->willReturn('report.docx');
@@ -101,7 +119,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$lockManager = $this->createMock(ILockManager::class);
 		$lockManager->method('getLocks')->willReturn([]);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class));
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class));
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();

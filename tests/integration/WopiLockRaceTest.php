@@ -24,6 +24,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\Lock\ILockManager;
 use OCP\IDBConnection;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
@@ -159,6 +160,8 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(ILockManager::class),
 			Server::get(LoggerInterface::class),
 			Server::get(IFilenameValidator::class),
+			Server::get(WopiSessionAccess::class),
+			Server::get(ITempManager::class),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(

@@ -52,6 +52,7 @@ use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
@@ -142,8 +143,16 @@ final class WopiGateMiddlewareTest extends TestCase {
 		return $wopi;
 	}
 
+	/** For a controller whose PutFile isn't called. */
+	private function idleSessionAccess(): WopiSessionAccess {
+		return new WopiSessionAccess(
+			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
+		);
+	}
+
 	private function controller(): WopiController {
-		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class));
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class));
 	}
 
 	/**
@@ -462,7 +471,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('downloadByToken')]
 	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
 		$this->token(['hideDownload' => $hideDownload]);
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class)) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class)) extends WopiController {
 			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
 			public function reportsDownload(int $fileId): JSONResponse {
 				return new JSONResponse([]);
@@ -519,7 +528,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
 		$this->token();
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class)) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class)) extends WopiController {
 			public function unguarded(int $fileId): JSONResponse {
 				return new JSONResponse(['reached' => $fileId]);
 			}

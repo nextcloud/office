@@ -14,8 +14,9 @@ use OCA\Office\Middleware\WopiGateMiddleware;
 use OCP\AppFramework\Http\Response;
 
 /**
- * Calls a WopiController action the way the framework does: the gate's beforeController first, its
- * afterException for a refusal, the action only once the gate has let the request through.
+ * Calls a WopiController action the way the framework does: the gate's beforeController first, the
+ * action only once the gate has let the request through, and the gate's afterException for a refusal
+ * from either.
  *
  * @method Response checkFileInfo(int $fileId)
  * @method Response getFile(int $fileId)
@@ -40,9 +41,9 @@ final class GatedWopiController {
 		($this->setRouteFileId)((string)$args[0]);
 		try {
 			$this->gate->beforeController($this->controller, $method);
+			return $this->controller->$method(...$args);
 		} catch (\Exception $e) {
 			return $this->gate->afterException($this->controller, $method, $e);
 		}
-		return $this->controller->$method(...$args);
 	}
 }

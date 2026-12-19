@@ -10,8 +10,11 @@ declare(strict_types=1);
 namespace OCA\Office\Controller;
 
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Service\WopiSessionAccess;
+use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -32,6 +35,7 @@ use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\Lock\LockedException;
 use OCP\PreConditionNotMetException;
 use Psr\Log\LoggerInterface;
@@ -48,6 +52,8 @@ class WopiController extends Controller {
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
 		private IFilenameValidator $filenameValidator,
+		private WopiSessionAccess $sessionAccess,
+		private ITempManager $tempManager,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -228,6 +234,7 @@ class WopiController extends Controller {
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 
+		$spoolPath = null;
 		try {
 			try {
 				$freespace = $file->getStorage()->free_space($file->getInternalPath());
@@ -236,27 +243,77 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 
-				$this->writeWithLock($file, static function () use ($file, $content): void {
-					$file->putContent($content);
+				// The whole body is read before anything is written, and the session is asked again
+				// then whether it may write: a revocation that lands while a large save arrives is
+				// refused instead of written.
+				$spoolPath = $this->tempManager->getTemporaryFile();
+				$body = $this->spool($content, $spoolPath);
+			} finally {
+				fclose($content);
+			}
+
+			try {
+				$file = $this->fileStillWritable();
+				$this->writeWithLock($file, static function () use ($file, $body): void {
+					$file->putContent($body);
 				});
 			} finally {
 				// putContent() may close the stream internally; guard to avoid a warning.
 				/** @psalm-suppress RedundantConditionGivenDocblockType psalm can't see putContent() closing it */
-				if (is_resource($content)) {
-					fclose($content);
+				if (is_resource($body)) {
+					fclose($body);
 				}
 			}
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
 		} catch (LockedException $e) {
 			$this->logger->warning($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse(['message' => 'File locked'], Http::STATUS_CONFLICT);
 		} catch (\Throwable $e) {
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		} finally {
+			if (is_string($spoolPath)) {
+				@unlink($spoolPath);
+			}
 		}
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
 		$response->addHeader('X-WOPI-ItemVersion', (string)$file->getMTime());
 		return $response;
+	}
+
+	/**
+	 * Copy the request body to $path and return it, rewound, for writing.
+	 *
+	 * @param resource $content
+	 * @return resource
+	 * @throws \RuntimeException
+	 */
+	private function spool($content, string|false $path) {
+		$body = $path === false ? false : fopen($path, 'w+b');
+		if ($body === false) {
+			throw new \RuntimeException('Could not create a temporary file for the PutFile body');
+		}
+		if (stream_copy_to_stream($content, $body) === false || !rewind($body)) {
+			fclose($body);
+			throw new \RuntimeException('Could not read the PutFile request body');
+		}
+		return $body;
+	}
+
+	/**
+	 * The session's file, if the session may still write it.
+	 *
+	 * @throws WopiRequestRefused
+	 */
+	private function fileStillWritable(): File {
+		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::Write));
+		if (!$access->rights->has(WopiRight::Write)) {
+			throw WopiRequestRefused::forbidden('The session lost the Write right while the file was uploaded');
+		}
+		return $access->file;
 	}
 
 	/**

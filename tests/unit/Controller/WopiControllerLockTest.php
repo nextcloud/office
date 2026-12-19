@@ -37,6 +37,7 @@ use OCP\Files\ReservedWordException;
 use OCP\Files\Storage\IStorage;
 use OCP\IAppConfig;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
@@ -65,6 +66,10 @@ final class WopiControllerLockTest extends TestCase {
 	private array $disabledUids = [];
 	private IUserManager&MockObject $accounts;
 	private IFilenameValidator&MockObject $filenameValidator;
+	/** @var list<string> */
+	private array $tempFiles = [];
+	private bool $writable = true;
+	private int $writes = 0;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
 	private array $forbiddenNames = [];
 	/** @var list<string> Every name the controller asked the validator about. */
@@ -145,19 +150,40 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator);
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager());
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
 			$accessToken,
 			new WopiTokenLookup($accessToken, $this->wopiMapper),
-			new WopiSessionAccess($this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts)),
+			$this->sessionAccess(),
 			$this->logger,
 		);
 
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
 			$params['fileId'] = $fileId;
 		});
+	}
+
+	private function sessionAccess(): WopiSessionAccess {
+		return new WopiSessionAccess($this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
+	}
+
+	/** Hands out real temporary files, and removes any PutFile leaves behind. */
+	private function tempManager(): ITempManager&MockObject {
+		$tempManager = $this->createMock(ITempManager::class);
+		$tempManager->method('getTemporaryFile')->willReturnCallback(function (): string {
+			$path = (string)tempnam(sys_get_temp_dir(), 'office-test');
+			$this->tempFiles[] = $path;
+			return $path;
+		});
+		return $tempManager;
+	}
+
+	protected function tearDown(): void {
+		foreach ($this->tempFiles as $path) {
+			$this->assertFileDoesNotExist($path, 'PutFile left its spooled body behind');
+		}
 	}
 
 	private function creatableFolder(): Folder&MockObject {
@@ -267,7 +293,11 @@ final class WopiControllerLockTest extends TestCase {
 	private const int SAVED_MTIME = 1700000060;
 
 	/** The mock's mtime moves to SAVED_MTIME once putContent() runs, like a real write. */
-	private function lockedFileForPut(bool $expectWrite): File&MockObject {
+	/**
+	 * @param ?bool $expectWrite null to only count writes, in $this->writes
+	 * @param ?\Closure(): bool $updateable
+	 */
+	private function lockedFileForPut(?bool $expectWrite, ?\Closure $updateable = null): File&MockObject {
 		$storage = $this->createMock(IStorage::class);
 		$storage->method('free_space')->willReturn(-1);
 
@@ -281,10 +311,15 @@ final class WopiControllerLockTest extends TestCase {
 		$file->method('getInternalPath')->willReturn('files/report.docx');
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
 		$file->method('isReadable')->willReturn(true);
-		$file->method('isUpdateable')->willReturn(true);
-		$file->expects($expectWrite ? $this->once() : $this->never())
+		$file->method('isUpdateable')->willReturnCallback($updateable ?? static fn (): bool => true);
+		$file->expects(match ($expectWrite) {
+			true => $this->once(),
+			false => $this->never(),
+			null => $this->any(),
+		})
 			->method('putContent')
-			->willReturnCallback(static function () use (&$mtime): void {
+			->willReturnCallback(function () use (&$mtime): void {
+				$this->writes++;
 				$mtime = self::SAVED_MTIME;
 			});
 
@@ -359,7 +394,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager()) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -367,6 +402,41 @@ final class WopiControllerLockTest extends TestCase {
 		});
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
+	}
+
+	public function testWriteRevokedWhileTheBodyArrivesIsRefusedBeforeAnythingIsWritten(): void {
+		$this->lockedFileForPut(expectWrite: null, updateable: function (): bool {
+			return $this->writable;
+		});
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), function (): void {
+			$this->writable = false;
+		}) extends WopiController {
+			/** @param \Closure(): void $whileTheBodyArrives */
+			public function __construct(
+				string $appName,
+				IRequest $request,
+				WopiLockMapper $wopiLockMapper,
+				ILockManager $lockManager,
+				LoggerInterface $logger,
+				IFilenameValidator $filenameValidator,
+				WopiSessionAccess $sessionAccess,
+				ITempManager $tempManager,
+				private \Closure $whileTheBodyArrives,
+			) {
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager);
+			}
+
+			#[\Override]
+			protected function openRequestBody() {
+				($this->whileTheBodyArrives)();
+				return fopen('php://memory', 'rb');
+			}
+		});
+
+		$status = $controller->putFile(82)->getStatus();
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_FORBIDDEN, $status);
 	}
 
 	public function testPutFileWithoutTimestampHeaderStillWrites(): void {
@@ -381,7 +451,8 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: true);
 
 		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
-		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+		// Once in the gate, and again before the write.
+		$this->assertSame(['actAs:admin', 'folder:admin', 'actAs:admin', 'folder:admin'], $this->scopeEvents);
 	}
 
 	public function testRenameRunsAsTheEditorBeforeResolvingTheFile(): void {
