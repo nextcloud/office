@@ -22,7 +22,8 @@ final class TokenIndexesTest extends TestCase {
 		$connection = Server::get(Connection::class);
 		$columns = [];
 		foreach ($connection->createSchemaManager()->listTableIndexes($connection->getPrefix() . 'office_wopi') as $index) {
-			$columns[] = $index->getColumns();
+			// Oracle reports lower-case column names quoted ("share_token"); the others report them bare.
+			$columns[] = $index->getUnquotedColumns();
 		}
 
 		foreach (['share_token', 'editor_uid', 'owner_uid'] as $column) {
