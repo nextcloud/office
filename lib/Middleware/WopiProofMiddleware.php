@@ -63,16 +63,19 @@ final class WopiProofMiddleware extends Middleware {
 			return;
 		}
 
-		if (!$this->verifier->isFresh($this->request->getHeader('X-WOPI-TimeStamp'))) {
-			throw new WopiProofException('Missing or expired X-WOPI-TimeStamp');
-		}
-
-		if ($this->isSignedWith($keys)) {
+		$fresh = $this->verifier->isFresh($this->request->getHeader('X-WOPI-TimeStamp'));
+		if ($fresh && $this->isSignedWith($keys)) {
 			return;
 		}
 
+		// The gate refuses a missing, unknown or expired token with 401 before anything is read,
+		// so the proof only decides for a token it would let through.
 		if (!$this->hasValidToken()) {
-			throw new WopiProofException('Invalid X-WOPI-Proof');
+			return;
+		}
+
+		if (!$fresh) {
+			throw new WopiProofException('Missing or expired X-WOPI-TimeStamp');
 		}
 
 		// Keys regenerated on the editor (e.g. a recreated container) aren't known yet.
@@ -86,8 +89,9 @@ final class WopiProofMiddleware extends Middleware {
 
 	/**
 	 * Whether the request's access token is one this server issued and that hasn't expired.
-	 * The proof keys are read again from the editor only for such a request. Looked up only
-	 * when they would be, so a correctly signed request costs nothing extra.
+	 * Only such a request is refused for its proof, and only for one are the proof keys read
+	 * again from the editor. Looked up only when needed, so a correctly signed request costs
+	 * nothing extra.
 	 */
 	private function hasValidToken(): bool {
 		if ($this->hasValidToken === null) {

@@ -14,6 +14,9 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Client;
+use OCA\Office\Db\WopiMapper;
+use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class WopiProofTest extends IntegrationTestCase {
 	private Client $unsigned;
@@ -78,5 +81,55 @@ class WopiProofTest extends IntegrationTestCase {
 
 		$this->assertNotSame($token, $otherToken);
 		$this->assertSame(403, $response->getStatusCode());
+	}
+
+	/**
+	 * A request the editor didn't sign properly, for each way it can fail.
+	 *
+	 * @return array<string, string>
+	 */
+	private function badProofHeaders(string $proof, string $token, string $path): array {
+		return match ($proof) {
+			'unsigned' => [],
+			'other key' => static::$editor->proofHeaders($token, self::baseUrl() . $path, key: StubEditor::newKey()),
+			'stale' => static::$editor->proofHeaders($token, self::baseUrl() . $path, unixTime: time() - 21 * 60),
+		};
+	}
+
+	/** @return array<string, array{string}> */
+	public static function badProofs(): array {
+		return [
+			'unsigned' => ['unsigned'],
+			'signed with another key' => ['other key'],
+			'older than 20 minutes' => ['stale'],
+		];
+	}
+
+	#[DataProvider('badProofs')]
+	public function testAnUnknownTokenIs401WhateverItsProof(string $proof): void {
+		$file = $this->createTestFile('proof-unknown-token.docx');
+		$token = 'not-a-token-this-server-issued';
+		$path = $this->wopiFilesUrl($file->getId(), $token);
+
+		$this->assertSame(401, $this->unsigned->get($path, ['headers' => $this->badProofHeaders($proof, $token, $path)])->getStatusCode());
+	}
+
+	#[DataProvider('badProofs')]
+	public function testAnExpiredTokenIs401WhateverItsProof(string $proof): void {
+		[$token, $path] = $this->tokenForNewFile('proof-expired-token.docx');
+		$mapper = Server::get(WopiMapper::class);
+		$row = $mapper->getWopiForToken($token);
+		$row->setExpiry(time() - 60);
+		$mapper->update($row);
+
+		$this->assertSame(401, $this->unsigned->get($path, ['headers' => $this->badProofHeaders($proof, $token, $path)])->getStatusCode());
+	}
+
+	#[DataProvider('badProofs')]
+	public function testARequestWithoutATokenIs401WhateverItsProof(string $proof): void {
+		$file = $this->createTestFile('proof-no-token.docx');
+		$path = '/index.php/apps/office/wopi/files/' . $file->getId();
+
+		$this->assertSame(401, $this->unsigned->get($path, ['headers' => $this->badProofHeaders($proof, '', $path)])->getStatusCode());
 	}
 }
