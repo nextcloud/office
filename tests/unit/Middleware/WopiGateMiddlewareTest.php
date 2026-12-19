@@ -314,6 +314,31 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertFalse($this->context($controller)->rights->has(WopiRight::Write));
 	}
 
+	/** @return array<string, array{bool, int, bool}> */
+	public static function renameByToken(): array {
+		return [
+			'issued with write' => [true, 0, true],
+			'issued read-only' => [false, Http::STATUS_FORBIDDEN, false],
+		];
+	}
+
+	/**
+	 * Today's permissions allow the rename in both cases, as when a share is widened after the token
+	 * was issued; only the token's ceiling can keep it out.
+	 */
+	#[DataProvider('renameByToken')]
+	public function testATokenIssuedReadOnlyNeverGainsRename(bool $canWrite, int $renameStatus, bool $hasRename): void {
+		$this->token(['canwrite' => $canWrite]);
+
+		$this->headers = ['X-WOPI-Override' => 'RENAME_FILE'];
+		$this->assertSame($renameStatus, $this->gateStatus('executeOperation'));
+
+		$this->headers = [];
+		$controller = $this->controller();
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$this->assertSame($hasRename, $this->context($controller)->rights->has(WopiRight::Rename));
+	}
+
 	public function testATokenIssuedWithoutDownloadStaysWithoutIt(): void {
 		$this->token(['hideDownload' => true]);
 		$controller = $this->controller();
