@@ -68,8 +68,9 @@ final class EditorServerClient {
 				'max_body_size' => $maxBytes,
 			],
 			// Counted on the wire, before decompression: an answer that inflates to almost nothing
-			// (empty deflate blocks) would otherwise stream on until the timeout. A real answer is
-			// never larger compressed than inflated, so the same cap can't refuse one.
+			// (empty deflate blocks) would otherwise stream on until the timeout. Compression only
+			// adds a few bytes of framing to an answer it can't shrink, so the same cap refuses a
+			// real answer only within those bytes of it.
 			'progress' => static function (int $downloadTotal, int $downloaded) use ($maxBytes): void {
 				if ($downloadTotal > $maxBytes || $downloaded > $maxBytes) {
 					throw new \LengthException("The answer is larger than $maxBytes bytes on the wire");
