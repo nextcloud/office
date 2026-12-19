@@ -98,7 +98,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$user->method('isEnabled')->willReturn(true);
 			return $user;
 		});
-		$userScope = new WopiUserScope($this->createMock(IUserSession::class), $users, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+		$userScope = new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
 
 		$accessToken = new AccessTokenReader($this->request);
 		$this->tokenLookup = new WopiTokenLookup($accessToken, $this->wopiMapper);
@@ -274,6 +274,33 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->gateStatus('checkFileInfo'));
 	}
 
+	public function testADisabledEditorIsRefusedBeforeTheGateActsAsThem(): void {
+		$users = $this->createMock(IUserManager::class);
+		$users->method('get')->willReturnCallback(function (string $uid): IUser {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+			$user->method('isEnabled')->willReturn(false);
+			return $user;
+		});
+		$actedAs = [];
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('setVolatileActiveUser')->willReturnCallback(static function (?IUser $user) use (&$actedAs): void {
+			$actedAs[] = $user?->getUID();
+		});
+		$this->gate = new WopiGateMiddleware(
+			$this->request,
+			new AccessTokenReader($this->request),
+			$this->tokenLookup,
+			new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users),
+			$this->logger,
+		);
+		$this->token();
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+		$this->assertSame([], $actedAs, 'the gate acted as a disabled editor');
+	}
+
 	private function setUpGateWith(IRootFolder $rootFolder): void {
 		$users = $this->createMock(IUserManager::class);
 		$users->method('get')->willReturnCallback(function (string $uid): IUser {
@@ -286,7 +313,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiUserScope($this->createMock(IUserSession::class), $users, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
 			new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users),
 			$this->logger,
 		);

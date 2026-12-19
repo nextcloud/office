@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\Wopi;
+use OCA\Office\Service\WopiAccess;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Tests\Unit\Support\RightsList;
 use OCA\Office\Wopi\Rights;
@@ -131,9 +132,14 @@ final class WopiAccessResolverTest extends TestCase {
 		$this->shareManager->method('getShareByToken')->with('shareTok')->willReturn($share);
 	}
 
+	/** The editor is checked first, as the gate does. */
+	private function access(Wopi $wopi, ?Rights $asked = null): WopiAccess {
+		return $this->resolver->resolve($wopi, $this->resolver->editor($wopi), $asked ?? Rights::all());
+	}
+
 	/** @return list<WopiRight> */
 	private function rights(Wopi $wopi, ?Rights $asked = null): array {
-		return RightsList::of($this->resolver->resolve($wopi, $asked ?? Rights::all())->rights);
+		return RightsList::of($this->access($wopi, $asked)->rights);
 	}
 
 	// --- user sessions ---
@@ -143,7 +149,7 @@ final class WopiAccessResolverTest extends TestCase {
 		$this->bobReaches([$file]);
 		$this->shareManager->expects($this->never())->method('getShareByToken');
 
-		$access = $this->resolver->resolve($this->token(null, 'bob'), Rights::all());
+		$access = $this->access($this->token(null, 'bob'));
 
 		$this->assertSame($file, $access->file);
 		$this->assertSame('bob', $access->editor?->getUID());
@@ -165,7 +171,7 @@ final class WopiAccessResolverTest extends TestCase {
 		$readable = $this->file(o: ['updateable' => false]);
 		$this->bobReaches([$unreadable, $readable]);
 
-		$this->assertSame($readable, $this->resolver->resolve($this->token(null, 'bob', canWrite: false), Rights::all())->file);
+		$this->assertSame($readable, $this->access($this->token(null, 'bob', canWrite: false))->file);
 	}
 
 	public function testUserTokenForAFileTheEditorCanNoLongerReadIsRejected(): void {
@@ -264,7 +270,7 @@ final class WopiAccessResolverTest extends TestCase {
 	public function testAnonymousLinkVisitorHasNoEditor(): void {
 		$this->shareReturns(Constants::PERMISSION_READ, $this->file());
 
-		$this->assertNull($this->resolver->resolve($this->token('shareTok', null), Rights::all())->editor);
+		$this->assertNull($this->access($this->token('shareTok', null))->editor);
 	}
 
 	public function testDeletedOrExpiredShareEndsAccess(): void {
@@ -325,7 +331,7 @@ final class WopiAccessResolverTest extends TestCase {
 		$folder->method('getFirstNodeById')->with(82)->willReturn($file);
 		$this->shareReturns(Constants::PERMISSION_READ, $folder);
 
-		$this->assertSame($file, $this->resolver->resolve($this->token('shareTok', null), Rights::all())->file);
+		$this->assertSame($file, $this->access($this->token('shareTok', null))->file);
 	}
 
 	public function testFolderShareCannotReachAFileOutsideIt(): void {

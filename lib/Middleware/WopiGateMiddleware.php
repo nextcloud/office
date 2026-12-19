@@ -99,9 +99,10 @@ final class WopiGateMiddleware extends Middleware {
 		}
 
 		try {
+			$editor = $this->accessResolver->editor($wopi);
 			// Before the file is resolved, so it's resolved as the editor too.
-			$this->userScope->actAsEditor($wopi);
-			$access = $this->accessResolver->resolve($wopi, $asked);
+			$this->userScope->actAsEditor($wopi, $editor);
+			$access = $this->accessResolver->resolve($wopi, $editor, $asked);
 		} catch (NotFoundException|NotPermittedException|UserNotFoundException $e) {
 			throw WopiRequestRefused::notFound($e->getMessage(), $e);
 		}
