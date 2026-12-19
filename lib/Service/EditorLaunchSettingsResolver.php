@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
+use OCP\App\IAppManager;
 use OCP\Config\IUserConfig;
 use OCP\IConfig;
 use OCP\IUserSession;
@@ -38,6 +39,7 @@ final class EditorLaunchSettingsResolver {
 		private IUserSession $userSession,
 		private IUserConfig $userConfig,
 		private IConfig $config,
+		private IAppManager $appManager,
 	) {
 	}
 
@@ -69,6 +71,10 @@ final class EditorLaunchSettingsResolver {
 	 * colour schemes, such as a dyslexia font.
 	 */
 	private function theme(): ?string {
+		// Without the theming app Nextcloud shows no theme, whatever is stored.
+		if (!$this->appManager->isEnabledForUser('theming')) {
+			return null;
+		}
 		$themes = [];
 		$enforced = $this->config->getSystemValueString('enforce_theme', '');
 		if ($enforced !== '') {

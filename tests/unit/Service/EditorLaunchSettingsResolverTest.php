@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCP\App\IAppManager;
 use OCP\Config\IUserConfig;
 use OCP\IConfig;
 use OCP\IUser;
@@ -22,7 +23,7 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 	/**
 	 * @param array<string, string> $localesByLanguage what findLocale() answers for a language passed to it
 	 */
-	private function resolve(string $language = 'en', string $locale = 'en_US', ?string $enabledThemes = null, string $enforcedTheme = '', array $localesByLanguage = []): \OCA\Office\Service\EditorLaunchSettings {
+	private function resolve(string $language = 'en', string $locale = 'en_US', ?string $enabledThemes = null, string $enforcedTheme = '', array $localesByLanguage = [], bool $themingEnabled = true): \OCA\Office\Service\EditorLaunchSettings {
 		$factory = $this->createMock(IFactory::class);
 		$factory->method('findLanguage')->willReturn($language);
 		$factory->method('findLocale')->willReturnCallback(static fn (?string $lang = null): string => $localesByLanguage[$lang ?? ''] ?? $locale);
@@ -40,7 +41,9 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 				static fn (string $uid, string $app, string $key): string => $uid === 'alice' && $app === 'theming' && $key === 'enabled-themes' ? $enabledThemes : '',
 			);
 		}
-		return (new EditorLaunchSettingsResolver($factory, $userSession, $userConfig, $config))->forCurrentRequest();
+		$appManager = $this->createMock(IAppManager::class);
+		$appManager->method('isEnabledForUser')->willReturnCallback(static fn (string $app): bool => $app === 'theming' && $themingEnabled);
+		return (new EditorLaunchSettingsResolver($factory, $userSession, $userConfig, $config, $appManager))->forCurrentRequest();
 	}
 
 	/** @return array<string, array{string, ?string}> */
@@ -115,5 +118,10 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 
 	public function testAnEnforcedThemeWithoutAnEditorCounterpartLeavesTheUsersOwn(): void {
 		$this->assertSame('2', $this->resolve(enabledThemes: '["dark"]', enforcedTheme: 'opendyslexic')->theme);
+	}
+
+	public function testSendsNoThemeWithTheThemingAppDisabled(): void {
+		// Nextcloud then shows no theme either.
+		$this->assertNull($this->resolve(enabledThemes: '["dark"]', enforcedTheme: 'dark', themingEnabled: false)->theme);
 	}
 }
