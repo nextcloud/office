@@ -46,6 +46,8 @@ final class StubEditor {
 		file_put_contents($root . '/hosting/redirect.php', '<?php header("Location: " . $_GET["to"], true, 302);');
 		file_put_contents($root . '/hosting/gzip-bomb.php', '<?php header("Content-Encoding: gzip"); echo gzencode(str_repeat("\0", 8 * 1024 * 1024), 9);');
 		file_put_contents($root . '/hit.php', '<?php file_put_contents(__DIR__ . "/hit", "1"); echo "decoy";');
+		// About 4 MiB of empty stored deflate blocks in a gzip answer: large on the wire, nothing inflated.
+		file_put_contents($root . '/hosting/empty-blocks.php', '<?php header("Content-Encoding: gzip"); echo "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03"; $b = str_repeat("\x00\x00\x00\xff\xff", 1000); for ($i = 0; $i < 800; $i++) { echo $b; } echo "\x01\x00\x00\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00";');
 
 		$process = proc_open(
 			[PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root],
@@ -82,6 +84,7 @@ final class StubEditor {
 		@unlink($this->root . '/hosting/redirect.php');
 		@unlink($this->root . '/hosting/gzip-bomb.php');
 		@unlink($this->root . '/hit.php');
+		@unlink($this->root . '/hosting/empty-blocks.php');
 		@unlink($this->root . '/hit');
 		@rmdir($this->root . '/hosting');
 		@rmdir($this->root);

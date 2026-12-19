@@ -67,6 +67,14 @@ final class EditorServerClient {
 				// compressed answer can't fill the disk with what it inflates to.
 				'max_body_size' => $maxBytes,
 			],
+			// Counted on the wire, before decompression: an answer that inflates to almost nothing
+			// (empty deflate blocks) would otherwise stream on until the timeout. A real answer is
+			// never larger compressed than inflated, so the same cap can't refuse one.
+			'progress' => static function (int $downloadTotal, int $downloaded) use ($maxBytes): void {
+				if ($downloadTotal > $maxBytes || $downloaded > $maxBytes) {
+					throw new \LengthException("The answer is larger than $maxBytes bytes on the wire");
+				}
+			},
 			// Nextcloud checks where a redirect leads only for requests that may not reach local
 			// addresses, and the editor server often is one; so this checks it instead.
 			'allow_redirects' => [

@@ -76,6 +76,20 @@ final class EditorServerClientTest extends TestCase {
 		$this->assertSame(4096, $this->options(maxBytes: 4096)['nextcloud']['max_body_size']);
 	}
 
+	public function testStopsATransferPastTheCapOnTheWire(): void {
+		$progress = $this->options(maxBytes: 4096)['progress'];
+		$this->assertIsCallable($progress);
+		$progress(4096, 4096);
+		$progress(0, 4096);
+		foreach ([[4097, 0], [0, 4097]] as [$total, $downloaded]) {
+			try {
+				$progress($total, $downloaded);
+				$this->fail("$total/$downloaded bytes went on");
+			} catch (\LengthException) {
+			}
+		}
+	}
+
 	/** @return array<string, array{string, string, string, ?int}> */
 	public static function redirectsFollowed(): array {
 		return [

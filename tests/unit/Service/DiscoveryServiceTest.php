@@ -392,19 +392,36 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('<stored/>', $this->service->get());
 	}
 
-	public function testRefreshStopsATransferLargerThanOneMebibyte(): void {
-		// Nextcloud's client stops the transfer once the inflated body passes max_body_size;
-		// EditorServerClientTest (integration) shows it on a compressed answer.
+	/** @return array<string, mixed> the request options of one refresh */
+	private function refreshOptions(): array {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$maxBodySize = null;
+		$captured = [];
 		$client = $this->mockFetchReturns('<wopi-discovery/>');
-		$client->method('get')->with($this->anything(), $this->callback(function (array $options) use (&$maxBodySize): bool {
-			$maxBodySize = $options['nextcloud']['max_body_size'] ?? null;
+		$client->method('get')->with($this->anything(), $this->callback(function (array $options) use (&$captured): bool {
+			$captured = $options;
 			return true;
 		}));
 		$this->service->refresh();
+		return $captured;
+	}
 
-		$this->assertSame(1024 * 1024, $maxBodySize);
+	public function testRefreshAsksTheClientToCapTheInflatedAnswerAtOneMebibyte(): void {
+		// EditorServerClientTest (integration) shows Nextcloud's client honouring it.
+		$this->assertSame(1024 * 1024, $this->refreshOptions()['nextcloud']['max_body_size'] ?? null);
+	}
+
+	public function testRefreshStopsATransferPastOneMebibyteOnTheWire(): void {
+		$progress = $this->refreshOptions()['progress'];
+		$this->assertIsCallable($progress);
+		$progress(0, 1024 * 1024);
+		$progress(1024 * 1024, 1024);
+		foreach ([[0, 1024 * 1024 + 1], [300 * 1024 * 1024, 0]] as [$total, $downloaded]) {
+			try {
+				$progress($total, $downloaded);
+				$this->fail("$total/$downloaded bytes went on");
+			} catch (\LengthException) {
+			}
+		}
 	}
 
 	public function testRefreshDoesNotFetchWhenEditorUrlIsNotConfigured(): void {

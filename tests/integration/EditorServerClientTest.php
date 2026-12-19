@@ -49,4 +49,13 @@ final class EditorServerClientTest extends IntegrationTestCase {
 
 		Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/gzip-bomb.php', self::CAP);
 	}
+
+	public function testRefusesAnAnswerLargerOnTheWireThanTheCapThatInflatesToNothing(): void {
+		// About 4 MiB of empty deflate blocks: the inflated size never grows, so only the count of
+		// bytes on the wire refuses it; without that the fetch returns an empty document.
+		$this->expectException(\LengthException::class);
+		$this->expectExceptionMessage('on the wire');
+
+		Server::get(EditorServerClient::class)->fetch(static::$editor->url, '/hosting/empty-blocks.php', self::CAP);
+	}
 }
