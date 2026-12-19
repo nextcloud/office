@@ -47,6 +47,7 @@ use OCP\Files\Mount\IMountPoint;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\Storage\IStorage;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use OCP\IRequest;
@@ -301,6 +302,18 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame([], $actedAs, 'the gate acted as a disabled editor');
 	}
 
+	public function testUnavailableStorageIs503(): void {
+		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->rootFolder->method('getUserFolder')->willThrowException(
+			// Its constructor needs the server's translations; the gate only looks at its class.
+			(new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor(),
+		);
+		$this->setUpGateWith($this->rootFolder);
+		$this->token();
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->gateStatus('checkFileInfo'));
+	}
+
 	private function setUpGateWith(IRootFolder $rootFolder): void {
 		$users = $this->createMock(IUserManager::class);
 		$users->method('get')->willReturnCallback(function (string $uid): IUser {
@@ -513,8 +526,9 @@ final class WopiGateMiddlewareTest extends TestCase {
 		foreach (['unauthorized', 'notFound', 'forbidden', 'notImplemented'] as $factory) {
 			$statuses[] = WopiRequestRefused::$factory('reason')->status;
 		}
+		$statuses[] = WopiRequestRefused::unavailable('reason', new \RuntimeException())->status;
 		$statuses[] = WopiRequestRefused::failed(new \RuntimeException())->status;
 
-		$this->assertSame([401, 404, 403, 501, 500], $statuses);
+		$this->assertSame([401, 404, 403, 501, 503, 500], $statuses);
 	}
 }

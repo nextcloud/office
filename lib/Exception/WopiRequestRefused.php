@@ -17,7 +17,7 @@ use OCP\AppFramework\Http;
  */
 final class WopiRequestRefused extends \Exception {
 	/**
-	 * @param 401|403|404|500|501 $status
+	 * @param 401|403|404|500|501|503 $status
 	 */
 	private function __construct(
 		string $reason,
@@ -44,6 +44,11 @@ final class WopiRequestRefused extends \Exception {
 
 	public static function notImplemented(string $reason): self {
 		return new self($reason, Http::STATUS_NOT_IMPLEMENTED);
+	}
+
+	/** The file's storage can't be reached right now; the editor may try again. */
+	public static function unavailable(string $reason, \Throwable $previous): self {
+		return new self($reason, Http::STATUS_SERVICE_UNAVAILABLE, $previous);
 	}
 
 	/** Anything the gate didn't expect; logged, never echoed. */

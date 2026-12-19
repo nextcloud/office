@@ -29,6 +29,7 @@ use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Middleware;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
 use OCP\User\Exceptions\UserNotFoundException;
 use Psr\Log\LoggerInterface;
@@ -105,6 +106,8 @@ final class WopiGateMiddleware extends Middleware {
 			$access = $this->accessResolver->resolve($wopi, $editor, $asked);
 		} catch (NotFoundException|NotPermittedException|UserNotFoundException $e) {
 			throw WopiRequestRefused::notFound($e->getMessage(), $e);
+		} catch (StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		}
 
 		if ($endpoint instanceof WopiOverrideEndpoint && $override === null) {
