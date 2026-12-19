@@ -28,9 +28,9 @@ class DiscoveryService {
 	// while a background fetch runs) the old editor's document is not used, whatever order the
 	// writes of different processes land in.
 	private const string DISCOVERY_CONFIG = 'discovery';
-	// The mimetypes the file actions need on every Files page, parsed when the document is
-	// stored and kept next to it with the same editor URL, so pages read a small value instead
-	// of the document.
+	// The mimetypes the file actions need on every Files page, and the extensions with an edit
+	// action the "New" menu needs, parsed when the document is stored and kept next to it with
+	// the same editor URL, so pages read a small value instead of the document.
 	private const string MIMES_CONFIG = 'supported_mimes';
 	// Files can be opened as these before discovery is stored for the configured editor (`occ`
 	// config, or a failed install or upgrade fetch): opening one fetches it. The OOXML and ODF
@@ -44,6 +44,8 @@ class DiscoveryService {
 		'application/vnd.oasis.opendocument.spreadsheet',
 		'application/vnd.oasis.opendocument.presentation',
 	];
+	// The extensions of FALLBACK_MIMES, editable under the same assumption.
+	private const array FALLBACK_EDITABLE_EXTENSIONS = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
 	// A failed fetch is not retried by this web server for a minute, so opening files while the
 	// editor server is down doesn't wait on it each time. Per node (memcache.local): whether the
 	// editor is reachable is per web server. The background job ignores it.
@@ -125,7 +127,11 @@ class DiscoveryService {
 
 		// Both are written every time, so a run cut off between them is completed by the next
 		// one; app config skips a write that doesn't change the value.
-		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, ['url' => $url, 'mimes' => $this->parseMimeTypes($parsed)]);
+		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, [
+			'url' => $url,
+			'mimes' => $this->parseMimeTypes($parsed),
+			'editable' => $this->parseEditableExtensions($parsed),
+		]);
 		if ($this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true)) {
 			// The keys of the new document are in force right away.
 			$this->storeProofKeysFrom($xml);
@@ -243,6 +249,38 @@ class DiscoveryService {
 			return null;
 		}
 		return array_values(array_filter($mimes, 'is_string'));
+	}
+
+	/**
+	 * The file extensions discovery has an edit action for: the stored discovery's, or
+	 * FALLBACK_EDITABLE_EXTENSIONS while nothing is stored for the configured editor (also when
+	 * the stored list predates this value). Empty without an editor URL. Never fetches, and
+	 * doesn't load the discovery document.
+	 *
+	 * @return list<string>
+	 */
+	public function getEditableExtensions(): array {
+		if ($this->getEditorUrl() === '') {
+			return [];
+		}
+		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
+		$editable = $stored['editable'] ?? null;
+		if (($stored['url'] ?? null) !== $this->getEditorUrl() || !is_array($editable)) {
+			return self::FALLBACK_EDITABLE_EXTENSIONS;
+		}
+		return array_values(array_filter($editable, 'is_string'));
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private function parseEditableExtensions(SimpleXMLElement $discovery): array {
+		$extensions = $discovery->xpath('//app/action[@name="edit"]/@ext');
+		$editable = [];
+		foreach (is_array($extensions) ? $extensions : [] as $extension) {
+			$editable[] = (string)$extension;
+		}
+		return array_values(array_unique($editable));
 	}
 
 	/**
