@@ -51,6 +51,7 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 			'with a script' => ['sr_Latn_RS', 'sr-Latn-RS'],
 			'a variant the editor can\'t name' => ['sr@latin', null],
 			'markup' => ['de"><x', null],
+			'with a line break after it' => ["de\n", null],
 			'empty' => ['', null],
 		];
 	}
@@ -82,6 +83,7 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 			'dark' => ['["dark"]', '2'],
 			'dark high contrast' => ['["dark-highcontrast"]', '2'],
 			'light' => ['["light"]', '1'],
+			'light high contrast' => ['["light-highcontrast"]', '1'],
 			'after a font theme' => ['["opendyslexic","dark"]', '2'],
 			'following the system' => ['["default"]', null],
 			'none chosen' => ['', null],
@@ -109,5 +111,9 @@ final class EditorLaunchSettingsResolverTest extends TestCase {
 
 	public function testAThemeTheAdminEnforcesAppliesToVisitorsWithoutAnAccount(): void {
 		$this->assertSame('2', $this->resolve(enforcedTheme: 'dark')->theme);
+	}
+
+	public function testAnEnforcedThemeWithoutAnEditorCounterpartLeavesTheUsersOwn(): void {
+		$this->assertSame('2', $this->resolve(enabledThemes: '["dark"]', enforcedTheme: 'opendyslexic')->theme);
 	}
 }
