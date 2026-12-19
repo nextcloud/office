@@ -12,7 +12,6 @@ namespace OCA\Office\Service;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WindowClaims;
 use OCP\AppFramework\Utility\ITimeFactory;
-use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use Psr\Log\LoggerInterface;
@@ -67,7 +66,7 @@ class DiscoveryService {
 	private const int PROOF_REFRESH_PERIOD = 60;
 
 	public function __construct(
-		private IClientService $clientService,
+		private EditorServerClient $editorServerClient,
 		private ICacheFactory $cacheFactory,
 		private IAppConfig $appConfig,
 		private LoggerInterface $logger,
@@ -143,21 +142,7 @@ class DiscoveryService {
 	 * @throws \Exception if the request fails or the answer is too large
 	 */
 	private function fetch(string $editorUrl): string {
-		$client = $this->clientService->newClient();
-		$response = $client->get($editorUrl . '/hosting/discovery', $this->getRequestOptions());
-		$body = $response->getBody();
-		if (!is_resource($body)) {
-			throw new \UnexpectedValueException('The discovery answer is not a stream');
-		}
-		try {
-			$xml = stream_get_contents($body, self::MAX_DOCUMENT_SIZE + 1);
-		} finally {
-			fclose($body);
-		}
-		if ($xml === false || strlen($xml) > self::MAX_DOCUMENT_SIZE) {
-			throw new \LengthException('The discovery answer is larger than ' . self::MAX_DOCUMENT_SIZE . ' bytes');
-		}
-		return $xml;
+		return $this->editorServerClient->fetch($editorUrl, '/hosting/discovery', self::MAX_DOCUMENT_SIZE);
 	}
 
 	/**
@@ -501,29 +486,5 @@ class DiscoveryService {
 
 	private function getEditorUrl(): string {
 		return rtrim($this->appConfig->getValueString('office', 'wopi_url', ''), '/');
-	}
-
-	private function getRequestOptions(): array {
-		$options = [
-			'connect_timeout' => 5,
-			'timeout' => 15,
-			// Nextcloud's client receives the whole body into php://temp, `stream` or not; this
-			// stops the transfer once it is too large. It counts the bytes on the wire, so a
-			// compressed answer is capped again when fetch() reads it.
-			'progress' => static function (int $downloadTotal, int $downloaded): void {
-				if ($downloadTotal > self::MAX_DOCUMENT_SIZE || $downloaded > self::MAX_DOCUMENT_SIZE) {
-					throw new \LengthException('The discovery answer is larger than ' . self::MAX_DOCUMENT_SIZE . ' bytes');
-				}
-			},
-			// The received body as a resource, so fetch() reads at most MAX_DOCUMENT_SIZE of it.
-			'stream' => true,
-			'nextcloud' => ['allow_local_address' => true],
-		];
-
-		if ($this->appConfig->getValueString('office', 'disable_certificate_verification') === 'yes') {
-			$options['verify'] = false;
-		}
-
-		return $options;
 	}
 }

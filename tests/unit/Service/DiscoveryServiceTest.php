@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\WindowClaims;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorServerClient;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClient;
@@ -102,7 +103,7 @@ final class DiscoveryServiceTest extends TestCase {
 		});
 
 		$this->service = new DiscoveryService(
-			$this->clientService,
+			new EditorServerClient($this->clientService, $this->appConfig),
 			$this->cacheFactory,
 			$this->appConfig,
 			$this->logger,
@@ -944,7 +945,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		return new DiscoveryService($this->clientService, $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
+		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
 	}
 
 	/** The background job's fetch, then a WOPI request reading the keys from it. */

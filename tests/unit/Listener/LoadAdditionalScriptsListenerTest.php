@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Listener;
 use OCA\Office\Db\WindowClaims;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorServerClient;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\AppFramework\Http\Template\PublicTemplateResponse;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -99,7 +100,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 		// Files pages never fetch discovery.
 		$clientService->expects($this->never())->method('newClient');
 		$discovery = new DiscoveryService(
-			$clientService,
+			new EditorServerClient($clientService, $appConfig),
 			$this->createMock(ICacheFactory::class),
 			$appConfig,
 			$this->createMock(LoggerInterface::class),
