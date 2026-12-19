@@ -19,6 +19,7 @@ use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
@@ -150,8 +151,7 @@ final class WopiControllerLockTest extends TestCase {
 			$request,
 			$accessToken,
 			new WopiTokenLookup($accessToken, $this->wopiMapper),
-			$this->userScope,
-			new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts),
+			new WopiSessionAccess($this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts)),
 			$this->logger,
 		);
 

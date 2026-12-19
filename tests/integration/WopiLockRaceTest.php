@@ -14,9 +14,8 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
-use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
-use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -166,8 +165,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			$request,
 			$accessToken,
 			new WopiTokenLookup($accessToken, Server::get(WopiMapper::class)),
-			Server::get(WopiUserScope::class),
-			Server::get(WopiAccessResolver::class),
+			Server::get(WopiSessionAccess::class),
 			Server::get(LoggerInterface::class),
 		);
 		// The request passes the gate as it would over HTTP; only the lock table goes through $connection.

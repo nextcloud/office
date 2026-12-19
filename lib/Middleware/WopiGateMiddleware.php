@@ -10,16 +10,14 @@ declare(strict_types=1);
 namespace OCA\Office\Middleware;
 
 use OCA\Office\Controller\WopiController;
-use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
-use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
-use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
@@ -27,11 +25,7 @@ use OCA\Office\Wopi\WopiRight;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Middleware;
-use OCP\Files\NotFoundException;
-use OCP\Files\NotPermittedException;
-use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
-use OCP\User\Exceptions\UserNotFoundException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -47,8 +41,7 @@ final class WopiGateMiddleware extends Middleware {
 		private IRequest $request,
 		private AccessTokenReader $accessToken,
 		private WopiTokenLookup $tokenLookup,
-		private WopiUserScope $userScope,
-		private WopiAccessResolver $accessResolver,
+		private WopiSessionAccess $sessionAccess,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -99,27 +92,17 @@ final class WopiGateMiddleware extends Middleware {
 			$asked = Rights::of($required, ...$endpoint->reports);
 		}
 
-		try {
-			$editor = $this->accessResolver->editor($wopi);
-			// Before the file is resolved, so it's resolved as the editor too.
-			$this->userScope->actAsEditor($wopi, $editor);
-			$access = $this->accessResolver->resolve($wopi, $editor, $asked);
-		} catch (NotFoundException|NotPermittedException|UserNotFoundException $e) {
-			throw WopiRequestRefused::notFound($e->getMessage(), $e);
-		} catch (StorageNotAvailableException $e) {
-			throw WopiRequestRefused::unavailable('Storage not available', $e);
-		}
+		$access = $this->sessionAccess->now($wopi, $asked);
 
 		if ($endpoint instanceof WopiOverrideEndpoint && $override === null) {
 			throw WopiRequestRefused::notImplemented('Unsupported WOPI operation');
 		}
 
-		$rights = $access->rights->intersect($this->ceiling($wopi));
-		if (!$rights->has($required)) {
+		if (!$access->rights->has($required)) {
 			throw WopiRequestRefused::forbidden('The session lacks the ' . $required->name . ' right');
 		}
 
-		return new WopiRequestContext($wopi, $access->file, $rights, $access->editor, $override);
+		return new WopiRequestContext($wopi, $access->file, $access->rights, $access->editor, $override);
 	}
 
 	/**
@@ -136,21 +119,6 @@ final class WopiGateMiddleware extends Middleware {
 			throw WopiRequestRefused::forbidden('No endpoint attribute');
 		}
 		return $attributes[0]->newInstance();
-	}
-
-	/**
-	 * A token never allows more than it was issued with. Until tokens store their own ceiling,
-	 * the rights recorded at issue are the ceiling.
-	 */
-	private function ceiling(Wopi $wopi): Rights {
-		$ceiling = Rights::all();
-		if (!$wopi->getCanwrite()) {
-			$ceiling = $ceiling->without(WopiRight::Write, WopiRight::Rename);
-		}
-		if ($wopi->getHideDownload()) {
-			$ceiling = $ceiling->without(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
-		}
-		return $ceiling;
 	}
 
 	#[\Override]

@@ -26,6 +26,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
@@ -108,8 +109,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			$accessToken,
 			$this->tokenLookup,
-			$userScope,
-			new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users),
+			new WopiSessionAccess($userScope, new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 		);
 	}
@@ -294,8 +294,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
-			new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users),
+			new WopiSessionAccess(new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 		);
 		$this->token();
@@ -386,8 +385,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
-			new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users),
+			new WopiSessionAccess(new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 		);
 	}
