@@ -731,6 +731,17 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('http://editor/edit?WopiSrc=' . urlencode('http://nc.local/wopi') . '&access_token=tok', $url);
 	}
 
+	public function testBuildEditorUrlGivesCollaborasUrlsrcFromDiscoveryOneWopiSrc(): void {
+		$this->mockAppConfig(['wopi_url' => 'https://collabora']);
+		$this->withDiscoveryXml($this->fixture('discovery-collabora.xml'));
+		$urlsrc = $this->service->getUrlSrc('docx');
+		$this->assertNotNull($urlsrc);
+
+		$url = $this->service->buildEditorUrl($urlsrc, 'http://nc.local/w', 'tok');
+
+		$this->assertSame('https://collabora/browser/dist/cool.html?WOPISrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
 	public function testBuildEditorUrlIgnoresAWopiSourcePlaceholderNameThatIsNotLetters(): void {
 		$this->mockAppConfig([]);
 
