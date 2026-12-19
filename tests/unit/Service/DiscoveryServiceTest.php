@@ -771,6 +771,27 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('http://code/browser/dist/cool.html?WOPISrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
 	}
 
+	public function testBuildEditorUrlStartsTheQueryWhenTheUrlsrcHasNoQuestionMark(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://eo/edit<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings('de', null, null),
+		);
+
+		$this->assertSame('http://eo/edit?ui=de&wopisrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlWithoutAQuestionMarkOrSettings(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl('http://eo/edit<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', 'http://nc.local/w', 'tok');
+
+		$this->assertSame('http://eo/edit?wopisrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
 	public function testBuildEditorUrlNamesWopiSrcAsTheWopiSourcePlaceholderDoes(): void {
 		$this->mockAppConfig([]);
 

@@ -460,6 +460,12 @@ class DiscoveryService {
 		// Editors read the parameter case-sensitively: Euro-Office names it in its WOPI_SOURCE
 		// placeholder (wopisrc), Collabora has no placeholders and only reads WOPISrc.
 		$wopiSrcName = preg_match('/<([A-Za-z]+)=WOPI_SOURCE&>/', $urlsrc, $matches) === 1 ? $matches[1] : 'WOPISrc';
+		// Placeholders belong in the query. Where no ? comes before the first one, start the query
+		// there, so a filled value can't run on from the path.
+		$firstPlaceholder = strpos($urlsrc, '<');
+		if ($firstPlaceholder !== false && !str_contains(substr($urlsrc, 0, $firstPlaceholder), '?')) {
+			$urlsrc = substr_replace($urlsrc, '?', $firstPlaceholder, 0);
+		}
 		// Fill the placeholders there is a value for, as the WOPI spec describes (<ui=UI_LLCC&> becomes
 		// ui=de-DE&), and drop every other one, leaving bare ? and & separators.
 		$values = $settings?->placeholderValues() ?? [];
