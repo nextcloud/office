@@ -52,13 +52,21 @@ final class EditorServerClientTest extends TestCase {
 		return $captured;
 	}
 
-	private function redirectTo(array $options, string $scheme, string $host, ?int $port): void {
+	/**
+	 * @param ?int $port null for the scheme's default port, as Guzzle's Uri reports it
+	 * @param string $fromScheme the scheme of the hop being redirected
+	 */
+	private function redirectTo(array $options, string $scheme, string $host, ?int $port, string $fromScheme = 'http'): void {
 		$target = $this->createMock(UriInterface::class);
 		$target->method('getScheme')->willReturn($scheme);
 		$target->method('getHost')->willReturn($host);
 		$target->method('getPort')->willReturn($port);
+		$from = $this->createMock(UriInterface::class);
+		$from->method('getScheme')->willReturn($fromScheme);
+		$request = $this->createMock(RequestInterface::class);
+		$request->method('getUri')->willReturn($from);
 		$options['allow_redirects']['on_redirect'](
-			$this->createMock(RequestInterface::class),
+			$request,
 			$this->createMock(ResponseInterface::class),
 			$target,
 		);
@@ -109,5 +117,15 @@ final class EditorServerClientTest extends TestCase {
 		$this->expectException(\RuntimeException::class);
 
 		$this->redirectTo($options, $scheme, $host, $port);
+	}
+
+	public function testRefusesAHopBackToHttpAfterAnEarlierHopReachedHttps(): void {
+		// http://eo → https://eo → http://eo: each target is allowed for an http editor, but the
+		// last hop drops https.
+		$options = $this->options('http://eo.example.com');
+		$this->logger->expects($this->once())->method('warning');
+		$this->expectException(\RuntimeException::class);
+
+		$this->redirectTo($options, 'http', 'eo.example.com', null, fromScheme: 'https');
 	}
 }

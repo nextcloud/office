@@ -74,7 +74,7 @@ final class EditorServerClient {
 				'strict' => true,
 				'protocols' => ['http', 'https'],
 				'on_redirect' => function (RequestInterface $request, ResponseInterface $response, UriInterface $target) use ($editorUrl): void {
-					if (!self::staysWithEditor($editorUrl, $target)) {
+					if (!self::staysWithEditor($editorUrl, $target) || self::dropsHttps($request->getUri(), $target)) {
 						$this->logger->warning('Refused a redirect from the editor server to {host}', ['host' => $target->getHost()]);
 						throw new \RuntimeException('The editor server redirected to another server');
 					}
@@ -112,6 +112,15 @@ final class EditorServerClient {
 		}
 		return $editorScheme === 'http' && $targetScheme === 'https'
 			&& ($targetPort === $editorPort || ($editorPort === 80 && $targetPort === 443));
+	}
+
+	/**
+	 * Whether a hop goes from https back to http. Each hop is checked against the configured
+	 * editor, which allows http when the editor is configured with http; this also keeps a chain
+	 * from dropping https once an earlier hop reached it.
+	 */
+	private static function dropsHttps(UriInterface $from, UriInterface $target): bool {
+		return strtolower($from->getScheme()) === 'https' && strtolower($target->getScheme()) !== 'https';
 	}
 
 	private static function defaultPort(string $scheme): ?int {
