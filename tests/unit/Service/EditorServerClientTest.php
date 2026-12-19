@@ -76,7 +76,7 @@ final class EditorServerClientTest extends TestCase {
 		$this->assertSame(4096, $this->options(maxBytes: 4096)['nextcloud']['max_body_size']);
 	}
 
-	public function testStopsATransferPastTheCapOnTheWire(): void {
+	public function testPassesAWireByteCallbackThatThrowsPastTheCap(): void {
 		$progress = $this->options(maxBytes: 4096)['progress'];
 		$this->assertIsCallable($progress);
 		$progress(4096, 4096);

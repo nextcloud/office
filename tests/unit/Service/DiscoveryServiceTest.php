@@ -410,7 +410,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(1024 * 1024, $this->refreshOptions()['nextcloud']['max_body_size'] ?? null);
 	}
 
-	public function testRefreshStopsATransferPastOneMebibyteOnTheWire(): void {
+	public function testRefreshPassesAWireByteCallbackThatThrowsPastOneMebibyte(): void {
 		$progress = $this->refreshOptions()['progress'];
 		$this->assertIsCallable($progress);
 		$progress(0, 1024 * 1024);
