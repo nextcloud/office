@@ -70,6 +70,10 @@ final class WopiControllerLockTest extends TestCase {
 	private array $tempFiles = [];
 	private bool $writable = true;
 	private int $writes = 0;
+	/** What the last PutFile wrote. */
+	private ?string $written = null;
+	/** What the file's storage answers for free_space(): negative when unknown or unlimited. */
+	private int $freeSpace = -1;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
 	private array $forbiddenNames = [];
 	/** @var list<string> Every name the controller asked the validator about. */
@@ -299,7 +303,7 @@ final class WopiControllerLockTest extends TestCase {
 	 */
 	private function lockedFileForPut(?bool $expectWrite, ?\Closure $updateable = null): File&MockObject {
 		$storage = $this->createMock(IStorage::class);
-		$storage->method('free_space')->willReturn(-1);
+		$storage->method('free_space')->willReturnCallback(fn (): int => $this->freeSpace);
 
 		$mtime = self::MTIME;
 		$file = $this->createMock(File::class);
@@ -318,8 +322,9 @@ final class WopiControllerLockTest extends TestCase {
 			null => $this->any(),
 		})
 			->method('putContent')
-			->willReturnCallback(function () use (&$mtime): void {
+			->willReturnCallback(function (mixed $data) use (&$mtime): void {
 				$this->writes++;
+				$this->written = is_resource($data) ? (string)stream_get_contents($data) : (string)$data;
 				$mtime = self::SAVED_MTIME;
 			});
 
@@ -328,6 +333,45 @@ final class WopiControllerLockTest extends TestCase {
 		$this->mockFileLookup($file);
 
 		return $file;
+	}
+
+	/**
+	 * A controller that reads its PutFile body from $openBody.
+	 *
+	 * @param array<string, string> $headers
+	 * @param \Closure(): (resource|false) $openBody
+	 */
+	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $openBody) extends WopiController {
+			/** @param \Closure(): (resource|false) $openBody */
+			public function __construct(
+				string $appName,
+				IRequest $request,
+				WopiLockMapper $wopiLockMapper,
+				ILockManager $lockManager,
+				LoggerInterface $logger,
+				IFilenameValidator $filenameValidator,
+				WopiSessionAccess $sessionAccess,
+				ITempManager $tempManager,
+				private \Closure $openBody,
+			) {
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager);
+			}
+
+			#[\Override]
+			protected function openRequestBody() {
+				return ($this->openBody)();
+			}
+		});
+	}
+
+	/** @return resource */
+	private static function body(string $bytes) {
+		$stream = fopen('php://memory', 'w+b');
+		self::assertIsResource($stream);
+		fwrite($stream, $bytes);
+		rewind($stream);
+		return $stream;
 	}
 
 	/** @param array<string, string> $headers */
@@ -437,6 +481,57 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(0, $this->writes, 'the file was written');
 		$this->assertSame(Http::STATUS_FORBIDDEN, $status);
+	}
+
+	/** @return array<string, array{array<string, string>, int}> */
+	public static function wholeBodies(): array {
+		return [
+			'as long as its Content-Length' => [['Content-Length' => '50'], -1],
+			'no Content-Length, unknown free space' => [[], -1],
+			'no Content-Length, within the free space' => [[], 50],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('wholeBodies')]
+	public function testTheWholeBodyIsWritten(array $headers, int $freeSpace): void {
+		$this->lockedFileForPut(expectWrite: true);
+		$this->freeSpace = $freeSpace;
+		$body = str_repeat('0123456789', 5);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => self::body($body))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_OK, $status);
+		$this->assertSame($body, $this->written);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function contentLengthsThatDontMatch(): array {
+		return [
+			'the body stopped short' => ['100'],
+			'the body ran long' => ['10'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('contentLengthsThatDontMatch')]
+	public function testABodyThatDoesNotMatchItsContentLengthIsNotWritten(string $contentLength): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => $contentLength], fn () => self::body(str_repeat('x', 50)))
+			->putFile(82)->getStatus();
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
+	}
+
+	public function testABodyWithoutContentLengthThatOutgrowsTheFreeSpaceIsNotWritten(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->freeSpace = 49;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(str_repeat('x', 50)))->putFile(82)->getStatus();
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
 	}
 
 	public function testPutFileWithoutTimestampHeaderStillWrites(): void {

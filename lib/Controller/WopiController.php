@@ -238,8 +238,11 @@ class WopiController extends Controller {
 		try {
 			try {
 				$freespace = $file->getStorage()->free_space($file->getInternalPath());
-				$contentLength = (int)$this->request->getHeader('Content-Length');
-				if ($freespace >= 0 && $contentLength > $freespace) {
+				$header = $this->request->getHeader('Content-Length');
+				$declared = $header === '' ? null : (int)$header;
+				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
+				$room = $freespace !== false && $freespace >= 0 ? (int)$freespace : null;
+				if ($declared !== null && $room !== null && $declared > $room) {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 
@@ -247,12 +250,24 @@ class WopiController extends Controller {
 				// then whether it may write: a revocation that lands while a large save arrives is
 				// refused instead of written.
 				$spoolPath = $this->tempManager->getTemporaryFile();
-				$body = $this->spool($content, $spoolPath);
+				[$body, $received] = $this->spool($content, $spoolPath, $declared ?? $room);
 			} finally {
 				fclose($content);
 			}
 
 			try {
+				// A body cut short (the editor gave up, the connection dropped) would replace the
+				// document with a broken one.
+				if ($declared !== null && $received !== $declared) {
+					$this->logger->warning('PutFile body for file {fileId} has {received} bytes, not the {declared} it declared', [
+						'fileId' => $fileId, 'received' => $received, 'declared' => $declared,
+					]);
+					return new JSONResponse(['message' => 'Incomplete request body'], Http::STATUS_BAD_REQUEST);
+				}
+				if ($declared === null && $room !== null && $received > $room) {
+					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+				}
+
 				$file = $this->fileStillWritable();
 				$this->writeWithLock($file, static function () use ($file, $body): void {
 					$file->putContent($body);
@@ -285,22 +300,25 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * Copy the request body to $path and return it, rewound, for writing.
+	 * Copy the request body to $path, reading at most one byte past $limit, and return the copy,
+	 * rewound, with the number of bytes read.
 	 *
 	 * @param resource $content
-	 * @return resource
+	 * @return array{resource, int}
 	 * @throws \RuntimeException
 	 */
-	private function spool($content, string|false $path) {
+	private function spool($content, string|false $path, ?int $limit): array {
 		$body = $path === false ? false : fopen($path, 'w+b');
 		if ($body === false) {
 			throw new \RuntimeException('Could not create a temporary file for the PutFile body');
 		}
-		if (stream_copy_to_stream($content, $body) === false || !rewind($body)) {
+		// A write that stops short, as on a full disk, makes the copy return false.
+		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : $limit + 1);
+		if ($copied === false || !rewind($body)) {
 			fclose($body);
 			throw new \RuntimeException('Could not read the PutFile request body');
 		}
-		return $body;
+		return [$body, $copied];
 	}
 
 	/**
