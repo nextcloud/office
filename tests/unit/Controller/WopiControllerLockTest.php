@@ -22,6 +22,7 @@ use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\ArrivingBody;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCP\AppFramework\Http;
 use OCP\Constants;
@@ -74,6 +75,9 @@ final class WopiControllerLockTest extends TestCase {
 	private ?string $written = null;
 	/** What the file's storage answers for free_space(): negative when unknown or unlimited. */
 	private int $freeSpace = -1;
+	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
+	private string $heldLock = 'eo-lock';
+	private int $mtime = self::MTIME;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
 	private array $forbiddenNames = [];
 	/** @var list<string> Every name the controller asked the validator about. */
@@ -305,12 +309,9 @@ final class WopiControllerLockTest extends TestCase {
 		$storage = $this->createMock(IStorage::class);
 		$storage->method('free_space')->willReturnCallback(fn (): int => $this->freeSpace);
 
-		$mtime = self::MTIME;
 		$file = $this->createMock(File::class);
 		$file->method('getSize')->willReturn(1024);
-		$file->method('getMTime')->willReturnCallback(static function () use (&$mtime): int {
-			return $mtime;
-		});
+		$file->method('getMTime')->willReturnCallback(fn (): int => $this->mtime);
 		$file->method('getStorage')->willReturn($storage);
 		$file->method('getInternalPath')->willReturn('files/report.docx');
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
@@ -322,14 +323,14 @@ final class WopiControllerLockTest extends TestCase {
 			null => $this->any(),
 		})
 			->method('putContent')
-			->willReturnCallback(function (mixed $data) use (&$mtime): void {
+			->willReturnCallback(function (mixed $data): void {
 				$this->writes++;
 				$this->written = is_resource($data) ? (string)stream_get_contents($data) : (string)$data;
-				$mtime = self::SAVED_MTIME;
+				$this->mtime = self::SAVED_MTIME;
 			});
 
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('eo-lock'));
+		$this->wopiLockMapper->method('findByFileId')->willReturnCallback(fn (): WopiLock => $this->lock($this->heldLock));
 		$this->mockFileLookup($file);
 
 		return $file;
@@ -448,39 +449,60 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
 	}
 
+	/**
+	 * A PutFile whose body runs $meanwhile once its last byte has arrived.
+	 *
+	 * @param array<string, string> $headers
+	 * @param \Closure(): void $meanwhile
+	 */
+	private function putFileWhile(array $headers, \Closure $meanwhile): Http\Response {
+		return $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => ArrivingBody::open('new content', $meanwhile))->putFile(82);
+	}
+
 	public function testWriteRevokedWhileTheBodyArrivesIsRefusedBeforeAnythingIsWritten(): void {
 		$this->lockedFileForPut(expectWrite: null, updateable: function (): bool {
 			return $this->writable;
 		});
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), function (): void {
+
+		$status = $this->putFileWhile([], function (): void {
 			$this->writable = false;
-		}) extends WopiController {
-			/** @param \Closure(): void $whileTheBodyArrives */
-			public function __construct(
-				string $appName,
-				IRequest $request,
-				WopiLockMapper $wopiLockMapper,
-				ILockManager $lockManager,
-				LoggerInterface $logger,
-				IFilenameValidator $filenameValidator,
-				WopiSessionAccess $sessionAccess,
-				ITempManager $tempManager,
-				private \Closure $whileTheBodyArrives,
-			) {
-				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager);
-			}
-
-			#[\Override]
-			protected function openRequestBody() {
-				($this->whileTheBodyArrives)();
-				return fopen('php://memory', 'rb');
-			}
-		});
-
-		$status = $controller->putFile(82)->getStatus();
+		})->getStatus();
 
 		$this->assertSame(0, $this->writes, 'the file was written');
 		$this->assertSame(Http::STATUS_FORBIDDEN, $status);
+	}
+
+	public function testALockTakenWhileTheBodyArrivesKeepsTheSaveOut(): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$response = $this->putFileWhile([], function (): void {
+			$this->heldLock = 'another-session';
+		});
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertSame('another-session', $this->header($response, 'X-WOPI-Lock'));
+	}
+
+	public function testAFileChangedWhileTheBodyArrivesIsNotOverwrittenForCollabora(): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$response = $this->putFileWhile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], function (): void {
+			$this->mtime = self::MTIME + 30;
+		});
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(['COOLStatusCode' => 1010], $response->getData());
+	}
+
+	public function testTheBodyThatArrivedIsWhatIsWritten(): void {
+		$this->lockedFileForPut(expectWrite: true);
+
+		$status = $this->putFileWhile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], static function (): void {
+		})->getStatus();
+
+		$this->assertSame(Http::STATUS_OK, $status);
+		$this->assertSame('new content', $this->written);
 	}
 
 	/** @return array<string, array{array<string, string>, int}> */

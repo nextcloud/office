@@ -193,40 +193,6 @@ class WopiController extends Controller {
 	): JSONResponse {
 		$file = $this->context()->file;
 
-		// Enforce WOPI lock: if a non-expired lock exists the client must supply the matching lock ID.
-		$lockId = $this->request->getHeader('X-WOPI-Lock');
-		$existingLock = $this->wopiLockMapper->findByFileId($fileId);
-		if ($existingLock !== null && !$existingLock->isExpired()) {
-			if ($lockId !== $existingLock->getLockId()) {
-				return $this->lockConflict($existingLock->getLockId(), 'File is locked');
-			}
-		}
-
-		// Per WOPI spec §3.3.5.3: a non-empty file must be locked before it can be saved.
-		if (($existingLock === null || $existingLock->isExpired()) && $file->getSize() > 0) {
-			return $this->lockConflict('', 'A lock is required to save a non-empty file');
-		}
-
-		// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
-		// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
-		// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
-		// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
-		// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
-		// stays in the file's versions, and log the overwrite.
-		$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
-		$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
-		if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
-			$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
-			return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
-		}
-		if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
-			$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
-				'fileId' => $fileId,
-				'editorTimestamp' => $loolTimestamp,
-				'fileTimestamp' => $this->toISO8601($file->getMTime()),
-			]);
-		}
-
 		$content = $this->openRequestBody();
 		if ($content === false) {
 			// putContent(false) would store an empty file in place of the document.
@@ -268,7 +234,45 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 
+				// Everything that decides whether this save may land is checked once the body is here:
+				// a slow upload can outlast its lock, and another session can lock or change the file
+				// meanwhile.
 				$file = $this->fileStillWritable();
+
+				// Enforce WOPI lock: if a non-expired lock exists the client must supply the matching lock ID.
+				$lockId = $this->request->getHeader('X-WOPI-Lock');
+				$existingLock = $this->wopiLockMapper->findByFileId($fileId);
+				if ($existingLock !== null && !$existingLock->isExpired()) {
+					if ($lockId !== $existingLock->getLockId()) {
+						return $this->lockConflict($existingLock->getLockId(), 'File is locked');
+					}
+				}
+
+				// Per WOPI spec §3.3.5.3: a non-empty file must be locked before it can be saved.
+				if (($existingLock === null || $existingLock->isExpired()) && $file->getSize() > 0) {
+					return $this->lockConflict('', 'A lock is required to save a non-empty file');
+				}
+
+				// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
+				// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
+				// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
+				// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
+				// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
+				// stays in the file's versions, and log the overwrite.
+				$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
+				$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
+				if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
+					$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
+					return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
+				}
+				if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
+					$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
+						'fileId' => $fileId,
+						'editorTimestamp' => $loolTimestamp,
+						'fileTimestamp' => $this->toISO8601($file->getMTime()),
+					]);
+				}
+
 				$this->writeWithLock($file, static function () use ($file, $body): void {
 					$file->putContent($body);
 				});
