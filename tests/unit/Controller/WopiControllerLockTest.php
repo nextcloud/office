@@ -1757,8 +1757,9 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/** A file that reached the user through a read-only share: the copy is theirs, in their own folder. */
-	public function testACopyThatCantGoBesideTheDocumentGoesToTheUsersOwnFolder(): void {
-		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+	/** The editor's own folder, not the owner's: a recipient who can only read keeps their copy. */
+	public function testACopyThatCantGoBesideTheDocumentGoesToTheEditorsOwnFolder(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['ownerUid' => 'alice', 'editorUid' => 'bob']));
 		$this->sourceIn($this->folderTakingNewFiles(7, creatable: false), updateable: false);
 		$home = $this->folderTakingNewFiles(3);
 		$this->homeFolder->method('isCreatable')->willReturn(true);
@@ -1774,6 +1775,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame(['Mine.docx'], array_keys($this->created));
 		$this->assertSame('http://nc.local/office.editor.open/301', $response->getData()['HostEditUrl']);
+		$this->assertSame(['folder:bob'], array_values(array_unique(array_filter($this->scopeEvents, static fn (string $event): bool => str_starts_with($event, 'folder:')))));
 	}
 
 	/** @return array<string, array{array<string, string>, int}> */

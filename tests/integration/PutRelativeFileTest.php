@@ -41,7 +41,7 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertSame($before, $this->davContent($this->u1, '/report.odt'));
 	}
 
-	/** Export and convert send only the new extension. */
+	/** A target that is only an extension, as Euro-Office's convert-and-edit sends. */
 	public function testAnExtensionTakesTheDocumentsName(): void {
 		$file = $this->upload($this->u1, 'template.odt', '/report.odt');
 		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());

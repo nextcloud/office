@@ -49,6 +49,7 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 			'shared folder with edit, no create, file at its root' => ['editNoCreateAtShareRoot', $flags(true, true), ['u2', '']],
 			'shared folder with edit, no create, file in a subfolder' => ['editNoCreateInSubfolder', $flags(true, false), ['u2', '']],
 			'recipient who lost write after the token was issued' => ['lostWriteAfterIssue', $flags(false, false), ['u2', '']],
+			'recipient whose share forbids downloads' => ['recipientWithoutDownload', $flags(false, false, export: false, saveCopy: false), null],
 			'link, read-only' => ['linkReadOnly', $link(false), null],
 			'link with write' => ['linkWithWrite', $link(true), null],
 			'link hiding downloads' => ['linkHidingDownloads', $link(false, export: false), null],
@@ -108,6 +109,15 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 	private function recipientReadOnly(): WopiSession {
 		$file = $this->upload($this->u1, 'template.odt', '/matrix-ro.odt');
 		$this->share($this->u1, ['path' => '/matrix-ro.odt', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::READ]);
+		return $this->open($this->u2, $file, EditorProfile::euroOffice());
+	}
+
+	private function recipientWithoutDownload(): WopiSession {
+		$file = $this->upload($this->u1, 'template.odt', '/matrix-no-download.odt');
+		$this->share($this->u1, [
+			'path' => '/matrix-no-download.odt', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::READ,
+			'attributes' => (string)json_encode([['scope' => 'permissions', 'key' => 'download', 'value' => false]]),
+		]);
 		return $this->open($this->u2, $file, EditorProfile::euroOffice());
 	}
 
