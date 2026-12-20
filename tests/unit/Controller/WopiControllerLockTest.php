@@ -60,6 +60,7 @@ final class WopiControllerLockTest extends TestCase {
 	private ILockManager&MockObject $lockManager;
 	private LoggerInterface&MockObject $logger;
 	private LogThrottle $logThrottle;
+	private MemoryCache $throttleCache;
 	private IShareManager&MockObject $shareManager;
 	/** @var list<File> What the editor's user folder returns for the token's file id. */
 	private array $userFolderNodes = [];
@@ -96,7 +97,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	protected function setUp(): void {
 		$throttleCaches = $this->createMock(ICacheFactory::class);
-		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
+		$throttleCaches->method('createLocal')->willReturn($this->throttleCache = new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
@@ -689,6 +690,8 @@ final class WopiControllerLockTest extends TestCase {
 		foreach ([1, 2] as $save) {
 			$this->assertSame(Http::STATUS_LENGTH_REQUIRED, $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus());
 		}
+		// Held back per file, so another file's empty saves are still a warning.
+		$this->assertTrue($this->throttleCache->hasKey('wopi-putfile-empty-without-length-82'));
 	}
 
 	public function testAnEmptyBodyDeclaredEmptyEmptiesTheDocument(): void {

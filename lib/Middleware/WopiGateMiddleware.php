@@ -82,7 +82,7 @@ final class WopiGateMiddleware extends Middleware {
 
 		// As strings, so a route id the framework would cast to the token's (082, 82abc) doesn't match.
 		if ((string)$wopi->getFileid() !== (string)$this->request->getParam('fileId')) {
-			throw WopiRequestRefused::anotherFilesToken('Token issued for another file');
+			throw WopiRequestRefused::anotherFilesToken('Token issued for another file', $wopi->getFileid());
 		}
 
 		$override = null;
@@ -135,8 +135,14 @@ final class WopiGateMiddleware extends Middleware {
 		if ($exception->status >= 500) {
 			$context['exception'] = $exception->getPrevious();
 		}
-		// A warning the caller can repeat on every request (an outage under autosave) is one line in five minutes.
-		$level = $exception->level === LogLevel::WARNING && !$this->logThrottle->allows('wopi-gate-refused-' . $exception->status, 300)
+		if ($exception->tokenFileId !== null) {
+			$context['tokenFileId'] = $exception->tokenFileId;
+		}
+		// A warning the caller can repeat on every request (an outage under autosave) is one line per file in five
+		// minutes, so another file's outage is still a warning. A token sent for another file is counted by the
+		// token's own file: the file a request names is the caller's choice, and would make every request a line.
+		$about = $exception->tokenFileId ?? $context['fileId'];
+		$level = $exception->level === LogLevel::WARNING && !$this->logThrottle->allows('wopi-gate-refused-' . $exception->status . '-' . $about, 300)
 			? LogLevel::DEBUG
 			: $exception->level;
 		$this->logger->log($level, 'Refused WOPI request for file {fileId} with {status}: {reason}', $context);

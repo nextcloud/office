@@ -20,12 +20,14 @@ final class WopiRequestRefused extends \Exception {
 	/**
 	 * @param 401|403|404|500|501|503 $status
 	 * @param LogLevel::* $level how loudly the gate logs it
+	 * @param ?int $tokenFileId the file the token was issued for, when the request named another
 	 */
 	private function __construct(
 		string $reason,
 		public readonly int $status,
 		public readonly string $level,
 		?\Throwable $previous = null,
+		public readonly ?int $tokenFileId = null,
 	) {
 		parent::__construct($reason, 0, $previous);
 	}
@@ -44,8 +46,8 @@ final class WopiRequestRefused extends \Exception {
 	 * A valid token sent for a file it wasn't issued for: an editor bug, or someone trying a
 	 * token on other files. Answered like a missing file.
 	 */
-	public static function anotherFilesToken(string $reason): self {
-		return new self($reason, Http::STATUS_NOT_FOUND, LogLevel::WARNING);
+	public static function anotherFilesToken(string $reason, int $tokenFileId): self {
+		return new self($reason, Http::STATUS_NOT_FOUND, LogLevel::WARNING, null, $tokenFileId);
 	}
 
 	/** The request needs a right this session doesn't have. */

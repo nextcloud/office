@@ -260,8 +260,8 @@ class WopiController extends Controller {
 				// editor sent, so an empty body can't be told from a lost one, even for a document that is still
 				// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
 				if ($declared === null && $received === 0) {
-					// Behind a front end that drops the length, every save lands here: once in five minutes as a warning.
-					$this->logThrottle->allows('wopi-putfile-empty-without-length', 300)
+					// Behind a front end that drops the length, every save lands here: once per file in five minutes as a warning.
+					$this->logThrottle->allows('wopi-putfile-empty-without-length-' . $fileId, 300)
 						? $this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId])
 						: $this->logger->debug('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
 					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);

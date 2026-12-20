@@ -393,7 +393,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		return [
 			// Every autosave of every open editor during a storage outage.
 			'storage unavailable' => [WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')), LogLevel::DEBUG],
-			'token for another file' => [WopiRequestRefused::anotherFilesToken('Token is for another file'), LogLevel::DEBUG],
+			'token for another file' => [WopiRequestRefused::anotherFilesToken('Token is for another file', 82), LogLevel::DEBUG],
 			// An unexpected failure is logged each time.
 			'unexpected failure' => [WopiRequestRefused::failed(new \RuntimeException('storage exploded')), LogLevel::ERROR],
 		];
@@ -414,6 +414,44 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->gate->afterException($this->controller(), 'checkFileInfo', $refusal);
 
 		$this->assertSame([$refusal->level, $repeatedAt], $levels);
+	}
+
+	/**
+	 * The throttle holds a warning per status and file: a second storage going offline, or a token tried
+	 * on one file after another, is still a warning.
+	 */
+	public function testAWarningForAnotherFileOrStatusIsNotHeldBack(): void {
+		$levels = [];
+		$this->logger->method('log')->willReturnCallback(static function (string $level) use (&$levels): void {
+			$levels[] = $level;
+		});
+		$refuse = function (string $fileId, WopiRequestRefused $refusal): void {
+			$this->params['fileId'] = $fileId;
+			$this->gate->afterException($this->controller(), 'checkFileInfo', $refusal);
+		};
+
+		$refuse('82', WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')));
+		$refuse('83', WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')));
+		$refuse('84', WopiRequestRefused::anotherFilesToken('Token is for another file', 82));
+		$refuse('84', WopiRequestRefused::anotherFilesToken('Token is for another file', 85));
+
+		$this->assertSame([LogLevel::WARNING, LogLevel::WARNING, LogLevel::WARNING, LogLevel::WARNING], $levels);
+	}
+
+	/** The file a caller names is theirs to choose: one token tried on file after file is one warning, not one each. */
+	public function testATokenTriedOnFileAfterFileIsOneWarning(): void {
+		$levels = [];
+		$this->logger->method('log')->willReturnCallback(static function (string $level) use (&$levels): void {
+			$levels[] = $level;
+		});
+		$this->token();
+
+		foreach (['83', '84', '85'] as $fileId) {
+			$this->params['fileId'] = $fileId;
+			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+		}
+
+		$this->assertSame([LogLevel::WARNING, LogLevel::DEBUG, LogLevel::DEBUG], $levels);
 	}
 
 	/** The route's fileId is the caller's text until it is cast: a refusal logs only the number. */
@@ -635,7 +673,11 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testRefusalsAreOnlyEverTheTableStatuses(): void {
 		$statuses = [];
-		foreach (['unauthorized', 'notFound', 'anotherFilesToken', 'forbidden', 'notImplemented'] as $factory) {
+		foreach (['unauthorized', 'notFound'] as $factory) {
+			$statuses[] = WopiRequestRefused::$factory('reason')->status;
+		}
+		$statuses[] = WopiRequestRefused::anotherFilesToken('reason', 82)->status;
+		foreach (['forbidden', 'notImplemented'] as $factory) {
 			$statuses[] = WopiRequestRefused::$factory('reason')->status;
 		}
 		$statuses[] = WopiRequestRefused::unavailable('reason', new \RuntimeException())->status;

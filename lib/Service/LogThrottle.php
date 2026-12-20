@@ -23,12 +23,15 @@ final class LogThrottle {
 	}
 
 	public function allows(string $key, int $periodSeconds): bool {
-		$cache = $this->cacheFactory->createLocal('office-log-throttle');
-		if ($cache->get($key) !== null) {
-			return false;
+		try {
+			$cache = $this->cacheFactory->createLocal('office-log-throttle');
+			if ($cache->get($key) !== null) {
+				return false;
+			}
+			$cache->set($key, true, $periodSeconds);
+		} catch (\Exception) {
+			// A failing cache lets the line through rather than losing it or the answer it belongs to.
 		}
-
-		$cache->set($key, true, $periodSeconds);
 		return true;
 	}
 }
