@@ -206,6 +206,9 @@ class WopiController extends Controller {
 				$freespace = $file->getStorage()->free_space($file->getInternalPath());
 				$header = $this->request->getHeader('Content-Length');
 				$declared = $header === '' ? null : (int)$header;
+				if ($declared !== null && $declared < 0) {
+					return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
+				}
 				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
 				$room = $freespace !== false && $freespace >= 0 ? (int)$freespace : null;
 				if ($declared !== null && $room !== null && $declared > $room) {
@@ -317,7 +320,7 @@ class WopiController extends Controller {
 			throw new \RuntimeException('Could not create a temporary file for the PutFile body');
 		}
 		// A write that stops short, as on a full disk, makes the copy return false.
-		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : $limit + 1);
+		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : min($limit, PHP_INT_MAX - 1) + 1);
 		if ($copied === false || !rewind($body)) {
 			fclose($body);
 			throw new \RuntimeException('Could not read the PutFile request body');

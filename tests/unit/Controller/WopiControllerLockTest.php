@@ -78,6 +78,8 @@ final class WopiControllerLockTest extends TestCase {
 	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
 	private string $heldLock = 'eo-lock';
 	private int $mtime = self::MTIME;
+	/** Whether a body from watchedBody() has been read to its end. */
+	private bool $bodyRead = false;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
 	private array $forbiddenNames = [];
 	/** @var list<string> Every name the controller asked the validator about. */
@@ -366,6 +368,17 @@ final class WopiControllerLockTest extends TestCase {
 		});
 	}
 
+	/**
+	 * A body that records, in $this->bodyRead, that its last byte was read.
+	 *
+	 * @return resource
+	 */
+	private function watchedBody(string $bytes) {
+		return ArrivingBody::open($bytes, function (): void {
+			$this->bodyRead = true;
+		});
+	}
+
 	/** @return resource */
 	private static function body(string $bytes) {
 		$stream = fopen('php://memory', 'w+b');
@@ -543,6 +556,24 @@ final class WopiControllerLockTest extends TestCase {
 			->putFile(82)->getStatus();
 
 		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
+	}
+
+	public function testANegativeContentLengthIsRefusedBeforeTheBodyIsRead(): void {
+		$this->lockedFileForPut(expectWrite: false);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '-5'], fn () => $this->watchedBody(str_repeat('x', 50)))->putFile(82)->getStatus();
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
+	}
+
+	public function testAContentLengthBeyondTheLargestIntegerIsAnIncompleteBody(): void {
+		$this->lockedFileForPut(expectWrite: false);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '99999999999999999999'], fn () => self::body(str_repeat('x', 50)))
+			->putFile(82)->getStatus();
+
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
 	}
 
