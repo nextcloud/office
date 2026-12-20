@@ -699,6 +699,34 @@ final class DiscoveryServiceTest extends TestCase {
 
 	// --- buildEditorUrl() ---
 
+	/** An exception's trace keeps the arguments of each call; logged with it, it must not carry the token. */
+	public function testAFailureBuildingTheEditorUrlKeepsTheTokenOutOfItsTrace(): void {
+		$this->assertSame('', (string)ini_get('zend.exception_ignore_args'), 'traces must keep their arguments for this test to mean anything');
+		$appConfig = $this->createMock(IAppConfig::class);
+		// Thrown from inside the call, so the trace runs through buildEditorUrl().
+		$appConfig->method('getValueString')->willReturnCallback(static fn (): string => throw new \RuntimeException('config read failed'));
+		$service = new DiscoveryService(
+			new EditorServerClient($this->clientService, $appConfig, $this->createMock(LoggerInterface::class)),
+			$this->cacheFactory,
+			$appConfig,
+			$this->logger,
+			$this->createMock(ITimeFactory::class),
+			$this->windowClaims,
+		);
+
+		try {
+			$service->buildEditorUrl('http://eo/hosting/wopi/word/edit?', 'http://nc.local/w', 'the-plain-access-token');
+			$this->fail('expected the config read to fail');
+		} catch (\RuntimeException $e) {
+			$arguments = [];
+			foreach ($e->getTrace() as $frame) {
+				$arguments = [...$arguments, ...array_filter($frame['args'] ?? [], 'is_string')];
+			}
+			$this->assertContains('http://nc.local/w', $arguments, 'the trace keeps the call\'s other arguments');
+			$this->assertNotContains('the-plain-access-token', $arguments);
+		}
+	}
+
 	public function testBuildEditorUrlStripsPlaceholdersAndAppendsWopiSrcAndToken(): void {
 		$this->mockAppConfig([]);
 

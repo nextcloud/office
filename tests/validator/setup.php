@@ -54,4 +54,4 @@ $issued = Server::get(WopiMapper::class)->generateFileToken(
 	serverHost: getenv('OFFICE_TEST_BASE_URL') ?: 'http://localhost',
 );
 
-echo $file->getId() . ' ' . $issued->token . "\n";
+echo $file->getId() . ' ' . $issued->token() . "\n";

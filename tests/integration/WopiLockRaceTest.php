@@ -132,8 +132,8 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1): array {
 		$file = static::$userFolder->getFirstNodeById($fileId);
 		$this->assertInstanceOf(\OCP\Files\File::class, $file);
-		$tokenA = $this->generateToken($file)->token;
-		$tokenB = $this->generateToken($file)->token;
+		$tokenA = $this->generateToken($file)->token();
+		$tokenB = $this->generateToken($file)->token();
 
 		$responseB = null;
 		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB): void {

@@ -43,16 +43,16 @@ final class WopiMapperTest extends TestCase {
 
 		$row = $this->row($issued);
 
-		$this->assertSame(hash('sha256', $issued->token), $row['token_hash']);
+		$this->assertSame(hash('sha256', $issued->token()), $row['token_hash']);
 		foreach ($row as $column => $value) {
-			$this->assertNotSame($issued->token, (string)$value, "column $column holds the access token");
+			$this->assertNotSame($issued->token(), (string)$value, "column $column holds the access token");
 		}
 	}
 
 	public function testTheTokenFindsItsSession(): void {
 		$issued = $this->forShareLink();
 
-		$this->assertSame($issued->session->getId(), $this->sessions->getWopiForToken($issued->token)->getId());
+		$this->assertSame($issued->session->getId(), $this->sessions->getWopiForToken($issued->token())->getId());
 	}
 
 	public function testTheStoredHashIsNotAToken(): void {
@@ -91,11 +91,11 @@ final class WopiMapperTest extends TestCase {
 	#[DataProvider('principalsThatContradictTheRow')]
 	public function testASessionThatContradictsItsPrincipalIsUnknown(bool $throughLink, ?string $principal): void {
 		$issued = $throughLink ? $this->forShareLink() : $this->forUser(Rights::all());
-		$this->sessions->getWopiForToken($issued->token);
+		$this->sessions->getWopiForToken($issued->token());
 		$this->setPrincipal($issued, $principal);
 
 		$this->expectException(UnknownTokenException::class);
-		$this->sessions->getWopiForToken($issued->token);
+		$this->sessions->getWopiForToken($issued->token());
 	}
 
 	private function forUser(Rights $ceiling): IssuedToken {

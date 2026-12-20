@@ -183,7 +183,7 @@ final class ShareController extends Controller {
 			['fileId' => $file->getId()],
 		);
 
-		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token, $this->launchSettings->forCurrentRequest());
+		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token(), $this->launchSettings->forCurrentRequest());
 
 		try {
 			$policy = EditorPagePolicy::forEditorUrl($editorUrl);

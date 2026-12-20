@@ -85,7 +85,7 @@ final class EditorController extends Controller {
 				['fileId' => $fileId]
 			);
 
-			$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token, $this->launchSettings->forCurrentRequest());
+			$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token(), $this->launchSettings->forCurrentRequest());
 			$policy = EditorPagePolicy::forEditorUrl($editorUrl);
 
 		} catch (NotFoundException|NotPermittedException $e) {

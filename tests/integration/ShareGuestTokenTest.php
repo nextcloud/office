@@ -210,7 +210,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			sharePassword: $share->getPassword(),
 		);
 
-		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token));
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());
 		$body = json_decode((string)$response->getBody(), true);
@@ -248,7 +248,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			sharePassword: $share->getPassword(),
 		);
 
-		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token));
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());
 		$body = json_decode((string)$response->getBody(), true);
@@ -275,15 +275,15 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			hideDownload: false,
 			sharePassword: $share->getPassword(),
 		);
-		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
+		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 
 		Server::get(IManager::class)->deleteShare($share);
 
 		// The token goes with the share, though it was still within its TTL: the gate no longer
 		// knows it (401). A token that outlived its share would get 404 instead.
-		$this->assertSame(401, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
+		$this->assertSame(401, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 		$this->expectException(UnknownTokenException::class);
-		Server::get(WopiMapper::class)->getWopiForToken($issued->token);
+		Server::get(WopiMapper::class)->getWopiForToken($issued->token());
 	}
 
 	/**
@@ -304,13 +304,13 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			hideDownload: false,
 			sharePassword: $share->getPassword(),
 		);
-		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
+		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->delete('share')->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$share->getId(), IQueryBuilder::PARAM_INT)));
 		$this->assertSame(1, $qb->executeStatement());
 
-		$this->assertSame(WopiMapper::hash($issued->token), Server::get(WopiMapper::class)->getWopiForToken($issued->token)->getTokenHash(), 'the token is still there');
-		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
+		$this->assertSame(WopiMapper::hash($issued->token()), Server::get(WopiMapper::class)->getWopiForToken($issued->token())->getTokenHash(), 'the token is still there');
+		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 	}
 }
