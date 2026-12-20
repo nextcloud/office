@@ -80,6 +80,8 @@ final class WopiControllerLockTest extends TestCase {
 	private ?\Throwable $createThrows = null;
 	private ?\Throwable $writeThrows = null;
 	private ?\Throwable $deleteThrows = null;
+	/** @var list<string> Names nodeExists() reports that are gone by the time get() asks. */
+	private array $vanishing = [];
 	/** @var list<string> What happened to the folder and the new files, in order. */
 	private array $events = [];
 	private ?\Throwable $freeNameThrows = null;
@@ -1593,7 +1595,7 @@ final class WopiControllerLockTest extends TestCase {
 		$storage->method('free_space')->willReturn($freeSpace);
 		$folder->method('getStorage')->willReturn($storage);
 		$taken = fn (string $name): bool => in_array($name, $existing, true) || array_key_exists($name, $this->created);
-		$folder->method('nodeExists')->willReturnCallback($taken);
+		$folder->method('nodeExists')->willReturnCallback(fn (string $name): bool => $taken($name) || in_array($name, $this->vanishing, true));
 		// A name that is taken is a file of its own: 900, 901, … in the order of $existing.
 		$folder->method('get')->willReturnCallback(function (string $name) use ($existing): File {
 			$index = array_search($name, $existing, true);
@@ -1967,6 +1969,17 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame(['Copy.docx' => ''], $this->created);
+	}
+
+	/** A target removed between being found and being looked up is free, not a failure. */
+	public function testAnExactTargetThatGoesAwayWhileItIsCheckedIsCreated(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+		$this->vanishing = ['Gone.docx'];
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-RelativeTarget' => 'Gone.docx'])->getStatus());
+		$this->assertSame(['Gone.docx' => 'converted bytes'], $this->created);
 	}
 
 	/** A copy whose content can't be written is taken away again, not left empty under the name. */

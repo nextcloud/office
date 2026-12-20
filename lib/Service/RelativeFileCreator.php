@@ -17,6 +17,7 @@ use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
+use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IURLGenerator;
@@ -84,8 +85,9 @@ final class RelativeFileCreator {
 		$key = 'office/put-relative/' . $folder->getId();
 		$this->acquire($key);
 		try {
-			if ($exactName && $folder->nodeExists($name)) {
-				throw new RelativeTargetExistsException($folder->get($name)->getId());
+			$taken = $exactName ? $this->nodeAt($folder, $name) : null;
+			if ($taken !== null) {
+				throw new RelativeTargetExistsException($taken->getId());
 			}
 			$target = $exactName ? $name : $this->freeName($folder, $name);
 			$file = $folder->newFile($target);
@@ -104,6 +106,15 @@ final class RelativeFileCreator {
 			throw $e;
 		}
 		return $file;
+	}
+
+	/** The node named $name in $folder, or null: one lookup, so nothing removes it between two. */
+	private function nodeAt(Folder $folder, string $name): ?Node {
+		try {
+			return $folder->get($name);
+		} catch (NotFoundException) {
+			return null;
+		}
 	}
 
 	/**
