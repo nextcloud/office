@@ -487,9 +487,8 @@ class WopiController extends Controller {
 		if (($suggested === '') === ($exact === '')) {
 			return new JSONResponse(['message' => 'Send one of X-WOPI-SuggestedTarget and X-WOPI-RelativeTarget'], Http::STATUS_BAD_REQUEST);
 		}
-		if ($exact !== '' && strcasecmp($this->request->getHeader('X-WOPI-OverwriteRelativeTarget'), 'true') === 0) {
-			return new JSONResponse(['message' => 'Overwriting a file is not supported'], Http::STATUS_NOT_IMPLEMENTED);
-		}
+		// Overwriting isn't supported; asking for it matters only when the exact target exists.
+		$overwrite = $exact !== '' && strcasecmp($this->request->getHeader('X-WOPI-OverwriteRelativeTarget'), 'true') === 0;
 
 		// An empty name, a path separator or '..' is refused, not rewritten into something else.
 		$name = $exact !== '' ? WopiFileName::decode($exact) : WopiFileName::suggested($suggested, $source->getName());
@@ -512,6 +511,9 @@ class WopiController extends Controller {
 
 			return new JSONResponse($this->relativeFiles->describe($copy, $creator));
 		} catch (RelativeTargetExistsException) {
+			if ($overwrite) {
+				return new JSONResponse(['message' => 'Overwriting a file is not supported'], Http::STATUS_NOT_IMPLEMENTED);
+			}
 			return new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
 		} catch (RelativeTargetNotAllowedException) {
 			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);

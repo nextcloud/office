@@ -1803,6 +1803,18 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([], $this->created);
 	}
 
+	/** Overwriting is refused only where there is something to overwrite. */
+	public function testAnExactTargetToOverwriteThatDoesNotExistIsCreated(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$response = $this->putRelative(['X-WOPI-RelativeTarget' => 'Fresh.docx', 'X-WOPI-OverwriteRelativeTarget' => 'true']);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['Fresh.docx'], array_keys($this->created));
+	}
+
 	public function testAnExactTargetIsUsedAsGiven(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
