@@ -46,6 +46,7 @@ use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
 use OCP\Files\ReservedWordException;
+use OCP\Files\Storage\ISharedStorage;
 use OCP\Files\Storage\IStorage;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
@@ -59,6 +60,7 @@ use OCP\IUserSession;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
 use OCP\Share\IManager as IShareManager;
+use OCP\Share\IShare;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -1623,10 +1625,10 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/** The session's document, report.docx, in $folder; it must never be written. */
-	private function sourceIn(Folder $folder, bool $updateable = true, string $name = 'report.docx'): File&MockObject {
+	private function sourceIn(Folder $folder, bool $updateable = true, string $name = 'report.docx', ?IStorage $storage = null): File&MockObject {
 		$file = $this->createMock(File::class);
 		$file->method('getParent')->willReturn($folder);
-		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
+		$file->method('getStorage')->willReturn($storage ?? $this->createMock(IStorage::class));
 		$file->method('getName')->willReturn($name);
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
 		$file->method('isReadable')->willReturn(true);
@@ -1644,6 +1646,34 @@ final class WopiControllerLockTest extends TestCase {
 
 	private function copiesGetATokenOfTheirOwn(): void {
 		$this->tokenIssuer->method('forCopy')->willReturnCallback(fn (Wopi $creator, File $copy): IssuedToken => new IssuedToken($this->wopi(['fileid' => $copy->getId()]), 'copy-token-' . $copy->getId()));
+	}
+
+	/** As PutFile: the right is checked again once the body is in, before anything is created. */
+	public function testASaveAsWhoseShareStopsDownloadsWhileTheBodyIsCopiedCreatesNothing(): void {
+		$downloadable = true;
+		$share = $this->createMock(IShare::class);
+		$share->method('canSeeContent')->willReturn(true);
+		$share->method('canDownload')->willReturnCallback(static function () use (&$downloadable): bool {
+			return $downloadable;
+		});
+		$storage = $this->createMock(ISharedStorage::class);
+		$storage->method('instanceOfStorage')->willReturnCallback(static fn (string $class): bool => $class === ISharedStorage::class);
+		$storage->method('getShare')->willReturn($share);
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']), storage: $storage);
+		$this->copiesGetATokenOfTheirOwn();
+
+		// Outside the arrow function, which would capture $downloadable by value.
+		$stopDownloads = function () use (&$downloadable): void {
+			$downloadable = false;
+		};
+		$response = $this->controllerReading(
+			['X-WOPI-Override' => 'PUT_RELATIVE', 'X-WOPI-SuggestedTarget' => 'Copy.docx', 'Content-Length' => '11'],
+			fn () => ArrivingBody::open('new content', $stopDownloads),
+		)->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $response->getStatus());
+		$this->assertSame([], $this->created);
 	}
 
 	/** Save As twice under one name: two files, the document itself untouched. */

@@ -450,6 +450,18 @@ class WopiController extends Controller {
 	}
 
 	/**
+	 * As fileStillWritable, for a Save As: the right can be lost while the body arrives.
+	 *
+	 * @throws WopiRequestRefused
+	 */
+	private function stillMaySaveACopy(): void {
+		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::WriteRelative));
+		if (!$access->rights->has(WopiRight::WriteRelative)) {
+			throw WopiRequestRefused::notImplemented('The session lost the right to save a copy while it was uploaded');
+		}
+	}
+
+	/**
 	 * WOPI lock operations — all arrive as POST wopi/files/{fileId} with
 	 * an X-WOPI-Override header selecting the operation.
 	 */
@@ -504,12 +516,16 @@ class WopiController extends Controller {
 				return $spooled;
 			}
 			try {
+				$this->stillMaySaveACopy();
 				$copy = $this->relativeFiles->create($folder, $name, $exact !== '', $spooled->stream);
 			} finally {
 				$spooled->discard();
 			}
 
 			return new JSONResponse($this->relativeFiles->describe($copy, $creator));
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
 		} catch (RelativeTargetExistsException $e) {
 			if ($overwrite) {
 				return new JSONResponse(['message' => 'Overwriting a file is not supported'], Http::STATUS_NOT_IMPLEMENTED);
