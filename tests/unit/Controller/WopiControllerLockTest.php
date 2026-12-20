@@ -1347,6 +1347,45 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['Renamed.docx'], $this->validatedNames);
 	}
 
+	/**
+	 * Euro-Office cuts a requested name to FileNameMaxLength in UTF-16 code units, while a name
+	 * takes 250 bytes, so the host cuts what is left over, on a character boundary.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function namesOverTheByteBudget(): array {
+		return [
+			'one byte each' => [str_repeat('a', 300), str_repeat('a', 245)],
+			'two bytes each' => [str_repeat('ж', 245), str_repeat('ж', 122)],
+			'three bytes each' => [str_repeat('日', 245), str_repeat('日', 81)],
+			'four bytes each' => [str_repeat('😀', 122), str_repeat('😀', 61)],
+			'a character across the boundary' => ['a' . str_repeat('ж', 200), 'a' . str_repeat('ж', 122)],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('namesOverTheByteBudget')]
+	public function testRenameFileCutsANameToTheBytesANameTakesOnACharacterBoundary(string $requested, string $kept): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$file = $this->fileForRename('Original.docx');
+		$file->expects($this->once())->method('move')->with('/admin/files/' . $kept . '.docx')->willReturn($this->fileForRename($kept . '.docx'));
+		$parent = $this->createMock(Folder::class);
+		$parent->method('isCreatable')->willReturn(true);
+		$parent->method('get')->willThrowException(new NotFoundException());
+		$parent->method('getPath')->willReturn('/admin/files');
+		$file->method('getParent')->willReturn($parent);
+		$this->mockFileLookup($file);
+
+		$response = $this->controller([
+			'X-WOPI-Override' => 'RENAME_FILE',
+			'X-WOPI-RequestedName' => mb_convert_encoding($requested, 'UTF-7', 'UTF-8'),
+		])->executeOperation(82, 'tok123');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame([$kept . '.docx'], $this->validatedNames);
+		$this->assertSame($kept . '.docx', $response->getData()['Name']);
+	}
+
 	public function testRenameFileRejectsANameTheAdminForbids(): void {
 		$this->forbiddenNames = ['Secret.docx'];
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());

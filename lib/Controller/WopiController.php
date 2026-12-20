@@ -458,9 +458,8 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * The longest name a rename can ask for: RenameFile keeps the extension, and Nextcloud takes
-	 * file names up to 250 bytes. An editor counting characters can still ask for more bytes than
-	 * that; the rename then refuses the name.
+	 * The longest name a rename can ask for, in bytes: RenameFile keeps the extension, and
+	 * Nextcloud takes file names up to 250 bytes.
 	 */
 	private static function nameMaxLength(string $currentName): int {
 		$extension = pathinfo($currentName, PATHINFO_EXTENSION);
@@ -478,6 +477,10 @@ class WopiController extends Controller {
 		$isUtf7 = mb_check_encoding($requestedName, 'UTF-7');
 		$newBaseName = (string)mb_convert_encoding($requestedName, 'UTF-8', 'UTF-7');
 
+		// Euro-Office cuts a name to FileNameMaxLength in UTF-16 code units, which in UTF-8 can be
+		// up to three times as many bytes. Keep the longest start that fits, on a character
+		// boundary, and answer with the name that was kept.
+		$newBaseName = mb_strcut($newBaseName, 0, max(0, self::nameMaxLength($file->getName())), 'UTF-8');
 		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
 		if (!$isUtf7 || !$this->isAllowedName($newBaseName, $newName)) {

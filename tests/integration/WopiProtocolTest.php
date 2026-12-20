@@ -306,7 +306,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 		}
 	}
 
-	public function testCheckFileInfoAdvertisesExactlyTheLongestNameARenameTakes(): void {
+	public function testCheckFileInfoAdvertisesALengthARenameOfThatManyAsciiCharactersKeepsWhole(): void {
 		$file = $this->createTestFile('name-limit.docx');
 		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->getToken());
 		$maxLength = json_decode((string)static::$http->get($filesUrl)->getBody(), true)['FileNameMaxLength'] ?? null;
@@ -314,17 +314,43 @@ class WopiProtocolTest extends IntegrationTestCase {
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'length-lock']]);
 
 		$atTheLimit = $this->renameTo($filesUrl, str_repeat('a', $maxLength), 'length-lock');
-		$overTheLimit = $this->renameTo($filesUrl, str_repeat('b', $maxLength + 1), 'length-lock');
 
 		$this->assertSame(200, $atTheLimit->getStatusCode());
 		$this->assertSame(str_repeat('a', $maxLength) . '.docx', json_decode((string)$atTheLimit->getBody(), true)['Name']);
-		$this->assertSame(400, $overTheLimit->getStatusCode());
-		$this->assertNotSame('', $overTheLimit->getHeaderLine('X-WOPI-InvalidFileNameError'));
+	}
+
+	/**
+	 * What Euro-Office sends: at most FileNameMaxLength UTF-16 code units, which in UTF-8 can be
+	 * up to three times as many bytes.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function namesOverTheByteBudget(): array {
+		return [
+			'one byte each, one too many' => [str_repeat('b', 246), str_repeat('b', 245)],
+			'two bytes each' => [str_repeat('ж', 245), str_repeat('ж', 122)],
+			'three bytes each' => [str_repeat('日', 245), str_repeat('日', 81)],
+			'four bytes each' => [str_repeat('😀', 122), str_repeat('😀', 61)],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('namesOverTheByteBudget')]
+	public function testRenameFileKeepsAsMuchOfALongNameAsNextcloudTakes(string $requested, string $kept): void {
+		$file = $this->createTestFile('name-budget.docx');
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->getToken());
+		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'budget-lock']]);
+
+		$response = $this->renameTo($filesUrl, $requested, 'budget-lock');
+
+		$this->assertSame(200, $response->getStatusCode(), $response->getHeaderLine('X-WOPI-InvalidFileNameError'));
+		$this->assertSame($kept . '.docx', json_decode((string)$response->getBody(), true)['Name']);
+		$this->assertSame($kept . '.docx', static::$userFolder->getById($file->getId())[0]->getName());
 	}
 
 	private function renameTo(string $filesUrl, string $name, string $lockId): \Psr\Http\Message\ResponseInterface {
 		return static::$http->post($filesUrl, [
-			'headers' => ['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => $name, 'X-WOPI-Lock' => $lockId],
+			// X-WOPI-RequestedName is UTF-7, as Euro-Office sends it.
+			'headers' => ['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => mb_convert_encoding($name, 'UTF-7', 'UTF-8'), 'X-WOPI-Lock' => $lockId],
 		]);
 	}
 }
