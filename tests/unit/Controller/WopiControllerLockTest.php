@@ -23,6 +23,7 @@ use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\ArrivingBody;
+use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCP\AppFramework\Http;
 use OCP\Constants;
@@ -500,6 +501,26 @@ final class WopiControllerLockTest extends TestCase {
 
 		// The gated controller takes the route's fileId from the first argument; getFile() itself has none.
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->controller($headers)->getFile(82)->getStatus());
+	}
+
+	/** A full temporary directory is named as such, not blamed on the editor's request. */
+	public function testAFullTemporaryDirectoryLeavesTheDocumentAloneAndSaysSo(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$tempManager = $this->createMock(ITempManager::class);
+		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
+		$this->logger->expects($this->once())->method('error')->with($this->stringContains('temporary file'));
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager) extends WopiController {
+			#[\Override]
+			protected function openRequestBody() {
+				$body = fopen('php://memory', 'w+b');
+				assert(is_resource($body));
+				fwrite($body, 'new content');
+				rewind($body);
+				return $body;
+			}
+		});
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
 	}
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {

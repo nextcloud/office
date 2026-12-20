@@ -360,7 +360,7 @@ class WopiController extends Controller {
 		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : min($limit, PHP_INT_MAX - 1) + 1);
 		if ($copied === false || !rewind($body)) {
 			fclose($body);
-			throw new \RuntimeException('Could not read the PutFile request body');
+			throw new \RuntimeException('Could not copy the PutFile body to a temporary file; is the temporary directory full?');
 		}
 		return [$body, $copied];
 	}
