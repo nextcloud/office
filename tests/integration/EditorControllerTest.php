@@ -12,6 +12,9 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCP\IConfig;
+use OCP\Server;
+
 class EditorControllerTest extends IntegrationTestCase {
 	public function testOpenReturns401WithoutAuth(): void {
 		$response = static::$http->get('/index.php/apps/office/open?fileId=1');
@@ -36,7 +39,9 @@ class EditorControllerTest extends IntegrationTestCase {
 
 		$this->assertSame(200, $response->getStatusCode());
 		$editorUrl = $this->editorUrlFrom($response);
-		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?wopisrc=', $editorUrl);
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?', $editorUrl);
+		parse_str((string)parse_url($editorUrl, PHP_URL_QUERY), $query);
+		$this->assertArrayHasKey('wopisrc', $query);
 		$this->assertStringContainsString(static::$editor->url, $response->getHeaderLine('Content-Security-Policy'));
 
 		$checkFileInfo = $this->checkFileInfoFromEditorUrl($editorUrl);
@@ -54,5 +59,31 @@ class EditorControllerTest extends IntegrationTestCase {
 		]);
 
 		$this->assertSame(415, $response->getStatusCode());
+	}
+
+	public function testOpenStartsTheEditorInTheUsersLanguageRegionAndTheme(): void {
+		$config = Server::get(IConfig::class);
+		$config->setUserValue(static::TEST_USER, 'core', 'lang', 'de');
+		$config->setUserValue(static::TEST_USER, 'core', 'locale', 'de_AT');
+		$config->setUserValue(static::TEST_USER, 'theming', 'enabled-themes', '["dark"]');
+		try {
+			$file = $this->createTestFile('editor-language.docx');
+
+			$response = static::$http->get('/index.php/apps/office/open?fileId=' . $file->getId(), [
+				'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+			]);
+
+			$this->assertSame(200, $response->getStatusCode());
+			parse_str((string)parse_url($this->editorUrlFrom($response), PHP_URL_QUERY), $query);
+			$this->assertSame('de', $query['ui'] ?? null);
+			$this->assertSame('de-AT', $query['rs'] ?? null);
+			$this->assertSame('2', $query['thm'] ?? null);
+			$this->assertArrayNotHasKey('dchat', $query, 'placeholders without a value are dropped');
+			$this->assertArrayNotHasKey('embed', $query, 'placeholders without a value are dropped');
+		} finally {
+			$config->deleteUserValue(static::TEST_USER, 'core', 'lang');
+			$config->deleteUserValue(static::TEST_USER, 'core', 'locale');
+			$config->deleteUserValue(static::TEST_USER, 'theming', 'enabled-themes');
+		}
 	}
 }

@@ -13,22 +13,27 @@ use OCA\Office\Controller\ShareController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\TokenManager;
+use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
+use OCP\Config\IUserConfig;
 use OCP\Constants;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
+use OCP\IConfig;
 use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserSession;
+use OCP\L10N\IFactory;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -90,6 +95,7 @@ final class ShareControllerTest extends TestCase {
 			$this->userSession,
 			$this->tokenManager,
 			$this->discoveryService,
+			new EditorLaunchSettingsResolver($this->createMock(IFactory::class), $this->createMock(IUserSession::class), $this->createMock(IUserConfig::class), $this->createMock(IConfig::class), $this->createMock(IAppManager::class)),
 			$urlGenerator,
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),

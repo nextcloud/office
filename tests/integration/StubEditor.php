@@ -157,7 +157,8 @@ final class StubEditor {
 		}
 		$modulus = base64_encode($details['rsa']['n']);
 		$exponent = base64_encode($details['rsa']['e']);
-		$urlsrc = htmlspecialchars($url . '/hosting/wopi/word/edit?<wopisrc=WOPI_SOURCE&>', ENT_XML1);
+		// The placeholders Euro-Office's urlsrc carries.
+		$urlsrc = htmlspecialchars($url . '/hosting/wopi/word/edit?<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', ENT_XML1);
 
 		return <<<XML
 			<?xml version="1.0" encoding="utf-8"?>

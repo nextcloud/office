@@ -81,6 +81,22 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$this->assertTrue($body['UserCanWrite']);
 	}
 
+	public function testOpenShareStartsTheEditorInTheGuestsBrowserLanguage(): void {
+		$file = $this->createTestFile('share-language.docx');
+		$share = $this->createLinkShare($file, Constants::PERMISSION_READ);
+
+		$response = static::$http->get('/index.php/apps/office/open/share/' . $share->getToken() . '?guestName=Probe', [
+			'allow_redirects' => false,
+			'headers' => ['Accept-Language' => 'fr'],
+		]);
+
+		$this->assertSame(200, $response->getStatusCode());
+		parse_str((string)parse_url($this->editorUrlFrom($response), PHP_URL_QUERY), $query);
+		$this->assertSame('fr', $query['ui'] ?? null);
+		$this->assertSame('fr', $query['rs'] ?? null, 'the locale of the language in use, not en_US');
+		$this->assertArrayNotHasKey('thm', $query, 'a guest has no theme of their own');
+	}
+
 	public function testOpenShareLetsLoggedInUserWithoutOwnAccessThroughTheLink(): void {
 		$file = $this->createTestFile('share-authenticated-visit.docx');
 		$share = $this->createLinkShare($file, Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE);

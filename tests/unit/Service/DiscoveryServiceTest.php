@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\WindowClaims;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorLaunchSettings;
 use OCA\Office\Service\EditorServerClient;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -711,6 +712,84 @@ final class DiscoveryServiceTest extends TestCase {
 			'http://eo/hosting/wopi/word/edit?wopisrc=' . urlencode('http://nc.local/index.php/apps/office/wopi/files/82') . '&access_token=tok123',
 			$url,
 		);
+	}
+
+	public function testBuildEditorUrlFillsTheLaunchSettingsIntoThePlaceholdersTheEditorOffers(): void {
+		$this->mockAppConfig([]);
+
+		// Euro-Office's urlsrc.
+		$url = $this->service->buildEditorUrl(
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><fs=FULLSCREEN&><hid=HOST_SESSION_ID&><rec=RECORDING&><sc=SESSION_CONTEXT&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>&',
+			'http://nc.local/index.php/apps/office/wopi/files/82',
+			'tok123',
+			new EditorLaunchSettings('de-DE', 'de-AT', '2'),
+		);
+
+		$this->assertSame(
+			'http://eo/hosting/wopi/word/edit?rs=de-AT&thm=2&ui=de-DE&wopisrc=' . urlencode('http://nc.local/index.php/apps/office/wopi/files/82') . '&access_token=tok123',
+			$url,
+		);
+	}
+
+	public function testBuildEditorUrlDropsThePlaceholdersOfUnknownSettings(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>&',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings('de', null, null),
+		);
+
+		$this->assertSame('http://eo/hosting/wopi/word/edit?ui=de&wopisrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlUrlEncodesTheLaunchSettings(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://eo/edit?<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings('de&x=1', null, null),
+		);
+
+		$this->assertStringStartsWith('http://eo/edit?ui=de%26x%3D1&wopisrc=', $url);
+	}
+
+	public function testBuildEditorUrlAddsNoLaunchSettingsWithoutPlaceholdersForThem(): void {
+		$this->mockAppConfig([]);
+
+		// Collabora's urlsrc has no placeholders.
+		$url = $this->service->buildEditorUrl(
+			'http://code/browser/dist/cool.html?',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings('de-DE', 'de-AT', '2'),
+		);
+
+		$this->assertSame('http://code/browser/dist/cool.html?WOPISrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlStartsTheQueryWhenTheUrlsrcHasNoQuestionMark(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://eo/edit<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings('de', null, null),
+		);
+
+		$this->assertSame('http://eo/edit?ui=de&wopisrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlWithoutAQuestionMarkOrSettings(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl('http://eo/edit<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', 'http://nc.local/w', 'tok');
+
+		$this->assertSame('http://eo/edit?wopisrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
 	}
 
 	public function testBuildEditorUrlNamesWopiSrcAsTheWopiSourcePlaceholderDoes(): void {

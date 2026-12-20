@@ -13,6 +13,7 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\TokenManager;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -48,6 +49,7 @@ final class ShareController extends Controller {
 		private IUserSession $userSession,
 		private TokenManager $tokenManager,
 		private DiscoveryService $discoveryService,
+		private EditorLaunchSettingsResolver $launchSettings,
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
 		private IInitialState $initialState,
@@ -184,7 +186,7 @@ final class ShareController extends Controller {
 			['fileId' => $file->getId()],
 		);
 
-		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $wopi->getToken());
+		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $wopi->getToken(), $this->launchSettings->forCurrentRequest());
 
 		try {
 			$policy = EditorPagePolicy::forEditorUrl($editorUrl);
