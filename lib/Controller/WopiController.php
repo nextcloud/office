@@ -12,6 +12,7 @@ namespace OCA\Office\Controller;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\WopiRequestRefused;
+use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\LogThrottle;
@@ -250,62 +251,13 @@ class WopiController extends Controller {
 			return $refusal;
 		}
 
-		$content = $this->openRequestBody();
-		if ($content === false) {
-			// putContent(false) would store an empty file in place of the document.
-			$this->logger->error('Could not read the PutFile request body for file {fileId}', ['fileId' => $fileId]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
-
-		$spoolPath = null;
 		try {
-			try {
-				$freespace = $file->getStorage()->free_space($file->getInternalPath());
-				$header = $this->request->getHeader('Content-Length');
-				// Digits only: cast to an integer, 'abc' would read as a declared empty save.
-				if ($header !== '' && !ctype_digit($header)) {
-					return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
-				}
-				$declared = $header === '' ? null : (int)$header;
-				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
-				// A float beyond the largest integer would cast to garbage: treat it as unlimited.
-				$room = $freespace !== false && $freespace >= 0 && $freespace < PHP_INT_MAX ? (int)$freespace : null;
-				if ($declared !== null && $room !== null && $declared > $room) {
-					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
-				}
-
-				// The body is copied to a temporary file and written only once it is complete, as DAV
-				// does with its part files: a body cut short or too large never reaches the document.
-				// The copy costs one temporary file the size of the body on every save.
-				$spoolPath = $this->tempManager->getTemporaryFile();
-				[$body, $received] = $this->spool($content, $spoolPath, $declared ?? $room);
-			} finally {
-				fclose($content);
+			$spooled = $this->receiveBody('PutFile', $fileId, $file->getStorage()->free_space($file->getInternalPath()));
+			if ($spooled instanceof JSONResponse) {
+				return $spooled;
 			}
 
 			try {
-				// A body cut short (the editor gave up, the connection dropped) would replace the
-				// document with a broken one.
-				if ($declared !== null && $received !== $declared) {
-					$this->logger->warning('PutFile body for file {fileId} has {received} bytes, not the {declared} it declared', [
-						'fileId' => $fileId, 'received' => $received, 'declared' => $declared,
-					]);
-					return new JSONResponse(['message' => 'Incomplete request body'], Http::STATUS_BAD_REQUEST);
-				}
-				if ($declared === null && $room !== null && $received > $room) {
-					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
-				}
-				// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
-				// editor sent, so an empty body can't be told from a lost one, even for a document that is still
-				// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
-				if ($declared === null && $received === 0) {
-					// Behind a front end that drops the length, every save lands here: once per file in five minutes as a warning.
-					$this->logThrottle->allows('wopi-putfile-empty-without-length-' . $fileId, 300)
-						? $this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId])
-						: $this->logger->debug('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
-					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
-				}
-
 				// Everything that decides whether this save may land is checked again just before the
 				// write: another session can lock or change the file, or the right to write can go,
 				// while the body is copied. Where PHP streams the body to the script (one larger than
@@ -337,15 +289,12 @@ class WopiController extends Controller {
 					]);
 				}
 
+				$body = $spooled->stream;
 				$this->writeWithLock($file, static function () use ($file, $body): void {
 					$file->putContent($body);
 				});
 			} finally {
-				// putContent() may close the stream internally; guard to avoid a warning.
-				/** @psalm-suppress RedundantConditionGivenDocblockType psalm can't see putContent() closing it */
-				if (is_resource($body)) {
-					fclose($body);
-				}
+				$spooled->discard();
 			}
 		} catch (WopiRequestRefused $e) {
 			// The gate answers it, from its status table.
@@ -358,15 +307,86 @@ class WopiController extends Controller {
 		} catch (\Throwable $e) {
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		} finally {
-			if (is_string($spoolPath)) {
-				@unlink($spoolPath);
-			}
 		}
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
 		$response->addHeader('X-WOPI-ItemVersion', (string)$file->getMTime());
 		return $response;
+	}
+
+	/**
+	 * The request body, copied to a temporary file once it has arrived whole and fits $freeSpace, or the
+	 * answer refusing it. The caller discards the copy.
+	 *
+	 * @param string $operation the WOPI operation, for messages
+	 * @param int|float|false $freeSpace what free_space() answered for where the body will be written
+	 * @throws \RuntimeException if the temporary copy can't be made
+	 */
+	private function receiveBody(string $operation, int $fileId, int|float|false $freeSpace): SpooledBody|JSONResponse {
+		$content = $this->openRequestBody();
+		if ($content === false) {
+			// putContent(false) would store an empty file in place of the document.
+			$this->logger->error('Could not read the {operation} request body for file {fileId}', ['operation' => $operation, 'fileId' => $fileId]);
+			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+
+		$spoolPath = false;
+		try {
+			$header = $this->request->getHeader('Content-Length');
+			// Digits only: cast to an integer, 'abc' would read as a declared empty save.
+			if ($header !== '' && !ctype_digit($header)) {
+				return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
+			}
+			$declared = $header === '' ? null : (int)$header;
+			// free_space() answers a negative number when the space is unknown or unlimited, false on error.
+			// A float beyond the largest integer would cast to garbage: treat it as unlimited.
+			$room = $freeSpace !== false && $freeSpace >= 0 && $freeSpace < PHP_INT_MAX ? (int)$freeSpace : null;
+			if ($declared !== null && $room !== null && $declared > $room) {
+				return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+			}
+
+			// The body is copied to a temporary file and written only once it is complete, as DAV
+			// does with its part files: a body cut short or too large never reaches the document.
+			// The copy costs one temporary file the size of the body on every save.
+			$spoolPath = $this->tempManager->getTemporaryFile();
+			[$body, $received] = $this->spool($operation, $content, $spoolPath, $declared ?? $room);
+			\assert(is_string($spoolPath), 'spool() refuses a temporary file that could not be made');
+		} catch (\Throwable $e) {
+			if (is_string($spoolPath)) {
+				@unlink($spoolPath);
+			}
+			throw $e;
+		} finally {
+			fclose($content);
+		}
+		$spooled = new SpooledBody($body, $spoolPath);
+
+		// A body cut short (the editor gave up, the connection dropped) would replace the
+		// document with a broken one.
+		if ($declared !== null && $received !== $declared) {
+			$spooled->discard();
+			$this->logger->warning('{operation} body for file {fileId} has {received} bytes, not the {declared} it declared', [
+				'operation' => $operation, 'fileId' => $fileId, 'received' => $received, 'declared' => $declared,
+			]);
+			return new JSONResponse(['message' => 'Incomplete request body'], Http::STATUS_BAD_REQUEST);
+		}
+		if ($declared === null && $room !== null && $received > $room) {
+			$spooled->discard();
+			return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+		}
+		// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
+		// editor sent, so an empty body can't be told from a lost one, even for a document that is still
+		// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
+		if ($declared === null && $received === 0) {
+			$spooled->discard();
+			// Behind a front end that drops the length, every save lands here: once per file in five minutes as a warning.
+			$this->logThrottle->allows('wopi-' . strtolower($operation) . '-empty-without-length-' . $fileId, 300)
+				? $this->logger->warning('{operation} for file {fileId} arrived empty without a Content-Length; nothing was written', ['operation' => $operation, 'fileId' => $fileId])
+				: $this->logger->debug('{operation} for file {fileId} arrived empty without a Content-Length; nothing was written', ['operation' => $operation, 'fileId' => $fileId]);
+			return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
+		}
+
+		return $spooled;
 	}
 
 	/**
@@ -397,16 +417,16 @@ class WopiController extends Controller {
 	 * @return array{resource, int}
 	 * @throws \RuntimeException
 	 */
-	private function spool($content, string|false $path, ?int $limit): array {
+	private function spool(string $operation, $content, string|false $path, ?int $limit): array {
 		$body = $path === false ? false : fopen($path, 'w+b');
 		if ($body === false) {
-			throw new \RuntimeException('Could not create a temporary file for the PutFile body');
+			throw new \RuntimeException('Could not create a temporary file for the ' . $operation . ' body');
 		}
 		// A write that stops short, as on a full disk, makes the copy return false.
 		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : min($limit, PHP_INT_MAX - 1) + 1);
 		if ($copied === false || !rewind($body)) {
 			fclose($body);
-			throw new \RuntimeException('Could not copy the PutFile body to a temporary file; is the temporary directory full?');
+			throw new \RuntimeException('Could not copy the ' . $operation . ' body to a temporary file; is the temporary directory full?');
 		}
 		return [$body, $copied];
 	}
