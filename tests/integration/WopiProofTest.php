@@ -30,7 +30,7 @@ class WopiProofTest extends IntegrationTestCase {
 	 */
 	private function tokenForNewFile(string $name): array {
 		$file = $this->createTestFile($name);
-		$token = $this->generateToken($file)->getToken();
+		$token = $this->generateToken($file)->token;
 
 		return [$token, $this->wopiFilesUrl($file->getId(), $token)];
 	}

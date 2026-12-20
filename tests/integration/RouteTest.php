@@ -27,11 +27,11 @@ class RouteTest extends IntegrationTestCase {
 
 	public function testGeneratedRouteIsReachableOverHttp(): void {
 		$file = $this->createTestFile('route-check.docx');
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 		$urlGenerator = Server::get(IURLGenerator::class);
 
 		$path = $urlGenerator->linkToRoute('office.wopi.checkFileInfo', ['fileId' => $file->getId()]);
-		$response = static::$http->get($path . '?access_token=' . urlencode($wopi->getToken()));
+		$response = static::$http->get($path . '?access_token=' . urlencode($issued->token));
 
 		$this->assertSame(200, $response->getStatusCode());
 	}

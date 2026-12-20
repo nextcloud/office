@@ -14,7 +14,7 @@ use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
-use OCA\Office\TokenManager;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -35,7 +35,7 @@ final class EditorController extends Controller {
 		string $appName,
 		IRequest $request,
 		private IRootFolder $rootFolder,
-		private TokenManager $tokenManager,
+		private WopiTokenIssuer $tokenIssuer,
 		private DiscoveryService $discoveryService,
 		private EditorLaunchSettingsResolver $launchSettings,
 		private IURLGenerator $urlGenerator,
@@ -78,14 +78,14 @@ final class EditorController extends Controller {
 				);
 			}
 
-			$wopi = $this->tokenManager->generateToken($fileId);
+			$issued = $this->tokenIssuer->forUser($fileId);
 
 			$wopiSrc = $this->urlGenerator->linkToRouteAbsolute(
 				'office.wopi.checkFileInfo',
 				['fileId' => $fileId]
 			);
 
-			$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $wopi->getToken(), $this->launchSettings->forCurrentRequest());
+			$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token, $this->launchSettings->forCurrentRequest());
 			$policy = EditorPagePolicy::forEditorUrl($editorUrl);
 
 		} catch (NotFoundException|NotPermittedException $e) {
@@ -99,10 +99,10 @@ final class EditorController extends Controller {
 		$this->initialState->provideInitialState('editor', [
 			'editorUrl' => $editorUrl,
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
-			'accessTokenTtl' => $wopi->getExpiry() * 1000,
+			'accessTokenTtl' => $issued->session->getExpiry() * 1000,
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
 			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
-			'postMessageOrigin' => $wopi->getServerHost(),
+			'postMessageOrigin' => $issued->session->getServerHost(),
 			'fileName' => $file->getName(),
 		]);
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');

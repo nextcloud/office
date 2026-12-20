@@ -159,7 +159,7 @@ Browser                  NC (WOPI host)                  Euro-Office (WOPI clien
    |                          |                                   |
    |  GET /apps/office/open   |                                   |
    |------------------------->|                                   |
-   |                          | mint WOPI token (TokenManager)    |
+   |                          | mint WOPI token (WopiTokenIssuer) |
    |                          | build editor URL with wopisrc     |
    |   editor iframe / page   |                                   |
    |<-------------------------|                                   |
@@ -187,7 +187,7 @@ Browser                  NC (WOPI host)                  Euro-Office (WOPI clien
 | `WopiAccessResolver` | Resolves a token to its file and current rights; share-link tokens through the live share |
 | `WopiProofMiddleware` / `WopiProofVerifier` | Require the editor's proof signature when discovery publishes keys |
 | `WopiAllowlistMiddleware` | Optional `wopi_allowlist` of editor addresses for the WOPI endpoints |
-| `TokenManager` | Creates and validates WOPI tokens; manages token TTL and guest vs user access |
+| `WopiTokenIssuer` | Opens WOPI sessions for users and share links: stores the session and hands out its access token once |
 | `DiscoveryService` | Stores the editor's discovery XML (fetched in the background by `RefreshDiscoveryJob`; Files pages never fetch, opening a file fetches once if nothing is stored); resolves MIME → action URL |
 | `ShareController` | Issues guest tokens for public share links |
 | `WopiMapper` / `WopiLockMapper` | Persistence for WOPI tokens and file locks |

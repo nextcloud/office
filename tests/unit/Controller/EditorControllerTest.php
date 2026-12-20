@@ -14,7 +14,8 @@ use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
-use OCA\Office\TokenManager;
+use OCA\Office\Service\IssuedToken;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -50,12 +51,11 @@ final class EditorControllerTest extends TestCase {
 		$rootFolder->method('getUserFolder')->with('alice')->willReturn($userFolder);
 
 		$wopi = new Wopi();
-		$wopi->setToken('tok123');
 		$wopi->setServerHost('http://nc.local/');
 		$wopi->setExpiry(1700036000);
 
-		$tokenManager = $this->createMock(TokenManager::class);
-		$tokenManager->method('generateToken')->with(82)->willReturn($wopi);
+		$tokenIssuer = $this->createMock(WopiTokenIssuer::class);
+		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
 		$urlGenerator->method('linkToRouteAbsolute')->willReturn('http://nc.local/index.php/apps/office/wopi/files/82');
@@ -68,7 +68,7 @@ final class EditorControllerTest extends TestCase {
 			'office',
 			$this->createMock(IRequest::class),
 			$rootFolder,
-			$tokenManager,
+			$tokenIssuer,
 			$this->discoveryService,
 			new EditorLaunchSettingsResolver($this->createMock(IFactory::class), $this->createMock(IUserSession::class), $this->createMock(IUserConfig::class), $this->createMock(IConfig::class), $this->createMock(IAppManager::class)),
 			$urlGenerator,

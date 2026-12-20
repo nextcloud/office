@@ -14,7 +14,8 @@ use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
-use OCA\Office\TokenManager;
+use OCA\Office\Service\IssuedToken;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
@@ -51,7 +52,7 @@ final class ShareControllerTest extends TestCase {
 	private int $permissions = Constants::PERMISSION_READ;
 	private ISession&MockObject $session;
 	private IUserSession&MockObject $userSession;
-	private TokenManager&MockObject $tokenManager;
+	private WopiTokenIssuer&MockObject $tokenIssuer;
 	private DiscoveryService&MockObject $discoveryService;
 	private ShareController $controller;
 
@@ -79,7 +80,7 @@ final class ShareControllerTest extends TestCase {
 
 		$this->session = $this->createMock(ISession::class);
 		$this->userSession = $this->createMock(IUserSession::class);
-		$this->tokenManager = $this->createMock(TokenManager::class);
+		$this->tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
 		$urlGenerator->method('linkToRouteAbsolute')->willReturn('http://nc.local/index.php/apps/office/wopi/files/82');
@@ -95,7 +96,7 @@ final class ShareControllerTest extends TestCase {
 			$shareManager,
 			$this->session,
 			$this->userSession,
-			$this->tokenManager,
+			$this->tokenIssuer,
 			$this->discoveryService,
 			new EditorLaunchSettingsResolver($this->createMock(IFactory::class), $this->createMock(IUserSession::class), $this->createMock(IUserConfig::class), $this->createMock(IConfig::class), $this->createMock(IAppManager::class)),
 			$urlGenerator,
@@ -104,13 +105,12 @@ final class ShareControllerTest extends TestCase {
 		);
 	}
 
-	private function wopi(): Wopi {
+	private function wopi(): IssuedToken {
 		$wopi = new Wopi();
-		$wopi->setToken('tok123');
 		$wopi->setServerHost('http://nc.local/');
 		$wopi->setExpiry(1700036000);
 
-		return $wopi;
+		return new IssuedToken($wopi, 'tok123');
 	}
 
 	private function editorUrlResolves(): void {
@@ -145,7 +145,7 @@ final class ShareControllerTest extends TestCase {
 	}
 
 	public function testSharedEditorPageAllowsTheEditorUrlOrigin(): void {
-		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
 		$this->discoveryService->method('supportsAccessHeader')->willReturn(true);
@@ -163,7 +163,7 @@ final class ShareControllerTest extends TestCase {
 	}
 
 	public function testSharedEditorPageNamesNoTokenHeaderWhenTheEditorDoesNotAnnounceIt(): void {
-		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 		$this->discoveryService->method('supportsAccessHeader')->willReturn(false);
 
@@ -174,7 +174,7 @@ final class ShareControllerTest extends TestCase {
 	}
 
 	public function testUnusableEditorUrlFailsInsteadOfRenderingABlockedPage(): void {
-		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
 		$this->discoveryService->method('buildEditorUrl')->willReturn('/hosting/wopi/word/edit?access_token=tok123');
 
 		$response = $this->controller->openShare('shareTok');
@@ -184,8 +184,8 @@ final class ShareControllerTest extends TestCase {
 
 	public function testLoggedInUserWithOwnAccessGetsTheirOwnToken(): void {
 		$this->loggedInAs('Bob');
-		$this->tokenManager->expects($this->once())->method('generateToken')->with(82)->willReturn($this->wopi());
-		$this->tokenManager->expects($this->never())->method('generateGuestToken');
+		$this->tokenIssuer->expects($this->once())->method('forUser')->with(82)->willReturn($this->wopi());
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
@@ -193,8 +193,8 @@ final class ShareControllerTest extends TestCase {
 
 	public function testLoggedInUserWithoutOwnAccessOpensThroughTheLinkUnderTheirName(): void {
 		$this->loggedInAs('Bob');
-		$this->tokenManager->method('generateToken')->willThrowException(new NotPermittedException());
-		$this->tokenManager->expects($this->once())->method('generateGuestToken')
+		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->expects($this->once())->method('forShareLink')
 			->with(82, 'alice', 'shareTok', 'bob', 'Bob', false, false)
 			->willReturn($this->wopi());
 		$this->editorUrlResolves();
@@ -205,8 +205,8 @@ final class ShareControllerTest extends TestCase {
 	public function testLoggedInUserWithoutOwnAccessKeepsTheLinksDownloadRestriction(): void {
 		$this->loggedInAs('Bob');
 		$this->share->method('getHideDownload')->willReturn(true);
-		$this->tokenManager->method('generateToken')->willThrowException(new NotPermittedException());
-		$this->tokenManager->expects($this->once())->method('generateGuestToken')
+		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->expects($this->once())->method('forShareLink')
 			->with(82, 'alice', 'shareTok', 'bob', 'Bob', false, true)
 			->willReturn($this->wopi());
 		$this->editorUrlResolves();
@@ -217,8 +217,8 @@ final class ShareControllerTest extends TestCase {
 	public function testLoggedInUserWithoutOwnAccessStillNeedsTheLinkPassword(): void {
 		$this->loggedInAs('Bob');
 		$this->passwordProtected();
-		$this->tokenManager->method('generateToken')->willThrowException(new NotPermittedException());
-		$this->tokenManager->expects($this->never())->method('generateGuestToken');
+		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
 	}
@@ -284,7 +284,7 @@ final class ShareControllerTest extends TestCase {
 	public function testLoggedInUserWithOwnAccessSkipsTheLinkPassword(): void {
 		$this->loggedInAs('Bob');
 		$this->passwordProtected();
-		$this->tokenManager->method('generateToken')->willReturn($this->wopi());
+		$this->tokenIssuer->method('forUser')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
@@ -304,7 +304,7 @@ final class ShareControllerTest extends TestCase {
 		$this->userSession->method('isLoggedIn')->willReturn(false);
 		$this->share->method('getPassword')->willReturn('hashed-password');
 		$this->sessionHolds([PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode($entered)]);
-		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
@@ -318,7 +318,7 @@ final class ShareControllerTest extends TestCase {
 		$this->userSession->method('isLoggedIn')->willReturn(false);
 		$this->share->method('getPassword')->willReturn('hashed-password');
 		$this->sessionHolds([PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode(['SHARETOK' => 'hashed-password'])]);
-		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('SHARETOK'));
@@ -344,7 +344,7 @@ final class ShareControllerTest extends TestCase {
 		$this->userSession->method('isLoggedIn')->willReturn(false);
 		$this->share->method('getPassword')->willReturn('hashed-password');
 		$this->sessionHolds($session);
-		$this->tokenManager->expects($this->never())->method('generateGuestToken');
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
 	}
@@ -352,7 +352,7 @@ final class ShareControllerTest extends TestCase {
 	public function testAnonymousVisitorNeedsTheLinkPassword(): void {
 		$this->userSession->method('isLoggedIn')->willReturn(false);
 		$this->passwordProtected();
-		$this->tokenManager->expects($this->never())->method('generateGuestToken');
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
 	}

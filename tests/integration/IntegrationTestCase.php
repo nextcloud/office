@@ -18,9 +18,9 @@ namespace OCA\Office\Tests\Integration;
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
 use OCA\Office\AppInfo\Application;
-use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\IssuedToken;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -132,10 +132,8 @@ abstract class IntegrationTestCase extends TestCase {
 		return static::$userFolder->newFile($name, $content);
 	}
 
-	protected function generateToken(File $file, bool $canWrite = true): Wopi {
-		$wopiMapper = Server::get(WopiMapper::class);
-
-		return $wopiMapper->generateFileToken(
+	protected function generateToken(File $file, bool $canWrite = true): IssuedToken {
+		$session = Server::get(WopiMapper::class)->generateFileToken(
 			fileId: $file->getId(),
 			ownerUid: static::TEST_USER,
 			editorUid: static::TEST_USER,
@@ -144,6 +142,8 @@ abstract class IntegrationTestCase extends TestCase {
 			hideDownload: false,
 			serverHost: self::baseUrl(),
 		);
+
+		return new IssuedToken($session, $session->getToken());
 	}
 
 	/**

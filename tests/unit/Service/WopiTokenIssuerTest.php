@@ -5,22 +5,13 @@ declare(strict_types=1);
 /**
  * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
- *
- * Scope note: the plan for this file also asked for "token randomness/length"
- * and "expiry value sanity" tests. Those don't belong here - TokenManager never
- * touches token generation or expiry at all. Both are entirely
- * WopiMapper::generateFileToken()/generateGuestToken()'s responsibility
- * (ISecureRandom::generate() and TOKEN_TTL live there, not in this class).
- * With WopiMapper mocked, as the plan itself directs, there is nothing of
- * theirs left to exercise through TokenManager. See wopi-test-suite-RESULTS.md
- * Task 5 section.
  */
 
-namespace OCA\Office\Tests\Unit;
+namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
-use OCA\Office\TokenManager;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\BeforeNodeReadEvent;
 use OCP\Files\File;
@@ -32,7 +23,10 @@ use OCP\IUser;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
-final class TokenManagerTest extends TestCase {
+/**
+ * Token generation and expiry are WopiMapper's; with it mocked, this covers what the issuer decides.
+ */
+final class WopiTokenIssuerTest extends TestCase {
 	private IRootFolder&MockObject $rootFolder;
 	private WopiMapper&MockObject $wopiMapper;
 	private IURLGenerator&MockObject $urlGenerator;
@@ -45,8 +39,13 @@ final class TokenManagerTest extends TestCase {
 		$this->eventDispatcher = $this->createMock(IEventDispatcher::class);
 	}
 
-	private function manager(?string $userId = 'admin'): TokenManager {
-		return new TokenManager(
+	/** A session row as the mapper stores it: with its token. */
+	private static function stored(): Wopi {
+		return Wopi::fromParams(['token' => 'tok-from-mapper']);
+	}
+
+	private function issuer(?string $userId = 'admin'): WopiTokenIssuer {
+		return new WopiTokenIssuer(
 			$this->rootFolder,
 			$this->wopiMapper,
 			$this->urlGenerator,
@@ -106,32 +105,32 @@ final class TokenManagerTest extends TestCase {
 
 	/** @param list<?bool> $shares */
 	#[\PHPUnit\Framework\Attributes\DataProvider('downloadAttributes')]
-	public function testGenerateTokenHidesDownloadWhenAShareForbidsIt(array $shares, bool $expected): void {
+	public function testForUserHidesDownloadWhenAShareForbidsIt(array $shares, bool $expected): void {
 		$this->userFolderReturning($this->fileMock(), 'admin', array_map(fn (?bool $d): File => $this->nodeReceivedThroughShare($d), $shares));
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $expected, $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	// --- generateToken() (authenticated user) ---
+	// --- forUser() ---
 
-	public function testGenerateTokenCapturesServerHostFromUrlGenerator(): void {
+	public function testForUserCapturesServerHostFromUrlGenerator(): void {
 		$this->userFolderReturning($this->fileMock());
 		$this->urlGenerator->method('getAbsoluteURL')->with('/')->willReturn('https://nc.example.com/');
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenPassesFileIdOwnerEditorVersionAndCanWrite(): void {
+	public function testForUserPassesFileIdOwnerEditorVersionAndCanWrite(): void {
 		$owner = $this->createMock(IUser::class);
 		$owner->method('getUID')->willReturn('owner-uid');
 		$this->userFolderReturning($this->fileMock(['owner' => $owner, 'updateable' => true, 'mtime' => 1700000000]));
@@ -139,182 +138,184 @@ final class TokenManagerTest extends TestCase {
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with(82, 'owner-uid', 'admin', '1700000000', true, false, $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager('admin')->generateToken(82);
+		$this->issuer('admin')->forUser(82);
 	}
 
-	public function testGenerateTokenCanWriteFalseWhenFileNotUpdateable(): void {
+	public function testForUserCanWriteFalseWhenFileNotUpdateable(): void {
 		$this->userFolderReturning($this->fileMock(['updateable' => false]));
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), false, $this->anything(), $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenCanWriteWhenALaterPathIsWritable(): void {
+	public function testForUserCanWriteWhenALaterPathIsWritable(): void {
 		$this->userFolderReturning($this->fileMock(['updateable' => false]), 'admin', [$this->fileMock(['updateable' => true])]);
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), true, $this->anything(), $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenOpensThroughTheWritablePath(): void {
+	public function testForUserOpensThroughTheWritablePath(): void {
 		$writable = $this->fileMock(['updateable' => true]);
 		$this->userFolderReturning($this->fileMock(['updateable' => false]), 'admin', [$writable]);
-		$this->wopiMapper->method('generateFileToken')->willReturn(new Wopi());
+		$this->wopiMapper->method('generateFileToken')->willReturn(self::stored());
 
 		$this->eventDispatcher->expects($this->once())
 			->method('dispatchTyped')
 			->with($this->callback(static fn (BeforeNodeReadEvent $event): bool => $event->getNode() === $writable));
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenSkipsAPathTheUserCannotRead(): void {
+	public function testForUserSkipsAPathTheUserCannotRead(): void {
 		$this->userFolderReturning($this->fileMock(['readable' => false, 'updateable' => true]), 'admin', [$this->fileMock(['updateable' => false])]);
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), false, $this->anything(), $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenFallsBackToUserIdWhenFileHasNoOwner(): void {
+	public function testForUserFallsBackToUserIdWhenFileHasNoOwner(): void {
 		$this->userFolderReturning($this->fileMock(['owner' => null]));
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
 			->with($this->anything(), 'admin', $this->anything(), $this->anything(), $this->anything(), $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager('admin')->generateToken(82);
+		$this->issuer('admin')->forUser(82);
 	}
 
-	public function testGenerateTokenDispatchesBeforeNodeReadEvent(): void {
+	public function testForUserDispatchesBeforeNodeReadEvent(): void {
 		$this->userFolderReturning($this->fileMock());
-		$this->wopiMapper->method('generateFileToken')->willReturn(new Wopi());
+		$this->wopiMapper->method('generateFileToken')->willReturn(self::stored());
 
 		$this->eventDispatcher->expects($this->once())
 			->method('dispatchTyped')
 			->with($this->isInstanceOf(BeforeNodeReadEvent::class));
 
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenThrowsWhenFileNotReadable(): void {
+	public function testForUserThrowsWhenFileNotReadable(): void {
 		$this->userFolderReturning($this->fileMock(['readable' => false]));
 
 		$this->expectException(NotPermittedException::class);
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenThrowsWhenFileNotFound(): void {
+	public function testForUserThrowsWhenFileNotFound(): void {
 		$this->userFolderReturning(null);
 
 		$this->expectException(NotPermittedException::class);
-		$this->manager()->generateToken(82);
+		$this->issuer()->forUser(82);
 	}
 
-	public function testGenerateTokenReturnsWopiEntityFromMapper(): void {
+	public function testForUserHandsOutTheStoredSessionAndItsToken(): void {
 		$this->userFolderReturning($this->fileMock());
-		$expected = new Wopi();
+		$expected = self::stored();
 		$this->wopiMapper->method('generateFileToken')->willReturn($expected);
 
-		$result = $this->manager()->generateToken(82);
+		$issued = $this->issuer()->forUser(82);
 
-		$this->assertSame($expected, $result);
+		$this->assertSame($expected, $issued->session);
+		$this->assertSame('tok-from-mapper', $issued->token);
 	}
 
-	// --- generateGuestToken() (share-link guest) ---
+	// --- forShareLink() ---
 
-	public function testGenerateGuestTokenPropagatesGuestNameCanWriteAndHideDownload(): void {
+	public function testForShareLinkPropagatesGuestNameCanWriteAndHideDownload(): void {
 		$this->userFolderReturning($this->fileMock(), 'owner-uid');
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateGuestToken')
 			->with(82, 'owner-uid', 'shareTok', null, 'Guest Name', $this->anything(), true, true, $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest Name', true, true);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest Name', true, true);
 	}
 
-	public function testGenerateGuestTokenBindsTheShareAndTheLoggedInVisitor(): void {
+	public function testForShareLinkBindsTheShareAndTheLoggedInVisitor(): void {
 		$this->userFolderReturning($this->fileMock(), 'owner-uid');
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateGuestToken')
 			->with(82, 'owner-uid', 'shareTok', 'bob', 'Bob', $this->anything(), false, false, $this->anything())
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', 'bob', 'Bob', false, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', 'bob', 'Bob', false, false);
 	}
 
-	public function testGenerateGuestTokenResolvesFileViaOwnerFolderNotCurrentUser(): void {
+	public function testForShareLinkResolvesFileViaOwnerFolderNotCurrentUser(): void {
 		$folder = $this->createMock(Folder::class);
 		$folder->method('getFirstNodeById')->willReturn($this->fileMock());
 		$this->rootFolder->expects($this->once())->method('getUserFolder')->with('owner-uid')->willReturn($folder);
-		$this->wopiMapper->method('generateGuestToken')->willReturn(new Wopi());
+		$this->wopiMapper->method('generateGuestToken')->willReturn(self::stored());
 
-		// TokenManager's own userId ('current-user') must play no part in a guest
+		// The issuer's own userId ('current-user') must play no part in a guest
 		// token - the file is resolved via the file OWNER's folder, since guests
 		// have no folder of their own.
-		$this->manager('current-user')->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer('current-user')->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 	}
 
-	public function testGenerateGuestTokenCapturesServerHostFromUrlGenerator(): void {
+	public function testForShareLinkCapturesServerHostFromUrlGenerator(): void {
 		$this->userFolderReturning($this->fileMock(), 'owner-uid');
 		$this->urlGenerator->method('getAbsoluteURL')->with('/')->willReturn('https://nc.example.com/');
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateGuestToken')
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
-			->willReturn(new Wopi());
+			->willReturn(self::stored());
 
-		$this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 	}
 
-	public function testGenerateGuestTokenDispatchesBeforeNodeReadEvent(): void {
+	public function testForShareLinkDispatchesBeforeNodeReadEvent(): void {
 		$this->userFolderReturning($this->fileMock(), 'owner-uid');
-		$this->wopiMapper->method('generateGuestToken')->willReturn(new Wopi());
+		$this->wopiMapper->method('generateGuestToken')->willReturn(self::stored());
 
 		$this->eventDispatcher->expects($this->once())
 			->method('dispatchTyped')
 			->with($this->isInstanceOf(BeforeNodeReadEvent::class));
 
-		$this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 	}
 
-	public function testGenerateGuestTokenThrowsWhenFileNotReadable(): void {
+	public function testForShareLinkThrowsWhenFileNotReadable(): void {
 		$this->userFolderReturning($this->fileMock(['readable' => false]), 'owner-uid');
 
 		$this->expectException(NotPermittedException::class);
-		$this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 	}
 
-	public function testGenerateGuestTokenThrowsWhenFileNotFound(): void {
+	public function testForShareLinkThrowsWhenFileNotFound(): void {
 		$this->userFolderReturning(null, 'owner-uid');
 
 		$this->expectException(NotPermittedException::class);
-		$this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 	}
 
-	public function testGenerateGuestTokenReturnsWopiEntityFromMapper(): void {
+	public function testForShareLinkHandsOutTheStoredSessionAndItsToken(): void {
 		$this->userFolderReturning($this->fileMock(), 'owner-uid');
-		$expected = new Wopi();
+		$expected = self::stored();
 		$this->wopiMapper->method('generateGuestToken')->willReturn($expected);
 
-		$result = $this->manager()->generateGuestToken(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$issued = $this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 
-		$this->assertSame($expected, $result);
+		$this->assertSame($expected, $issued->session);
+		$this->assertSame('tok-from-mapper', $issued->token);
 	}
 }
