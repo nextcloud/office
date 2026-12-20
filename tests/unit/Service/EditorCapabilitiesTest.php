@@ -39,6 +39,7 @@ final class EditorCapabilitiesTest extends TestCase {
 			'markup' => ['<img src=x onerror=alert(1)>'],
 			'text after the number' => ['9.3.8 (build 37)'],
 			'too many parts' => ['1.2.3.4.5'],
+			'a part over six digits' => ['1234567.0'],
 			'a number' => [9.3],
 			'empty' => [''],
 			'a trailing newline' => ["1.2.3\n"],
@@ -57,19 +58,20 @@ final class EditorCapabilitiesTest extends TestCase {
 	}
 
 	/** @return array<string, array{string}> */
-	public static function notAnObject(): array {
+	public static function notCapabilities(): array {
 		return [
 			'not JSON' => ['<html>Login</html>'],
 			'a list' => ['[1, 2]'],
 			'a string' => ['"9.3.8"'],
-			'nested too deep' => [str_repeat('{"a":', 10) . '1' . str_repeat('}', 10)],
+			// A known key, so only the depth limit refuses it.
+			'nested too deep' => ['{"productVersion":"9.3.8","x":' . str_repeat('{"a":', 10) . '1' . str_repeat('}', 10) . '}'],
 			'none of the known keys' => ['{"error":"Not found"}'],
 			'empty' => ['{}'],
 		];
 	}
 
-	#[DataProvider('notAnObject')]
-	public function testRefusesAnAnswerThatIsNotAJsonObject(string $answer): void {
+	#[DataProvider('notCapabilities')]
+	public function testRefusesAnAnswerThatIsNotCapabilities(string $answer): void {
 		$this->expectException(\UnexpectedValueException::class);
 
 		EditorCapabilities::fromJson($answer);

@@ -103,6 +103,15 @@ final class EditorCapabilitiesRefresherTest extends TestCase {
 		$this->assertSame('9.3.8', $this->store->get()?->productVersion);
 	}
 
+	public function testAProgrammingErrorIsLoggedAndKeepsWhatIsStored(): void {
+		$this->refresher->refresh();
+		$this->answer = static fn (): string => throw new \TypeError('a bug');
+		$this->logger->expects($this->once())->method('warning');
+
+		$this->refresher->refresh();
+		$this->assertSame('9.3.8', $this->store->get()?->productVersion);
+	}
+
 	public function testAnAnswerThatIsNotCapabilitiesKeepsWhatIsStored(): void {
 		$this->refresher->refresh();
 		$this->answer = static fn (): string => '<html>Sign in</html>';
