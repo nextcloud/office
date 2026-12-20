@@ -286,6 +286,34 @@ final class WopiTokenIssuerTest extends TestCase {
 		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', 'bob', 'Bob', false, false, null);
 	}
 
+	/** A link that neither edits nor downloads opens a session that can read, and nothing a later right might add. */
+	public function testANewSessionHoldsOnlyTheRightsItWasGranted(): void {
+		$this->userFolderReturning($this->fileMock(), 'owner-uid');
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateGuestToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingIs('Read'), $this->anything())
+			->willReturn(self::stored());
+
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', false, true, null);
+	}
+
+	/** A right added to WopiRight is in no session until the issuer's rule places it. */
+	public function testTheIssuersRulePlacesEveryRight(): void {
+		$this->userFolderReturning($this->fileMock(['updateable' => true]));
+		$widest = null;
+		$this->wopiMapper->method('generateFileToken')->willReturnCallback(function (int $fileId, string $owner, string $editor, string $version, Rights $ceiling) use (&$widest): IssuedToken {
+			$widest = $ceiling;
+			return self::stored();
+		});
+
+		$this->issuer('admin')->forUser(82);
+
+		foreach (WopiRight::cases() as $right) {
+			$this->assertTrue($widest?->has($right), $right->name . ' is placed by the issuer\'s rule');
+		}
+	}
+
 	public function testForShareLinkResolvesFileViaOwnerFolderNotCurrentUser(): void {
 		$folder = $this->createMock(Folder::class);
 		$folder->method('getFirstNodeById')->willReturn($this->fileMock());

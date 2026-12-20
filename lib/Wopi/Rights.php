@@ -28,10 +28,6 @@ final readonly class Rights {
 		return new self(...$rights);
 	}
 
-	public static function all(): self {
-		return new self(...WopiRight::cases());
-	}
-
 	/**
 	 * Read a stored allow-list. A name no WopiRight carries is skipped, so a list written
 	 * before a right was renamed or added grants nothing it doesn't name; null grants nothing.
@@ -67,12 +63,5 @@ final readonly class Rights {
 
 	public function with(WopiRight ...$rights): self {
 		return new self(...array_values($this->rights), ...$rights);
-	}
-
-	public function without(WopiRight ...$rights): self {
-		return new self(...array_values(array_filter(
-			$this->rights,
-			static fn (WopiRight $right): bool => !in_array($right, $rights, true),
-		)));
 	}
 }

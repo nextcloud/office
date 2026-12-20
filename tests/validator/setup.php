@@ -13,7 +13,7 @@ declare(strict_types=1);
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
-use OCA\Office\Wopi\Rights;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\Files\IRootFolder;
 use OCP\IAppConfig;
 use OCP\IUserManager;
@@ -50,7 +50,7 @@ $issued = Server::get(WopiMapper::class)->generateFileToken(
 	ownerUid: $uid,
 	editorUid: $uid,
 	version: (string)$file->getMTime(),
-	ceiling: Rights::all(),
+	ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
 	serverHost: getenv('OFFICE_TEST_BASE_URL') ?: 'http://localhost',
 );
 

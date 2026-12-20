@@ -72,7 +72,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 	 */
 	#[DataProvider('missingRights')]
 	public function testEachKeyFollowsItsRight(array $missing, array $changed): void {
-		$data = $this->checkFileInfo(Rights::all()->without(...$missing), $this->userToken());
+		$data = $this->checkFileInfo(Rights::of(...array_filter(WopiRight::cases(), static fn (WopiRight $right): bool => !in_array($right, $missing, true))), $this->userToken());
 
 		$actual = [];
 		foreach (self::KEYS as $key) {
@@ -85,7 +85,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$token = $this->userToken();
 		$token->setShareToken('link-token');
 
-		$data = $this->checkFileInfo(Rights::all(), $token);
+		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $token);
 
 		$this->assertTrue($data['UserCanWrite']);
 		$this->assertTrue($data['UserCanRename'], 'the rights decide renaming, not the kind of session');
@@ -104,7 +104,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 
 	#[DataProvider('namesAndTheLongestRename')]
 	public function testAdvertisesTheLongestNameARenameCanAskFor(string $name, int $maxLength): void {
-		$this->assertSame($maxLength, $this->checkFileInfo(Rights::all(), $this->userToken(), $name)['FileNameMaxLength'] ?? null);
+		$this->assertSame($maxLength, $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken(), $name)['FileNameMaxLength'] ?? null);
 	}
 
 	private function userToken(): Wopi {

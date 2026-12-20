@@ -149,13 +149,14 @@ class WopiTokenIssuer {
 	 * The most a session may ever do, fixed when it opens: the access checked on each
 	 * request can take rights away from it but never add any.
 	 */
-	private static function ceiling(bool $canWrite, bool $hideDownload): Rights {
-		$ceiling = Rights::all();
-		if (!$canWrite) {
-			$ceiling = $ceiling->without(WopiRight::Write, WopiRight::Rename);
+	public static function ceiling(bool $canWrite, bool $hideDownload): Rights {
+		// Built up from named rights, so a right added to WopiRight is in no session until it is placed here.
+		$ceiling = Rights::of(WopiRight::Read);
+		if ($canWrite) {
+			$ceiling = $ceiling->with(WopiRight::Write, WopiRight::Rename);
 		}
-		if ($hideDownload) {
-			$ceiling = $ceiling->without(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
+		if (!$hideDownload) {
+			$ceiling = $ceiling->with(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
 		}
 		return $ceiling;
 	}

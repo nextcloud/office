@@ -13,6 +13,7 @@ use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Service\IssuedToken;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRight;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -39,7 +40,7 @@ final class WopiMapperTest extends TestCase {
 	}
 
 	public function testTheAccessTokenIsStoredOnlyAsItsHash(): void {
-		$issued = $this->forUser(Rights::all());
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
 
 		$row = $this->row($issued);
 
@@ -56,14 +57,14 @@ final class WopiMapperTest extends TestCase {
 	}
 
 	public function testTheStoredHashIsNotAToken(): void {
-		$issued = $this->forUser(Rights::all());
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
 
 		$this->expectException(UnknownTokenException::class);
 		$this->sessions->getWopiForToken($this->row($issued)['token_hash']);
 	}
 
 	public function testWhatASessionMayDoIsStoredAsIssued(): void {
-		$issued = $this->forUser(Rights::all()->without(WopiRight::Write, WopiRight::Rename));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false));
 
 		$row = $this->row($issued);
 
@@ -90,7 +91,7 @@ final class WopiMapperTest extends TestCase {
 	/** A row that doesn't say consistently who opened it opens no session. */
 	#[DataProvider('principalsThatContradictTheRow')]
 	public function testASessionThatContradictsItsPrincipalIsUnknown(bool $throughLink, ?string $principal): void {
-		$issued = $throughLink ? $this->forShareLink() : $this->forUser(Rights::all());
+		$issued = $throughLink ? $this->forShareLink() : $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
 		$this->sessions->getWopiForToken($issued->token());
 		$this->setPrincipal($issued, $principal);
 

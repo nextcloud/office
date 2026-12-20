@@ -135,7 +135,7 @@ final class WopiAccessResolverTest extends TestCase {
 
 	/** The editor is checked first, as the gate does. */
 	private function access(Wopi $wopi, ?Rights $asked = null): WopiAccess {
-		return $this->resolver->resolve($wopi, $this->resolver->editor($wopi), $asked ?? Rights::all());
+		return $this->resolver->resolve($wopi, $this->resolver->editor($wopi), $asked ?? Rights::of(...WopiRight::cases()));
 	}
 
 	/** @return list<WopiRight> */

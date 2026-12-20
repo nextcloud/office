@@ -21,8 +21,7 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\IssuedToken;
-use OCA\Office\Wopi\Rights;
-use OCA\Office\Wopi\WopiRight;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -140,7 +139,7 @@ abstract class IntegrationTestCase extends TestCase {
 			ownerUid: static::TEST_USER,
 			editorUid: static::TEST_USER,
 			version: (string)$file->getMTime(),
-			ceiling: $canWrite ? Rights::all() : Rights::all()->without(WopiRight::Write, WopiRight::Rename),
+			ceiling: WopiTokenIssuer::ceiling($canWrite, hideDownload: false),
 			serverHost: self::baseUrl(),
 		);
 	}

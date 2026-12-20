@@ -24,10 +24,6 @@ final class RightsTest extends TestCase {
 		$this->assertFalse($rights->has(WopiRight::Rename));
 	}
 
-	public function testAllHoldsEveryRight(): void {
-		$this->assertSame(WopiRight::cases(), RightsList::of(Rights::all()));
-	}
-
 	public function testIntersectKeepsOnlyTheRightsInBoth(): void {
 		$live = Rights::of(WopiRight::Read, WopiRight::Write, WopiRight::Download);
 		$ceiling = Rights::of(WopiRight::Read, WopiRight::Download, WopiRight::Print);
@@ -36,11 +32,10 @@ final class RightsTest extends TestCase {
 		$this->assertSame([WopiRight::Read, WopiRight::Download], RightsList::of($ceiling->intersect($live)));
 	}
 
-	public function testWithAndWithoutLeaveTheOriginalAlone(): void {
+	public function testWithLeavesTheOriginalAlone(): void {
 		$rights = Rights::of(WopiRight::Read, WopiRight::Write);
 
 		$this->assertSame([WopiRight::Read, WopiRight::Write, WopiRight::Rename], RightsList::of($rights->with(WopiRight::Rename)));
-		$this->assertSame([WopiRight::Read], RightsList::of($rights->without(WopiRight::Write, WopiRight::Rename)));
 		$this->assertSame([WopiRight::Read, WopiRight::Write], RightsList::of($rights));
 	}
 

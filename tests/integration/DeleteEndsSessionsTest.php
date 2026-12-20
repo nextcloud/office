@@ -16,8 +16,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
-use OCA\Office\Wopi\Rights;
-use OCA\Office\Wopi\WopiRight;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\Files\Cache\IFileAccess;
 use OCP\IDBConnection;
 use OCP\Server;
@@ -164,7 +163,7 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 			ownerUid: $ownerUid,
 			editorUid: $editorUid,
 			version: '1',
-			ceiling: Rights::all(),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
 			serverHost: self::baseUrl(),
 		);
 	}
@@ -177,7 +176,7 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 			editorUid: null,
 			guestDisplayname: 'Guest',
 			version: '1',
-			ceiling: Rights::all()->without(WopiRight::Write, WopiRight::Rename),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false),
 			serverHost: self::baseUrl(),
 			linkPasswordFp: Wopi::linkPasswordFingerprint(null),
 		);
