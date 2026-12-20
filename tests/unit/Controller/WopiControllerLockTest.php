@@ -76,7 +76,7 @@ final class WopiControllerLockTest extends TestCase {
 	/** What the file's storage answers for free_space(): negative when unknown or unlimited, false on error. */
 	private int|float|false $freeSpace = -1;
 	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
-	private string $heldLock = 'eo-lock';
+	private ?string $heldLock = 'eo-lock';
 	private int $mtime = self::MTIME;
 	/** Whether a body from watchedBody() has been read to its end. */
 	private bool $bodyRead = false;
@@ -332,7 +332,7 @@ final class WopiControllerLockTest extends TestCase {
 			});
 
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturnCallback(fn (): WopiLock => $this->lock($this->heldLock));
+		$this->wopiLockMapper->method('findByFileId')->willReturnCallback(fn (): ?WopiLock => $this->heldLock === null ? null : $this->lock($this->heldLock));
 		$this->mockFileLookup($file);
 
 		return $file;
@@ -488,6 +488,18 @@ final class WopiControllerLockTest extends TestCase {
 	public function testASaveWithoutTheLockIsRefusedBeforeItsBodyIsRead(): void {
 		$this->lockedFileForPut(expectWrite: false);
 		$this->heldLock = 'another-session';
+
+		$response = $this->putFileWhile([], function (): void {
+			$this->bodyRead = true;
+		});
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
+	public function testASaveOfAnUnlockedNonEmptyFileIsRefusedBeforeItsBodyIsRead(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->heldLock = null;
 
 		$response = $this->putFileWhile([], function (): void {
 			$this->bodyRead = true;
