@@ -607,6 +607,14 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame($status, $this->gateStatus('executeOperation'));
 	}
 
+	/** As the spec: where CheckFileInfo says UserCanNotWriteRelative, PutRelativeFile is 501, not 403. */
+	public function testASessionThatMayNotSaveACopyGets501(): void {
+		$this->token(['hideDownload' => true]);
+		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->gateStatus('executeOperation'));
+	}
+
 	public function testTheContextCarriesTheOverride(): void {
 		$this->token();
 		$this->headers = ['X-WOPI-Override' => 'GET_LOCK'];

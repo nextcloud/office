@@ -1867,7 +1867,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_ALL));
 		$this->folderTakingNewFiles(7);
 
-		$this->assertSame(Http::STATUS_FORBIDDEN, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame([], $this->created);
 	}
 
@@ -1875,7 +1875,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiMapper->method('getWopiForToken')->willReturn(StoredSession::issuedWith($this->wopi(), hideDownload: true));
 		$this->sourceIn($this->folderTakingNewFiles(7));
 
-		$this->assertSame(Http::STATUS_FORBIDDEN, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame([], $this->created);
 	}
 

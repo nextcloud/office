@@ -87,7 +87,7 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 		$copyName = 'copy-of-' . $session . '.odt';
 		$saved = $editor->putRelative(self::fixture('template.odt'), $copyName);
 		if ($copyLandsIn === null) {
-			$this->assertStatus(403, $saved, 'PUT_RELATIVE');
+			$this->assertStatus(501, $saved, 'PUT_RELATIVE');
 		} else {
 			$this->assertStatus(200, $saved, 'PUT_RELATIVE');
 			$this->assertSame($copyName, json_decode((string)$saved->getBody(), true)['Name'] ?? null);
