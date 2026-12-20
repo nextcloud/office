@@ -25,6 +25,7 @@ use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiProofVerifier;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
@@ -157,7 +158,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	}
 
 	private function controller(): WopiController {
-		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle);
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation());
 	}
 
 	/**
@@ -572,7 +573,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('downloadByToken')]
 	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
 		$this->token(['hideDownload' => $hideDownload]);
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation()) extends WopiController {
 			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
 			public function reportsDownload(int $fileId): JSONResponse {
 				return new JSONResponse([]);
@@ -629,7 +630,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
 		$this->token();
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation()) extends WopiController {
 			public function unguarded(int $fileId): JSONResponse {
 				return new JSONResponse(['reached' => $fileId]);
 			}
@@ -702,5 +703,12 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$statuses[] = WopiRequestRefused::failed(new \RuntimeException())->status;
 
 		$this->assertSame([401, 404, 404, 403, 501, 503, 500], $statuses);
+	}
+
+	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
+	private function fileLocation(): WopiFileLocation {
+		$rootFolder = $this->createMock(IRootFolder::class);
+		$rootFolder->method('getUserFolder')->willReturn($this->createMock(Folder::class));
+		return new WopiFileLocation($this->createMock(IURLGenerator::class), $rootFolder);
 	}
 }

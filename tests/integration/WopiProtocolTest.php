@@ -371,6 +371,39 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertSame($kept . '.docx', static::$userFolder->getById($file->getId())[0]->getName());
 	}
 
+	public function testCheckFileInfoLinksToTheFilesFolderShowingTheFile(): void {
+		if (static::$userFolder->nodeExists('cfi-location')) {
+			static::$userFolder->get('cfi-location')->delete();
+		}
+		$file = static::$userFolder->newFolder('cfi-location')->newFile('located.docx', "content\n");
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $this->generateToken($file)->token()))->getBody(), true);
+		$this->assertSame('cfi-location', $body['BreadcrumbFolderName'] ?? null);
+		$this->assertIsString($body['BreadcrumbFolderUrl'] ?? null);
+
+		$link = parse_url($body['BreadcrumbFolderUrl']);
+		parse_str($link['query'] ?? '', $query);
+		$this->assertStringEndsWith('/apps/files/files/' . $file->getId(), $link['path'] ?? '');
+		$this->assertSame('/cfi-location', $query['dir'] ?? null);
+		$this->assertSame('false', $query['openfile'] ?? null, 'the file is shown in its folder, not opened again');
+
+		// What the editor's "Open file location" opens, as the user: the Files page itself.
+		$response = static::$http->get(($link['path'] ?? '') . '?' . ($link['query'] ?? ''), [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+			'allow_redirects' => false,
+		]);
+		$this->assertSame(200, $response->getStatusCode());
+	}
+
+	public function testCheckFileInfoNamesNoFolderForAFileInTheHomeFolder(): void {
+		$file = $this->createTestFile('at-home.docx');
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $this->generateToken($file)->token()))->getBody(), true);
+
+		$this->assertArrayHasKey('BreadcrumbFolderUrl', $body);
+		$this->assertArrayNotHasKey('BreadcrumbFolderName', $body);
+	}
+
 	private function renameTo(string $filesUrl, string $name, string $lockId): \Psr\Http\Message\ResponseInterface {
 		return static::$http->post($filesUrl, [
 			// X-WOPI-RequestedName is UTF-7, as Euro-Office sends it.

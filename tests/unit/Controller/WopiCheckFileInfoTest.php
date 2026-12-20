@@ -14,6 +14,7 @@ use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\StoredSession;
@@ -22,6 +23,7 @@ use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
+use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
@@ -30,6 +32,7 @@ use OCP\ICache;
 use OCP\ICacheFactory;
 use OCP\IRequest;
 use OCP\ITempManager;
+use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
@@ -199,6 +202,23 @@ final class WopiCheckFileInfoTest extends TestCase {
 		return $factory;
 	}
 
+	public function testPointsAUsersOwnSessionToTheFilesFolder(): void {
+		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken());
+
+		$this->assertSame('http://nc.local/index.php/apps/files/files/82?dir=/Reports&openfile=false', $data['BreadcrumbFolderUrl'] ?? null);
+		$this->assertSame('Reports', $data['BreadcrumbFolderName'] ?? null);
+	}
+
+	public function testGivesAShareSessionNoFileLocation(): void {
+		$token = $this->userToken();
+		$token->setShareToken('link-token');
+
+		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $token);
+
+		$this->assertArrayNotHasKey('BreadcrumbFolderUrl', $data);
+		$this->assertArrayNotHasKey('BreadcrumbFolderName', $data);
+	}
+
 	private function userToken(): Wopi {
 		$wopi = new Wopi();
 		$wopi->setFileid(82);
@@ -219,14 +239,29 @@ final class WopiCheckFileInfoTest extends TestCase {
 	/** @return array<string, mixed> */
 	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx', ?LoggerInterface $logger = null, ?LogThrottle $logThrottle = null): array {
 		$file = $this->createMock(File::class);
+		$file->method('getId')->willReturn(82);
 		$file->method('getName')->willReturn($name);
+		$parent = $this->createMock(Folder::class);
+		$parent->method('getPath')->willReturn('/alice/files/Reports');
+		$parent->method('getName')->willReturn('Reports');
+		$file->method('getParent')->willReturn($parent);
 		$file->method('getMTime')->willReturn(1700000000);
 		$editor = $this->createMock(IUser::class);
 		$editor->method('getDisplayName')->willReturn('Alice');
 		$lockManager = $this->createMock(ILockManager::class);
 		$lockManager->method('getLocks')->willReturn([]);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)));
+		$urlGenerator = $this->createMock(IURLGenerator::class);
+		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(
+			static fn (string $route, array $params): string => 'http://nc.local/index.php/apps/files/files/' . $params['fileid'] . '?dir=' . $params['dir'] . '&openfile=' . $params['openfile'],
+		);
+		$userFolder = $this->createMock(Folder::class);
+		$userFolder->method('getRelativePath')->willReturnCallback(static fn (string $path): ?string => $path === '/alice/files/Reports' ? '/Reports' : null);
+		$rootFolder = $this->createMock(IRootFolder::class);
+		$rootFolder->method('getUserFolder')->willReturn($userFolder);
+		$location = new WopiFileLocation($urlGenerator, $rootFolder);
+
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location);
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();
