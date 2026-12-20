@@ -34,6 +34,7 @@ use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
 use OCP\ITempManager;
 use OCP\Lock\LockedException;
@@ -155,8 +156,15 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}/contents')]
 	#[WopiEndpoint(WopiRight::Read)]
 	public function getFile(): Http\Response {
-		$file = $this->context()->file;
+		try {
+			return $this->fileContents($this->context()->file);
+		} catch (StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('Storage not available', $e);
+		}
+	}
 
+	/** $file's bytes, or the range the request asks for. */
+	private function fileContents(File $file): Http\Response {
 		if ($file->getSize() === 0) {
 			$empty = new Http\Response();
 			$empty->addHeader('Content-Type', 'application/octet-stream');
@@ -297,6 +305,8 @@ class WopiController extends Controller {
 		} catch (LockedException $e) {
 			$this->logger->warning($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse(['message' => 'File locked'], Http::STATUS_CONFLICT);
+		} catch (StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		} catch (\Throwable $e) {
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);

@@ -36,6 +36,7 @@ use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
 use OCP\Files\ReservedWordException;
 use OCP\Files\Storage\IStorage;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
 use OCP\IRequest;
 use OCP\ITempManager;
@@ -75,6 +76,8 @@ final class WopiControllerLockTest extends TestCase {
 	private ?string $written = null;
 	/** What the file's storage answers for free_space(): negative when unknown or unlimited, false on error. */
 	private int|float|false $freeSpace = -1;
+	/** The target storage goes offline: free_space() throws, as the Availability wrapper does. */
+	private bool $storageOffline = false;
 	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
 	private ?string $heldLock = 'eo-lock';
 	private int $mtime = self::MTIME;
@@ -309,7 +312,12 @@ final class WopiControllerLockTest extends TestCase {
 	 */
 	private function lockedFileForPut(?bool $expectWrite, ?\Closure $updateable = null): File&MockObject {
 		$storage = $this->createMock(IStorage::class);
-		$storage->method('free_space')->willReturnCallback(fn (): int|float|false => $this->freeSpace);
+		$storage->method('free_space')->willReturnCallback(function (): int|float|false {
+			if ($this->storageOffline) {
+				throw self::storageOffline();
+			}
+			return $this->freeSpace;
+		});
 
 		$file = $this->createMock(File::class);
 		$file->method('getSize')->willReturn(1024);
@@ -453,6 +461,45 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(['LastModifiedTime' => '2023-11-14T22:14:20.000Z'], $response->getData());
 		$this->assertSame((string)self::SAVED_MTIME, $this->header($response, 'X-WOPI-ItemVersion'));
+	}
+
+	/** Built without its constructor, which needs a running server for its translated message. */
+	private static function storageOffline(): StorageNotAvailableException {
+		return (new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor();
+	}
+
+	/** An offline storage is the editor's cue to try again later, not a server error. */
+	public function testAPutFileOnOfflineStorageIs503(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->storageOffline = true;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body('new content'))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $status);
+	}
+
+	/** @return array<string, array{array<string, string>}> */
+	public static function wholeAndRangedReads(): array {
+		return [
+			'the whole file' => [[]],
+			'a range' => [['Range' => 'bytes=0-9']],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('wholeAndRangedReads')]
+	public function testAGetFileOnOfflineStorageIs503(array $headers): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$file = $this->createMock(File::class);
+		$file->method('getSize')->willReturn(1024);
+		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
+		$file->method('fopen')->willThrowException(self::storageOffline());
+		$this->mockFileLookup($file);
+
+		// The gated controller takes the route's fileId from the first argument; getFile() itself has none.
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->controller($headers)->getFile(82)->getStatus());
 	}
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
