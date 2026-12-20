@@ -485,6 +485,18 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_FORBIDDEN, $status);
 	}
 
+	public function testASaveWithoutTheLockIsRefusedBeforeItsBodyIsRead(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->heldLock = 'another-session';
+
+		$response = $this->putFileWhile([], function (): void {
+			$this->bodyRead = true;
+		});
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
 	public function testALockTakenWhileTheBodyArrivesKeepsTheSaveOut(): void {
 		$this->lockedFileForPut(expectWrite: null);
 

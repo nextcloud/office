@@ -193,6 +193,13 @@ class WopiController extends Controller {
 	): JSONResponse {
 		$file = $this->context()->file;
 
+		// A save without the lock is refused before its body is read, and the lock is checked
+		// again once it has arrived.
+		$refusal = $this->lockRefusal($fileId, $file);
+		if ($refusal !== null) {
+			return $refusal;
+		}
+
 		$content = $this->openRequestBody();
 		if ($content === false) {
 			// putContent(false) would store an empty file in place of the document.
@@ -242,18 +249,9 @@ class WopiController extends Controller {
 				// meanwhile.
 				$file = $this->fileStillWritable();
 
-				// Enforce WOPI lock: if a non-expired lock exists the client must supply the matching lock ID.
-				$lockId = $this->request->getHeader('X-WOPI-Lock');
-				$existingLock = $this->wopiLockMapper->findByFileId($fileId);
-				if ($existingLock !== null && !$existingLock->isExpired()) {
-					if ($lockId !== $existingLock->getLockId()) {
-						return $this->lockConflict($existingLock->getLockId(), 'File is locked');
-					}
-				}
-
-				// Per WOPI spec §3.3.5.3: a non-empty file must be locked before it can be saved.
-				if (($existingLock === null || $existingLock->isExpired()) && $file->getSize() > 0) {
-					return $this->lockConflict('', 'A lock is required to save a non-empty file');
+				$refusal = $this->lockRefusal($fileId, $file);
+				if ($refusal !== null) {
+					return $refusal;
 				}
 
 				// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
@@ -304,6 +302,26 @@ class WopiController extends Controller {
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
 		$response->addHeader('X-WOPI-ItemVersion', (string)$file->getMTime());
 		return $response;
+	}
+
+	/**
+	 * The answer refusing a save of $file under its WOPI lock, or null if the request may save it.
+	 */
+	private function lockRefusal(int $fileId, File $file): ?JSONResponse {
+		// If a non-expired lock exists the client must supply the matching lock ID.
+		$existingLock = $this->wopiLockMapper->findByFileId($fileId);
+		if ($existingLock !== null && !$existingLock->isExpired()) {
+			if ($this->request->getHeader('X-WOPI-Lock') !== $existingLock->getLockId()) {
+				return $this->lockConflict($existingLock->getLockId(), 'File is locked');
+			}
+			return null;
+		}
+
+		// Per WOPI spec §3.3.5.3: a non-empty file must be locked before it can be saved.
+		if ($file->getSize() > 0) {
+			return $this->lockConflict('', 'A lock is required to save a non-empty file');
+		}
+		return null;
 	}
 
 	/**
