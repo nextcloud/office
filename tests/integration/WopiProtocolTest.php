@@ -371,7 +371,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertSame($kept . '.docx', static::$userFolder->getById($file->getId())[0]->getName());
 	}
 
-	public function testCheckFileInfoLinksToTheFilesFolderShowingTheFile(): void {
+	public function testCheckFileInfoLinksToAFilesPageForTheFilesFolderThatAnswersWithoutARedirect(): void {
 		if (static::$userFolder->nodeExists('cfi-location')) {
 			static::$userFolder->get('cfi-location')->delete();
 		}

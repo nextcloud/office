@@ -25,7 +25,7 @@ use PHPUnit\Framework\TestCase;
 final class WopiFileLocationTest extends TestCase {
 	private const PATH = '/index.php/apps/files/files/82?dir=/Reports&openfile=false';
 
-	public function testLinksToTheFileInTheFolderTheSessionReachesItThroughWithoutOpeningIt(): void {
+	public function testLinksToTheFilesViewOfTheFolderWithTheFileSelectedNotOpened(): void {
 		$urlGenerator = $this->urlGenerator();
 		$urlGenerator->expects($this->once())->method('linkToRoute')
 			->with('files.view.indexViewFileid', ['view' => 'files', 'fileid' => 82, 'dir' => '/Reports', 'openfile' => 'false'])
@@ -58,6 +58,27 @@ final class WopiFileLocationTest extends TestCase {
 		$token->setServerHost('');
 
 		$this->assertSame([], $this->breadcrumb($token, $this->file('Reports'), '/Reports'));
+	}
+
+	/**
+	 * A share recipient reaches the owner's file through their own mount, under the name they
+	 * gave it: the location is that one, never the owner's.
+	 */
+	public function testLocatesTheFileInTheEditorsOwnFilesNotTheOwners(): void {
+		$userFolder = $this->createMock(Folder::class);
+		$userFolder->method('getRelativePath')->with('/alice/files/parent')->willReturn('/Mine');
+		$rootFolder = $this->createMock(IRootFolder::class);
+		$rootFolder->expects($this->once())->method('getUserFolder')->with('alice')->willReturn($userFolder);
+		$urlGenerator = $this->urlGenerator();
+		$urlGenerator->expects($this->once())->method('linkToRoute')
+			->with('files.view.indexViewFileid', $this->callback(static fn (array $arguments): bool => $arguments['dir'] === '/Mine'))
+			->willReturn(self::PATH);
+		$token = $this->token();
+		$token->setOwnerUid('bob');
+
+		$fields = (new WopiFileLocation($urlGenerator, $rootFolder))->breadcrumb($token, $this->file('Mine'));
+
+		$this->assertSame('Mine', $fields['BreadcrumbFolderName'] ?? null);
 	}
 
 	public function testNamesTheFolderTheFileIsIn(): void {
@@ -101,18 +122,28 @@ final class WopiFileLocationTest extends TestCase {
 		$this->assertSame([], $this->breadcrumb($this->token(), $this->file('Reports'), null));
 	}
 
-	public function testSendsNoLocationWithoutAnEditor(): void {
-		$token = $this->token();
-		$token->setEditorUid('');
+	/** @return array<string, array{?string}> */
+	public static function noEditor(): array {
+		return ['null' => [null], 'empty' => ['']];
+	}
 
-		$this->assertSame([], $this->breadcrumb($token, $this->file('Reports'), '/Reports'));
+	#[DataProvider('noEditor')]
+	public function testLooksUpNoFolderWithoutAnEditor(?string $editorUid): void {
+		$rootFolder = $this->createMock(IRootFolder::class);
+		$rootFolder->expects($this->never())->method('getUserFolder');
+		$token = $this->token();
+		$token->setEditorUid($editorUid);
+
+		$this->assertSame([], (new WopiFileLocation($this->urlGenerator(), $rootFolder))->breadcrumb($token, $this->file('Reports')));
 	}
 
 	public function testGivesAShareSessionNoLocation(): void {
+		$rootFolder = $this->createMock(IRootFolder::class);
+		$rootFolder->expects($this->never())->method('getUserFolder');
 		$token = $this->token();
 		$token->setShareToken('link-token');
 
-		$this->assertSame([], $this->breadcrumb($token, $this->file('Reports'), '/Reports'));
+		$this->assertSame([], (new WopiFileLocation($this->urlGenerator(), $rootFolder))->breadcrumb($token, $this->file('Reports')));
 	}
 
 	/** @return array<string, string> */
