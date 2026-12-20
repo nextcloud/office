@@ -107,6 +107,50 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$this->assertSame($maxLength, $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken(), $name)['FileNameMaxLength'] ?? null);
 	}
 
+	/** @return array<string, array{string, string}> */
+	public static function addressesAndTheirOrigins(): array {
+		return [
+			'at the root' => ['https://cloud.example/', 'https://cloud.example'],
+			'under a web root' => ['https://cloud.example/nc/', 'https://cloud.example'],
+			'on a port' => ['http://localhost:8089/', 'http://localhost:8089'],
+			'on the default port' => ['https://cloud.example:443/nc/', 'https://cloud.example'],
+			'in capitals' => ['HTTPS://Cloud.Example/', 'https://cloud.example'],
+			'IPv6' => ['http://[::1]:8080/nc/', 'http://[::1]:8080'],
+			'with credentials' => ['https://user:secret@cloud.example/', 'https://cloud.example'],
+			'https on port 80' => ['https://cloud.example:80/', 'https://cloud.example:80'],
+			'http on port 443' => ['http://cloud.example:443/', 'http://cloud.example:443'],
+		];
+	}
+
+	/**
+	 * The editor compares the origin of each message from the host page with PostMessageOrigin,
+	 * so it is an origin: scheme, host and port, without the web root the token's address keeps.
+	 */
+	#[DataProvider('addressesAndTheirOrigins')]
+	public function testSendsTheOriginOfTheAddressTheEditorWasOpenedFrom(string $serverHost, string $origin): void {
+		$token = $this->userToken();
+		$token->setServerHost($serverHost);
+
+		$this->assertSame($origin, $this->checkFileInfo(Rights::of(...WopiRight::cases()), $token)['PostMessageOrigin'] ?? null);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function addressesWithoutAnOrigin(): array {
+		return ['no scheme' => ['localhost'], 'unparsable' => ['https://cloud.example:65536/']];
+	}
+
+	/**
+	 * An editor takes an empty PostMessageOrigin as any origin. An address without an origin is
+	 * sent as it is, which an editor matches no message against.
+	 */
+	#[DataProvider('addressesWithoutAnOrigin')]
+	public function testSendsAnAddressWithoutAnOriginAsItIsRatherThanAnyOrigin(string $serverHost): void {
+		$token = $this->userToken();
+		$token->setServerHost($serverHost);
+
+		$this->assertSame($serverHost, $this->checkFileInfo(Rights::of(...WopiRight::cases()), $token)['PostMessageOrigin'] ?? null);
+	}
+
 	private function userToken(): Wopi {
 		$wopi = new Wopi();
 		$wopi->setFileid(82);

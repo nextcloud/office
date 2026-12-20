@@ -124,7 +124,7 @@ class WopiController extends Controller {
 			'UserCanWrite' => $canWrite,
 			// PutRelativeFile (Save As) deferred to Phase 6.
 			'UserCanNotWriteRelative' => true,
-			'PostMessageOrigin' => $wopi->getServerHost(),
+			'PostMessageOrigin' => self::origin($wopi->getServerHost()),
 			'LastModifiedTime' => $this->toISO8601($file->getMTime()),
 			'SupportsUpdate' => true,
 			// WOPI locks live in office_wopi_locks, not in an NC lock provider, and PutFile requires one
@@ -655,6 +655,28 @@ class WopiController extends Controller {
 	 */
 	protected function openRequestBody() {
 		return fopen('php://input', 'rb');
+	}
+
+	/**
+	 * The origin of the address the token was issued for: scheme, host and port, as a browser
+	 * gives a message's origin. The token's address keeps the web root, and an editor that compares
+	 * origins as strings drops every message from the host page on an install under one. An address
+	 * without a scheme and host has no origin, and tokens are always issued with one; such a value
+	 * is sent as it is, so the editor refuses the host's messages, rather than left empty, which an
+	 * editor takes as any origin.
+	 */
+	private static function origin(string $serverHost): string {
+		$parts = parse_url($serverHost);
+		if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+			return $serverHost;
+		}
+		$scheme = strtolower($parts['scheme']);
+		$port = $parts['port'] ?? null;
+		$defaultPort = ['http' => 80, 'https' => 443][$scheme] ?? null;
+		if ($port === $defaultPort) {
+			$port = null;
+		}
+		return $scheme . '://' . strtolower($parts['host']) . ($port !== null ? ':' . $port : '');
 	}
 
 	private function toISO8601(int $timestamp): string {
