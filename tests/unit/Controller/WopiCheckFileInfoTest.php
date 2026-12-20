@@ -12,10 +12,13 @@ namespace OCA\Office\Tests\Unit\Controller;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Wopi\Rights;
@@ -36,6 +39,7 @@ use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
+use OCP\Lock\ILockingProvider;
 use OCP\Share\IManager as IShareManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -48,12 +52,13 @@ final class WopiCheckFileInfoTest extends TestCase {
 	private const KEYS = [
 		'UserCanWrite', 'EnableOwnerTermination', 'SupportsRename', 'UserCanRename',
 		'HideExportOption', 'DisableExport', 'DisablePrint', 'HidePrintOption', 'DisableCopy', 'CopyPasteRestrictions',
+		'UserCanNotWriteRelative',
 	];
 
 	private const EVERYTHING = [
 		'UserCanWrite' => true, 'EnableOwnerTermination' => true, 'SupportsRename' => true, 'UserCanRename' => true,
 		'HideExportOption' => false, 'DisableExport' => false, 'DisablePrint' => false, 'HidePrintOption' => false,
-		'DisableCopy' => false, 'CopyPasteRestrictions' => null,
+		'DisableCopy' => false, 'CopyPasteRestrictions' => null, 'UserCanNotWriteRelative' => false,
 	];
 
 	/** @return array<string, array{list<WopiRight>, array<string, bool|string|null>}> */
@@ -65,6 +70,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 			'no Export' => [[WopiRight::Export], ['HideExportOption' => true, 'DisableExport' => true]],
 			'no Print' => [[WopiRight::Print], ['DisablePrint' => true, 'HidePrintOption' => true]],
 			'no Copy' => [[WopiRight::Copy], ['DisableCopy' => true, 'CopyPasteRestrictions' => 'BlockAll']],
+			'no WriteRelative' => [[WopiRight::WriteRelative], ['UserCanNotWriteRelative' => true]],
 			// GetFile's right: the editor's own download and export are Export.
 			'no Download' => [[WopiRight::Download], []],
 		];
@@ -263,11 +269,22 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$rootFolder->method('getUserFolder')->willReturn($userFolder);
 		$location = new WopiFileLocation($urlGenerator, $rootFolder);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location);
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles());
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();
 		$this->assertIsArray($data);
 		return $data;
+	}
+
+	/** A creator for tests that never reach PutRelativeFile. */
+	private function relativeFiles(): RelativeFileCreator {
+		return new RelativeFileCreator(
+			$this->createMock(IRootFolder::class),
+			$this->createMock(ILockingProvider::class),
+			$this->createMock(WopiTokenIssuer::class),
+			$this->createMock(IURLGenerator::class),
+			$this->createMock(DiscoveryService::class),
+		);
 	}
 }

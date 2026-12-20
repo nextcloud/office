@@ -11,11 +11,13 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
@@ -38,6 +40,7 @@ use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
 use OCP\ITempManager;
@@ -65,6 +68,7 @@ class WopiController extends Controller {
 		private ITempManager $tempManager,
 		private LogThrottle $logThrottle,
 		private WopiFileLocation $fileLocation,
+		private RelativeFileCreator $relativeFiles,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -87,7 +91,7 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
-	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export])]
+	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export, WopiRight::WriteRelative])]
 	public function checkFileInfo(): JSONResponse {
 		// Every right-shaped key comes from the rights the endpoints check. Another user's Files lock
 		// is the one thing on top: it takes UserCanWrite away, as before.
@@ -128,8 +132,8 @@ class WopiController extends Controller {
 			'UserFriendlyName' => $displayName,
 			'IsAnonymousUser' => $isAnonymous,
 			'UserCanWrite' => $canWrite,
-			// PutRelativeFile (Save As) deferred to Phase 6.
-			'UserCanNotWriteRelative' => true,
+			// Euro-Office offers Save As when this is false; it doesn't check it before sending PutRelativeFile.
+			'UserCanNotWriteRelative' => !$rights->has(WopiRight::WriteRelative),
 			'PostMessageOrigin' => $this->postMessageOrigin($wopi),
 			'LastModifiedTime' => $this->toISO8601($file->getMTime()),
 			'SupportsUpdate' => true,
@@ -467,7 +471,55 @@ class WopiController extends Controller {
 			WopiOverride::RefreshLock => $this->handleRefreshLock($fileId, $lockId),
 			WopiOverride::GetLock => $this->handleGetLock($fileId),
 			WopiOverride::RenameFile => $this->handleRenameFile($fileId, $context->file),
+			WopiOverride::PutRelative => $this->handlePutRelative($fileId, $context->file),
 		};
+	}
+
+	/**
+	 * PutRelativeFile: a new file from the request body, beside the document or in the user's own folder.
+	 * X-WOPI-SuggestedTarget (what editors send) gets a free name; X-WOPI-RelativeTarget is used as given
+	 * and never overwrites.
+	 */
+	private function handlePutRelative(int $fileId, File $source): Http\Response {
+		$suggested = $this->request->getHeader('X-WOPI-SuggestedTarget');
+		$exact = $this->request->getHeader('X-WOPI-RelativeTarget');
+		if (($suggested === '') === ($exact === '')) {
+			return new JSONResponse(['message' => 'Send one of X-WOPI-SuggestedTarget and X-WOPI-RelativeTarget'], Http::STATUS_BAD_REQUEST);
+		}
+		if ($exact !== '' && strcasecmp($this->request->getHeader('X-WOPI-OverwriteRelativeTarget'), 'true') === 0) {
+			return new JSONResponse(['message' => 'Overwriting a file is not supported'], Http::STATUS_NOT_IMPLEMENTED);
+		}
+
+		// An empty name, a path separator or '..' is refused, not rewritten into something else.
+		$name = $exact !== '' ? WopiFileName::decode($exact) : WopiFileName::suggested($suggested, $source->getName());
+		if ($name === null || trim($name) === '' || !WopiFileName::isAllowed($this->filenameValidator, $name)) {
+			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$creator = $this->context()->token;
+		try {
+			$folder = $this->relativeFiles->folderFor($source, (string)$creator->getEditorUid());
+			$spooled = $this->receiveBody('PutRelativeFile', $fileId, $folder->getStorage()->free_space($folder->getInternalPath()));
+			if ($spooled instanceof JSONResponse) {
+				return $spooled;
+			}
+			try {
+				$copy = $this->relativeFiles->create($folder, $name, $exact !== '', $spooled->stream);
+			} finally {
+				$spooled->discard();
+			}
+
+			return new JSONResponse($this->relativeFiles->describe($copy, $creator));
+		} catch (RelativeTargetExistsException) {
+			return new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
+		} catch (NotPermittedException) {
+			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
+		} catch (LockedException|StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('The folder for the new file is busy or unavailable', $e);
+		} catch (\Throwable $e) {
+			$this->logger->error('PutRelativeFile for file {fileId} failed', ['fileId' => $fileId, 'exception' => $e]);
+			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
 	}
 
 	private function handleLock(int $fileId, string $lockId): Http\Response {

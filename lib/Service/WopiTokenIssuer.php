@@ -44,32 +44,48 @@ class WopiTokenIssuer {
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
 	public function forUser(int $fileId): IssuedToken {
-		$nodes = $this->rootFolder->getUserFolder((string)$this->userId)->getById($fileId);
+		return $this->openForUser((string)$this->userId, $fileId, null);
+	}
+
+	/**
+	 * Open a session on a file a session just created from its document (PutRelativeFile), for the same
+	 * editor. It has the editor's own rights on the copy, as if opened from Files, and ends no later
+	 * than the session that created it.
+	 *
+	 * @throws NotPermittedException if the editor can't reach the new file
+	 */
+	public function forCopy(Wopi $creator, File $copy): IssuedToken {
+		return $this->openForUser((string)$creator->getEditorUid(), $copy->getId(), $creator);
+	}
+
+	/**
+	 * @param ?Wopi $creator the session this one must end no later than, if any
+	 * @throws NotPermittedException
+	 */
+	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator): IssuedToken {
+		$nodes = $this->rootFolder->getUserFolder($editorUid)->getById($fileId);
 
 		$file = PreferredFileNode::among($nodes);
 		if ($file === null) {
 			throw new NotPermittedException();
 		}
 
-		$canWrite = $file->isUpdateable();
-		$hideDownload = $this->isDownloadDisabled($nodes);
+		$ceiling = self::ceiling($file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
 
 		$owner = $file->getOwner();
-		$ownerUid = $owner !== null ? $owner->getUID() : (string)$this->userId;
+		$ownerUid = $owner !== null ? $owner->getUID() : $editorUid;
 
 		// Fire the read event so audit logging picks it up.
 		$this->eventDispatcher->dispatchTyped(new BeforeNodeReadEvent($file));
 
-		$serverHost = $this->urlGenerator->getAbsoluteURL('/');
-		$version = (string)$file->getMtime();
-
 		return $this->wopiMapper->generateFileToken(
 			fileId: $fileId,
 			ownerUid: $ownerUid,
-			editorUid: (string)$this->userId,
-			version: $version,
-			ceiling: self::ceiling($canWrite, $hideDownload, throughLink: false),
-			serverHost: $serverHost,
+			editorUid: $editorUid,
+			version: (string)$file->getMtime(),
+			ceiling: $ceiling,
+			serverHost: $this->urlGenerator->getAbsoluteURL('/'),
+			expiresBy: $creator?->getExpiry(),
 		);
 	}
 

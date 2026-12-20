@@ -23,6 +23,7 @@ final class WopiOverrideTest extends TestCase {
 			'UNLOCK' => ['UNLOCK', WopiRight::Write],
 			'GET_LOCK' => ['GET_LOCK', WopiRight::Read],
 			'RENAME_FILE' => ['RENAME_FILE', WopiRight::Rename],
+			'PUT_RELATIVE' => ['PUT_RELATIVE', WopiRight::WriteRelative],
 		];
 	}
 
@@ -36,9 +37,9 @@ final class WopiOverrideTest extends TestCase {
 	}
 
 	public function testPutAndUnsupportedOverridesAreNotInTheTable(): void {
-		// PutFile carries X-WOPI-Override: PUT on its own route; PUT_RELATIVE comes with Save As.
+		// PutFile carries X-WOPI-Override: PUT on its own route; PUT_USER_INFO isn't supported.
 		$this->assertNull(WopiOverride::tryFrom('PUT'));
-		$this->assertNull(WopiOverride::tryFrom('PUT_RELATIVE'));
+		$this->assertNull(WopiOverride::tryFrom('PUT_USER_INFO'));
 		$this->assertNull(WopiOverride::tryFrom('lock'));
 	}
 }

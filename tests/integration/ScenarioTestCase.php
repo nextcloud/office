@@ -101,6 +101,16 @@ abstract class ScenarioTestCase extends IntegrationTestCase {
 	}
 
 	/**
+	 * A user's file content, read over WebDAV: with per-user encryption this process holds no user's
+	 * private key, so reading the file here directly fails.
+	 */
+	protected function davContent(string $uid, string $path): string {
+		$response = static::$http->get('/remote.php/dav/files/' . $uid . '/' . ltrim($path, '/'), ['auth' => [$uid, self::PASSWORD]]);
+		$this->assertSame(200, $response->getStatusCode(), 'GET ' . $path . ' as ' . $uid);
+		return (string)$response->getBody();
+	}
+
+	/**
 	 * The versions a user sees for a file over WebDAV (the version list in Files), oldest first.
 	 *
 	 * @return list<string> version hrefs

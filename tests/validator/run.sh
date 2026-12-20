@@ -20,8 +20,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 base_url="${OFFICE_TEST_BASE_URL:-http://localhost}"
 image=office-wopi-validator
 # Tests passing today. A test whose feature CheckFileInfo stops advertising is skipped,
-# not failed, so this catches that. Raise it when more tests pass.
-min_passed=38
+# not failed, so this catches that. Raise it when more tests pass. The PutRelativeFile group
+# needs DeleteFile, which the app doesn't offer, to clean up after itself, so it is skipped;
+# PutRelativeFileUnsupported no longer applies now that Save As is offered.
+min_passed=36
 
 app_php() {
 	if [ -z "${OFFICE_IT_CONTAINER:-}" ]; then

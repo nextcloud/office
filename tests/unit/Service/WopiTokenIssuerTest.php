@@ -405,4 +405,65 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->assertSame($expected, $issued);
 	}
+
+	/** The session that saved the copy: alice's, read-only, ending at 5000. */
+	private static function creator(): Wopi {
+		return Wopi::fromParams([
+			'editorUid' => 'alice',
+			'rightsCeiling' => 'Read,Download,Print,Copy,Export,WriteRelative',
+			'expiry' => 5000,
+		]);
+	}
+
+	private function copyMock(): File&MockObject {
+		$copy = $this->createMock(File::class);
+		$copy->method('getId')->willReturn(901);
+		return $copy;
+	}
+
+	/**
+	 * WOPI requests carry no logged-in user: the copy opens for the creator's editor, with their own
+	 * rights on it. Saved from a document they could only read, the copy is theirs to edit.
+	 */
+	public function testACopyOpensForTheCreatorsEditorWithTheirRightsOnIt(): void {
+		$this->userFolderReturning($this->fileMock(['updateable' => true]), 'alice');
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with(901, 'alice', 'alice', '1700000000', $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export,WriteRelative'), $this->anything(), 5000)
+			->willReturn(self::stored());
+
+		$this->issuer(null)->forCopy(self::creator(), $this->copyMock());
+	}
+
+	public function testACopyTheEditorCantReachGetsNoSession(): void {
+		$this->userFolderReturning(null, 'alice');
+		$this->wopiMapper->expects($this->never())->method('generateFileToken');
+
+		$this->expectException(NotPermittedException::class);
+		$this->issuer(null)->forCopy(self::creator(), $this->copyMock());
+	}
+
+	public function testOpeningACopyIsAuditedAsARead(): void {
+		$this->userFolderReturning($this->fileMock(), 'alice');
+		$this->wopiMapper->method('generateFileToken')->willReturn(self::stored());
+
+		$this->eventDispatcher->expects($this->once())
+			->method('dispatchTyped')
+			->with($this->isInstanceOf(BeforeNodeReadEvent::class));
+
+		$this->issuer(null)->forCopy(self::creator(), $this->copyMock());
+	}
+
+	/** A session opened from the editor page has no creator to end by. */
+	public function testAUsersSessionIsNotCappedByAnother(): void {
+		$this->userFolderReturning($this->fileMock());
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), null)
+			->willReturn(self::stored());
+
+		$this->issuer()->forUser(82);
+	}
 }

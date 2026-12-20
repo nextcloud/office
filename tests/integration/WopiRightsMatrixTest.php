@@ -26,35 +26,44 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 	private const USER = 0;
 
 	/**
-	 * Each session, and what CheckFileInfo must say for it.
+	 * Each session, what CheckFileInfo must say for it, and where in the editor's own files a copy it
+	 * saves lands: beside the document when the editor may create there, else their own folder. Null:
+	 * it may not save a copy.
 	 *
-	 * @return array<string, array{string, array{UserCanWrite: string, UserCanRename: string, DisableExport: string}}>
+	 * @return array<string, array{string, array{UserCanWrite: string, UserCanRename: string, DisableExport: string, UserCanNotWriteRelative: string}, ?array{string, string}}>
 	 */
 	public static function sessions(): array {
-		$flags = static fn (bool $write, bool $rename, bool $export = true): array => [
+		$flags = static fn (bool $write, bool $rename, bool $export = true, bool $saveCopy = true): array => [
 			'UserCanWrite' => $write ? '1' : '',
 			'UserCanRename' => $rename ? '1' : '',
 			'DisableExport' => $export ? '' : '1',
+			'UserCanNotWriteRelative' => $saveCopy ? '' : '1',
 		];
+		// A link session saves no copy: where a guest's copy would go isn't settled.
+		$link = static fn (bool $write, bool $export = true): array => $flags($write, false, $export, saveCopy: false);
 		return [
-			'owner' => ['owner', $flags(true, true)],
-			'recipient, read-only' => ['recipientReadOnly', $flags(false, false)],
-			'recipient with write, in a shared folder' => ['recipientInSharedFolder', $flags(true, true)],
-			'file shared directly, with write (its mount root)' => ['directShareWithWrite', $flags(true, false)],
-			'shared folder with edit, no create, file at its root' => ['editNoCreateAtShareRoot', $flags(true, true)],
-			'shared folder with edit, no create, file in a subfolder' => ['editNoCreateInSubfolder', $flags(true, false)],
-			'recipient who lost write after the token was issued' => ['lostWriteAfterIssue', $flags(false, false)],
-			'link, read-only' => ['linkReadOnly', $flags(false, false)],
-			'link with write' => ['linkWithWrite', $flags(true, false)],
-			'link hiding downloads' => ['linkHidingDownloads', $flags(false, false, export: false)],
-			'logged-in link visitor with their own access' => ['linkVisitorWithOwnAccess', $flags(false, false)],
-			'logged-in link visitor without their own access' => ['linkVisitorWithoutOwnAccess', $flags(true, false)],
+			'owner' => ['owner', $flags(true, true), ['u1', '']],
+			'recipient, read-only' => ['recipientReadOnly', $flags(false, false), ['u2', '']],
+			'recipient with write, in a shared folder' => ['recipientInSharedFolder', $flags(true, true), ['u2', '/matrix-folder']],
+			'file shared directly, with write (its mount root)' => ['directShareWithWrite', $flags(true, false), ['u2', '']],
+			'shared folder with edit, no create, file at its root' => ['editNoCreateAtShareRoot', $flags(true, true), ['u2', '']],
+			'shared folder with edit, no create, file in a subfolder' => ['editNoCreateInSubfolder', $flags(true, false), ['u2', '']],
+			'recipient who lost write after the token was issued' => ['lostWriteAfterIssue', $flags(false, false), ['u2', '']],
+			'link, read-only' => ['linkReadOnly', $link(false), null],
+			'link with write' => ['linkWithWrite', $link(true), null],
+			'link hiding downloads' => ['linkHidingDownloads', $link(false, export: false), null],
+			// Opened from the link, but the share page gives them a session of their own: a user session.
+			'logged-in link visitor with their own access' => ['linkVisitorWithOwnAccess', $flags(false, false), ['u2', '']],
+			'logged-in link visitor without their own access' => ['linkVisitorWithoutOwnAccess', $link(true), null],
 		];
 	}
 
-	/** @param array<string, string> $flags */
+	/**
+	 * @param array<string, string> $flags
+	 * @param ?array{string, string} $copyLandsIn
+	 */
 	#[DataProvider('sessions')]
-	public function testCheckFileInfoAndTheEndpointsAgree(string $session, array $flags): void {
+	public function testCheckFileInfoAndTheEndpointsAgree(string $session, array $flags, ?array $copyLandsIn): void {
 		/** @var WopiSession $editor */
 		$editor = $this->{$session}();
 
@@ -74,6 +83,18 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 			$this->assertStatus(403, $editor->putFile(self::fixture('template.ods'), lockFirst: false), 'PutFile');
 			$this->assertStatus(403, $editor->unlockWith('no-such-lock'), 'UNLOCK');
 		}
+
+		$copyName = 'copy-of-' . $session . '.odt';
+		$saved = $editor->putRelative(self::fixture('template.odt'), $copyName);
+		if ($copyLandsIn === null) {
+			$this->assertStatus(403, $saved, 'PUT_RELATIVE');
+		} else {
+			$this->assertStatus(200, $saved, 'PUT_RELATIVE');
+			$this->assertSame($copyName, json_decode((string)$saved->getBody(), true)['Name'] ?? null);
+			[$who, $folder] = $copyLandsIn;
+			$this->assertNotNull($this->davFileId($this->{$who}, $folder . '/' . $copyName), 'the copy is in ' . $who . "'s " . ($folder === '' ? 'own folder' : $folder));
+		}
+
 		$this->assertStatus($canRename ? 200 : 403, $editor->rename('renamed-by-matrix'), 'RENAME_FILE');
 	}
 

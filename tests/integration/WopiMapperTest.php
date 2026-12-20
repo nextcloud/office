@@ -50,6 +50,20 @@ final class WopiMapperTest extends TestCase {
 		}
 	}
 
+	/** A copy's session ends with the one that saved it; it is never longer than a fresh session. */
+	public function testASessionEndsNoLaterThanTheOneItIsBoundBy(): void {
+		$ceiling = WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false);
+		$soon = time() + 60;
+
+		$fresh = (int)$this->row($this->forUser($ceiling))['expiry'];
+		$bound = (int)$this->row($this->forUser($ceiling, expiresBy: $soon))['expiry'];
+		$boundLate = (int)$this->row($this->forUser($ceiling, expiresBy: $soon + 365 * 86400))['expiry'];
+
+		$this->assertSame($soon, $bound);
+		$this->assertGreaterThan($soon, $fresh);
+		$this->assertLessThanOrEqual($fresh + 5, $boundLate, 'no longer than a fresh session');
+	}
+
 	public function testTheTokenFindsItsSession(): void {
 		$issued = $this->forShareLink();
 
@@ -99,7 +113,7 @@ final class WopiMapperTest extends TestCase {
 		$this->sessions->getWopiForToken($issued->token());
 	}
 
-	private function forUser(Rights $ceiling): IssuedToken {
+	private function forUser(Rights $ceiling, ?int $expiresBy = null): IssuedToken {
 		return $this->sessions->generateFileToken(
 			fileId: self::FILE_ID,
 			ownerUid: 'owner',
@@ -107,6 +121,7 @@ final class WopiMapperTest extends TestCase {
 			version: '1',
 			ceiling: $ceiling,
 			serverHost: 'http://nc.local/',
+			expiresBy: $expiresBy,
 		);
 	}
 
