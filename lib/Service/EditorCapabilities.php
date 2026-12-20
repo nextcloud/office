@@ -40,7 +40,7 @@ final readonly class EditorCapabilities {
 	}
 
 	/**
-	 * @throws \UnexpectedValueException if the answer is not a JSON object
+	 * @throws \UnexpectedValueException if the answer is not a JSON object, or holds no capability
 	 */
 	public static function fromJson(string $json): self {
 		try {
@@ -51,17 +51,18 @@ final readonly class EditorCapabilities {
 		if (!$decoded instanceof \stdClass) {
 			throw new \UnexpectedValueException('The capabilities answer is not a JSON object');
 		}
-		// An error page or a catch-all JSON answer would otherwise replace good capabilities
-		// with "supports nothing".
-		if (!array_intersect(['productVersion', 'hasTemplateSource', 'hasMobileSupport', 'convert-to'], array_keys(get_object_vars($decoded)))) {
-			throw new \UnexpectedValueException('The capabilities answer has none of the known keys');
-		}
-		return self::fromArray([
+		$capabilities = self::fromArray([
 			'productVersion' => $decoded->productVersion ?? null,
 			'hasTemplateSource' => $decoded->hasTemplateSource ?? null,
 			'hasMobileSupport' => $decoded->hasMobileSupport ?? null,
 			'canConvert' => self::convertAvailable($decoded->{'convert-to'} ?? null),
 		]);
+		// An error page or a catch-all JSON answer would otherwise replace good capabilities
+		// with "supports nothing"; an editor server without capabilities answers 404 or 405.
+		if ($capabilities->isNone()) {
+			throw new \UnexpectedValueException('The capabilities answer holds no capability');
+		}
+		return $capabilities;
 	}
 
 	/**

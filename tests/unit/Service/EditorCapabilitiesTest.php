@@ -25,9 +25,8 @@ final class EditorCapabilitiesTest extends TestCase {
 	}
 
 	public function testAKeyThatIsMissingOrOfAnotherTypeReadsAsAbsent(): void {
-		$capabilities = EditorCapabilities::fromJson('{"hasTemplateSource":"true","hasMobileSupport":1,"convert-to":{"available":"yes"}}');
+		$capabilities = EditorCapabilities::fromJson('{"productVersion":"9.3.8","hasTemplateSource":"true","hasMobileSupport":1,"convert-to":{"available":"yes"}}');
 
-		$this->assertNull($capabilities->productVersion);
 		$this->assertFalse($capabilities->hasTemplateSource);
 		$this->assertFalse($capabilities->hasMobileSupport);
 		$this->assertFalse($capabilities->canConvert);
@@ -48,7 +47,7 @@ final class EditorCapabilitiesTest extends TestCase {
 
 	#[DataProvider('versionsNotKept')]
 	public function testKeepsAVersionOnlyWhenItIsDottedNumbers(mixed $version): void {
-		$capabilities = EditorCapabilities::fromJson((string)json_encode(['productVersion' => $version]));
+		$capabilities = EditorCapabilities::fromJson((string)json_encode(['productVersion' => $version, 'hasTemplateSource' => true]));
 
 		$this->assertNull($capabilities->productVersion);
 	}
@@ -66,6 +65,8 @@ final class EditorCapabilitiesTest extends TestCase {
 			// A known key, so only the depth limit refuses it.
 			'nested too deep' => ['{"productVersion":"9.3.8","x":' . str_repeat('{"a":', 10) . '1' . str_repeat('}', 10) . '}'],
 			'none of the known keys' => ['{"error":"Not found"}'],
+			'only a null version' => ['{"productVersion":null}'],
+			'nothing it can keep' => ['{"productVersion":"<b>","hasTemplateSource":false}'],
 			'empty' => ['{}'],
 		];
 	}
