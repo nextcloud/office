@@ -169,4 +169,11 @@ final class EditorCapabilitiesRefresherTest extends TestCase {
 
 		$this->assertSame(['https://eo.example.com/hosting/capabilities', 'https://eo.example.com/hosting/capabilities'], $this->fetched);
 	}
+
+	public function testTheBackgroundJobRunsHourlyOutsideTheMaintenanceWindowToo(): void {
+		$job = new RefreshEditorCapabilitiesJob($this->createMock(ITimeFactory::class), $this->refresher);
+
+		$this->assertSame(60 * 60, $job->getInterval());
+		$this->assertTrue($job->isTimeSensitive());
+	}
 }

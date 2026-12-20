@@ -11,12 +11,12 @@ namespace OCA\Office\BackgroundJob;
 
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCP\AppFramework\Utility\ITimeFactory;
-use OCP\BackgroundJob\IJob;
 use OCP\BackgroundJob\TimedJob;
 
 /**
  * Keeps the stored editor capabilities current; they change when the editor server is
- * upgraded, so an hourly fetch is enough.
+ * upgraded, so an hourly fetch is enough. Time-sensitive like the discovery job: as a
+ * time-insensitive job it would wait for the maintenance window, up to a day.
  */
 final class RefreshEditorCapabilitiesJob extends TimedJob {
 	public function __construct(
@@ -25,7 +25,6 @@ final class RefreshEditorCapabilitiesJob extends TimedJob {
 	) {
 		parent::__construct($time);
 		$this->setInterval(60 * 60);
-		$this->setTimeSensitivity(IJob::TIME_INSENSITIVE);
 	}
 
 	#[\Override]
