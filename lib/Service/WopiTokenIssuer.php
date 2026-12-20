@@ -68,7 +68,7 @@ class WopiTokenIssuer {
 			ownerUid: $ownerUid,
 			editorUid: (string)$this->userId,
 			version: $version,
-			ceiling: self::ceiling($canWrite, $hideDownload),
+			ceiling: self::ceiling($canWrite, $hideDownload, throughLink: false),
 			serverHost: $serverHost,
 		);
 	}
@@ -139,7 +139,7 @@ class WopiTokenIssuer {
 			editorUid: $editorUid,
 			guestDisplayname: $guestName,
 			version: $version,
-			ceiling: self::ceiling($canWrite, $hideDownload),
+			ceiling: self::ceiling($canWrite, $hideDownload, throughLink: true),
 			serverHost: $serverHost,
 			linkPasswordFp: Wopi::linkPasswordFingerprint($sharePassword),
 		);
@@ -149,7 +149,7 @@ class WopiTokenIssuer {
 	 * The most a session may ever do, fixed when it opens: the access checked on each
 	 * request can take rights away from it but never add any.
 	 */
-	public static function ceiling(bool $canWrite, bool $hideDownload): Rights {
+	public static function ceiling(bool $canWrite, bool $hideDownload, bool $throughLink): Rights {
 		// Built up from named rights, so a right added to WopiRight is in no session until it is placed here.
 		$ceiling = Rights::of(WopiRight::Read);
 		if ($canWrite) {
@@ -157,6 +157,11 @@ class WopiTokenIssuer {
 		}
 		if (!$hideDownload) {
 			$ceiling = $ceiling->with(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
+			// A copy saved from the document is a download too. Not through a link: where a guest's
+			// copy would go is the form-submit design's to settle.
+			if (!$throughLink) {
+				$ceiling = $ceiling->with(WopiRight::WriteRelative);
+			}
 		}
 		return $ceiling;
 	}

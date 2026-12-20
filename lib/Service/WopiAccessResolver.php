@@ -121,7 +121,9 @@ final class WopiAccessResolver {
 			true,
 		);
 		if ($canDownload) {
-			$rights = $rights->with(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
+			// WriteRelative needs no write on the file: the copy goes beside it, or to the user's own
+			// folder where they can't create files beside it.
+			$rights = $rights->with(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export, WopiRight::WriteRelative);
 		}
 
 		return new WopiAccess($file, $rights, $editor);

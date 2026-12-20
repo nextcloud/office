@@ -163,7 +163,7 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 			ownerUid: $ownerUid,
 			editorUid: $editorUid,
 			version: '1',
-			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false),
 			serverHost: self::baseUrl(),
 		);
 	}
@@ -176,7 +176,7 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 			editorUid: null,
 			guestDisplayname: 'Guest',
 			version: '1',
-			ceiling: WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false, throughLink: true),
 			serverHost: self::baseUrl(),
 			linkPasswordFp: Wopi::linkPasswordFingerprint(null),
 		);

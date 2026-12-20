@@ -40,7 +40,7 @@ final class WopiMapperTest extends TestCase {
 	}
 
 	public function testTheAccessTokenIsStoredOnlyAsItsHash(): void {
-		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false));
 
 		$row = $this->row($issued);
 
@@ -57,19 +57,19 @@ final class WopiMapperTest extends TestCase {
 	}
 
 	public function testTheStoredHashIsNotAToken(): void {
-		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false));
 
 		$this->expectException(UnknownTokenException::class);
 		$this->sessions->getWopiForToken($this->row($issued)['token_hash']);
 	}
 
 	public function testWhatASessionMayDoIsStoredAsIssued(): void {
-		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false, throughLink: false));
 
 		$row = $this->row($issued);
 
 		$this->assertSame('user', $row['principal']);
-		$this->assertSame('Read,Download,Print,Copy,Export', $row['rights_ceiling']);
+		$this->assertSame('Read,Download,Print,Copy,Export,WriteRelative', $row['rights_ceiling']);
 		$this->assertSame('default', $row['connection_id']);
 		$this->assertNull($row['link_password_fp']);
 		$link = $this->row($this->forShareLink());
@@ -91,7 +91,7 @@ final class WopiMapperTest extends TestCase {
 	/** A row that doesn't say consistently who opened it opens no session. */
 	#[DataProvider('principalsThatContradictTheRow')]
 	public function testASessionThatContradictsItsPrincipalIsUnknown(bool $throughLink, ?string $principal): void {
-		$issued = $throughLink ? $this->forShareLink() : $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
+		$issued = $throughLink ? $this->forShareLink() : $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false));
 		$this->sessions->getWopiForToken($issued->token());
 		$this->setPrincipal($issued, $principal);
 

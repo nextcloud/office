@@ -120,7 +120,7 @@ final class EditorControllerTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider('sessionRights')]
 	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, bool $phone, string $page): void {
 		$this->phone = $phone;
-		$this->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
+		$this->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false, throughLink: false)->names());
 		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
 			->with('http://eo-internal/hosting/wopi/word/' . $page . '<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $page . 'wopisrc=x&access_token=tok123');

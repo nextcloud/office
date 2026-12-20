@@ -63,7 +63,8 @@ final class WopiTokenIssuerTest extends TestCase {
 	/** A ceiling that leaves out every way to take the content away, or none. */
 	private function ceilingHidesDownload(bool $hidden): Callback {
 		return $this->callback(static function (Rights $ceiling) use ($hidden): bool {
-			foreach ([WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export] as $right) {
+			// A copy saved from the document is a download too.
+			foreach ([WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export, WopiRight::WriteRelative] as $right) {
 				if ($ceiling->has($right) === $hidden) {
 					return false;
 				}
@@ -165,7 +166,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with(82, 'owner-uid', 'admin', '1700000000', $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export'), $this->anything())
+			->with(82, 'owner-uid', 'admin', '1700000000', $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export,WriteRelative'), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer('admin')->forUser(82);
@@ -296,6 +297,18 @@ final class WopiTokenIssuerTest extends TestCase {
 			->willReturn(self::stored());
 
 		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', false, true, null);
+	}
+
+	/** A link session can't save a copy, whatever the link allows: where a guest's copy would go isn't settled. */
+	public function testALinkSessionCannotSaveACopy(): void {
+		$this->userFolderReturning($this->fileMock(), 'owner-uid');
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateGuestToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export'), $this->anything())
+			->willReturn(self::stored());
+
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', 'bob', 'Bob', true, false, null);
 	}
 
 	/** A right added to WopiRight is in no session until the issuer's rule places it. */
