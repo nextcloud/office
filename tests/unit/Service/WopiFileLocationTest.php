@@ -53,6 +53,21 @@ final class WopiFileLocationTest extends TestCase {
 		$this->assertSame('https://cloud.example/cloud' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
 	}
 
+	/**
+	 * Whether a link carries /index.php depends on the web server of the request it is built in:
+	 * the editor server's may rewrite to the front controller where the browser's doesn't.
+	 */
+	public function testLinksThroughIndexPhpEvenWhenTheEditorServersRequestLeavesItOut(): void {
+		$urlGenerator = $this->urlGenerator('/cloud');
+		$urlGenerator->method('linkToRoute')->willReturn('/cloud/apps/files/files/82?dir=/Reports&openfile=false');
+		$token = $this->token();
+		$token->setServerHost('https://cloud.example/cloud/');
+
+		$fields = (new WopiFileLocation($urlGenerator, $this->rootFolder('/Reports')))->breadcrumb($token, $this->file('Reports'));
+
+		$this->assertSame('https://cloud.example/cloud' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
+	}
+
 	/** @return array<string, array{string}> */
 	public static function addressesABrowserCannotOpen(): array {
 		return [

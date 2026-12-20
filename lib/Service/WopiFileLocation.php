@@ -82,6 +82,12 @@ final class WopiFileLocation {
 		if ($webroot !== '' && str_starts_with($path, $webroot)) {
 			$path = substr($path, strlen($webroot));
 		}
+		// Whether Nextcloud's links carry /index.php depends on the web server of the request at
+		// hand, and the editor server's may rewrite to the front controller where the browser's
+		// doesn't. A link through /index.php works on both.
+		if (!str_starts_with($path, '/index.php/')) {
+			$path = '/index.php' . $path;
+		}
 		return rtrim($serverHost, '/') . $path;
 	}
 }
