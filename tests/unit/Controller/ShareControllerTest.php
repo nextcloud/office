@@ -69,8 +69,9 @@ final class ShareControllerTest extends TestCase {
 		$this->share->method('getNode')->willReturnCallback(fn (): Node => $this->node);
 
 		$shareManager = $this->createMock(IShareManager::class);
+		// Case-insensitive, as a database collation can be: a URL may spell the token unlike the share does.
 		$shareManager->method('getShareByToken')->willReturnCallback(function (string $token): IShare {
-			if ($token !== 'shareTok') {
+			if (strtolower($token) !== 'sharetok') {
 				throw new \OCP\Share\Exceptions\ShareNotFound();
 			}
 			return $this->share;
@@ -307,6 +308,20 @@ final class ShareControllerTest extends TestCase {
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	/**
+	 * Core records the entered password under the token as the visitor's URL spelt it at /s/{token}, and the
+	 * password page sends them on to the same spelling here.
+	 */
+	public function testTheEnteredPasswordIsFoundUnderTheTokenTheVisitorUsed(): void {
+		$this->userSession->method('isLoggedIn')->willReturn(false);
+		$this->share->method('getPassword')->willReturn('hashed-password');
+		$this->sessionHolds([PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode(['SHARETOK' => 'hashed-password'])]);
+		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('SHARETOK'));
 	}
 
 	/** @return array<string, array{array<string, mixed>}> */
