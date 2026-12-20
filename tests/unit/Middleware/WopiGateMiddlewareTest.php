@@ -723,6 +723,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),
+			$this->createMock(IFilenameValidator::class),
 		);
 	}
 }

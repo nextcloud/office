@@ -11,8 +11,11 @@ namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\RelativeTargetExistsException;
+use OCA\Office\Exception\RelativeTargetNotAllowedException;
 use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\IFilenameValidator;
+use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
@@ -35,6 +38,7 @@ final class RelativeFileCreator {
 		private WopiTokenIssuer $tokenIssuer,
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
+		private IFilenameValidator $filenameValidator,
 	) {
 	}
 
@@ -68,6 +72,7 @@ final class RelativeFileCreator {
 	 *
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
+	 * @throws RelativeTargetNotAllowedException if the free name is not allowed, e.g. " (2)" takes it past the length limit
 	 * @throws LockedException if another request holds the folder for too long
 	 * @throws NotPermittedException
 	 */
@@ -78,11 +83,28 @@ final class RelativeFileCreator {
 			if ($exactName && $folder->nodeExists($name)) {
 				throw new RelativeTargetExistsException('A file with the requested name already exists');
 			}
-			$file = $folder->newFile($exactName ? $name : $folder->getNonExistingName($name), $content);
+			$target = $exactName ? $name : $this->freeName($folder, $name);
+			$file = $folder->newFile($target, $content);
 		} finally {
 			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		}
 		return $file;
+	}
+
+	/**
+	 * The next free name in $folder. The requested name was checked; the free one can be longer,
+	 * and core would only refuse it while writing.
+	 *
+	 * @throws RelativeTargetNotAllowedException
+	 */
+	private function freeName(Folder $folder, string $name): string {
+		$free = $folder->getNonExistingName($name);
+		try {
+			$this->filenameValidator->validateFilename($free);
+		} catch (InvalidPathException $e) {
+			throw new RelativeTargetNotAllowedException('The free name for the copy is not allowed', 0, $e);
+		}
+		return $free;
 	}
 
 	/**

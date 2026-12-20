@@ -12,6 +12,7 @@ namespace OCA\Office\Controller;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\RelativeTargetExistsException;
+use OCA\Office\Exception\RelativeTargetNotAllowedException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
@@ -512,6 +513,8 @@ class WopiController extends Controller {
 			return new JSONResponse($this->relativeFiles->describe($copy, $creator));
 		} catch (RelativeTargetExistsException) {
 			return new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
+		} catch (RelativeTargetNotAllowedException) {
+			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		} catch (NotPermittedException) {
 			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
 		} catch (LockedException|StorageNotAvailableException $e) {

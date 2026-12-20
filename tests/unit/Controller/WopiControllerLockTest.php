@@ -37,6 +37,7 @@ use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
+use OCP\Files\FileNameTooLongException;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\InvalidCharacterInPathException;
@@ -74,6 +75,8 @@ final class WopiControllerLockTest extends TestCase {
 	private Folder&MockObject $homeFolder;
 	/** @var array<string, string> What PutRelativeFile created, by name, in the order it did. */
 	private array $created = [];
+	private ?\Throwable $createThrows = null;
+	private ?\Throwable $freeNameThrows = null;
 	private ILockingProvider&MockObject $lockingProvider;
 	private WopiTokenIssuer&MockObject $tokenIssuer;
 	private MemoryCache $throttleCache;
@@ -122,7 +125,6 @@ final class WopiControllerLockTest extends TestCase {
 		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(static fn (string $route, array $params): string => 'http://nc.local/' . $route . '/' . $params['fileId']);
 		$discovery = $this->createMock(DiscoveryService::class);
 		$discovery->method('editorReachableUrl')->willReturnArgument(0);
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery);
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->wopiLockMapper = $this->createMock(WopiLockMapper::class);
 		$this->userManager = $this->createMock(IUserManager::class);
@@ -172,7 +174,12 @@ final class WopiControllerLockTest extends TestCase {
 			if (in_array($name, $this->forbiddenNames, true)) {
 				throw new ReservedWordException();
 			}
+			// As core: more than 250 bytes doesn't fit the file cache.
+			if (strlen($name) > 250) {
+				throw new FileNameTooLongException();
+			}
 		});
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -1582,6 +1589,9 @@ final class WopiControllerLockTest extends TestCase {
 		$taken = fn (string $name): bool => in_array($name, $existing, true) || array_key_exists($name, $this->created);
 		$folder->method('nodeExists')->willReturnCallback($taken);
 		$folder->method('getNonExistingName')->willReturnCallback(function (string $name) use ($taken): string {
+			if ($this->freeNameThrows !== null) {
+				throw $this->freeNameThrows;
+			}
 			$base = pathinfo($name, PATHINFO_FILENAME);
 			$extension = pathinfo($name, PATHINFO_EXTENSION);
 			for ($n = 2, $candidate = $name; $taken($candidate); $n++) {
@@ -1590,6 +1600,9 @@ final class WopiControllerLockTest extends TestCase {
 			return $candidate;
 		});
 		$folder->method('newFile')->willReturnCallback(function (string $name, $content) use ($id): File {
+			if ($this->createThrows !== null) {
+				throw $this->createThrows;
+			}
 			$this->created[$name] = is_resource($content) ? (string)stream_get_contents($content) : (string)$content;
 			$file = $this->createMock(File::class);
 			$file->method('getId')->willReturn($id * 100 + count($this->created));
@@ -1600,11 +1613,11 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/** The session's document, report.docx, in $folder; it must never be written. */
-	private function sourceIn(Folder $folder, bool $updateable = true): File&MockObject {
+	private function sourceIn(Folder $folder, bool $updateable = true, string $name = 'report.docx'): File&MockObject {
 		$file = $this->createMock(File::class);
 		$file->method('getParent')->willReturn($folder);
 		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
-		$file->method('getName')->willReturn('report.docx');
+		$file->method('getName')->willReturn($name);
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
 		$file->method('isReadable')->willReturn(true);
 		$file->method('isUpdateable')->willReturn($updateable);
@@ -1708,6 +1721,65 @@ final class WopiControllerLockTest extends TestCase {
 		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx', 'Taken.docx']));
 
 		$this->assertSame($status, $this->putRelative($headers)->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	/**
+	 * A free name is the requested one plus " (2)": at the length limit, that no longer fits.
+	 *
+	 * @return array<string, array{string, list<string>, string, int, list<string>}>
+	 */
+	public static function freeNamesAtTheLengthLimit(): array {
+		$atLimit = str_repeat('a', 245) . '.docx';
+		$fourShort = str_repeat('c', 241) . '.docx';
+		return [
+			'a taken name at the limit' => [$atLimit, [$atLimit], 'report.docx', Http::STATUS_BAD_REQUEST, []],
+			'an extension giving a taken name at the limit' => ['.docx', [$atLimit], $atLimit, Http::STATUS_BAD_REQUEST, []],
+			'a taken name that " (2)" takes one over' => [str_repeat('b', 242) . '.docx', [str_repeat('b', 242) . '.docx'], 'report.docx', Http::STATUS_BAD_REQUEST, []],
+			'a taken name that " (2)" takes to the limit' => [$fourShort, [$fourShort], 'report.docx', Http::STATUS_OK, [str_repeat('c', 241) . ' (2).docx']],
+		];
+	}
+
+	/**
+	 * @param list<string> $existing
+	 * @param list<string> $created
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('freeNamesAtTheLengthLimit')]
+	public function testAFreeNameOverTheLengthLimitIsRefused(string $target, array $existing, string $source, int $status, array $created): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, $existing), name: $source);
+		$this->copiesGetATokenOfTheirOwn();
+		$released = [];
+		$this->lockingProvider->method('releaseLock')->willReturnCallback(function (string $key) use (&$released): void {
+			$released[] = $key;
+		});
+
+		$this->assertSame($status, $this->putRelative(['X-WOPI-SuggestedTarget' => $target])->getStatus());
+		$this->assertSame($created, array_keys($this->created));
+		$this->assertSame(['office/put-relative/7'], $released, 'the folder is let go');
+	}
+
+	/** @return array<string, array{string}> */
+	public static function stepsWhereCoreRefusesThePath(): array {
+		return [
+			'picking the free name' => ['freeName'],
+			'writing the file' => ['create'],
+		];
+	}
+
+	/** Only the free name's own check is a 400: core refusing the path for another reason stays a logged failure. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('stepsWhereCoreRefusesThePath')]
+	public function testAPathCoreRefusesForAnotherReasonIsAFailureNotARefusedName(string $step): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		if ($step === 'freeName') {
+			$this->freeNameThrows = new InvalidPathException('Path too long');
+		} else {
+			$this->createThrows = new InvalidPathException('Path too long');
+		}
+		$this->logger->expects($this->once())->method('error');
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame([], $this->created);
 	}
 

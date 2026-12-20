@@ -94,4 +94,25 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertStatus(400, $editor->putRelative('escape', '..'), 'Save As as the parent folder');
 		$this->assertNull($this->davFileId($this->u1, '/escape.odt'));
 	}
+
+	/** @return array<string, array{string, string, string}> target, document, the name " (2)" would give */
+	public static function freeNamesOverTheLengthLimit(): array {
+		$atLimit = str_repeat('a', 245) . '.docx';
+		$oneShort = str_repeat('b', 242) . '.docx';
+		return [
+			'a taken name at the limit' => [$atLimit, $atLimit, str_repeat('a', 245) . ' (2).docx'],
+			'an extension giving a taken name at the limit' => ['.docx', $atLimit, str_repeat('a', 245) . ' (2).docx'],
+			'a taken name that " (2)" takes one over' => [$oneShort, $oneShort, str_repeat('b', 242) . ' (2).docx'],
+		];
+	}
+
+	/** A free name is the requested one plus " (2)": past the 250-byte limit, the target is refused and nothing is created. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('freeNamesOverTheLengthLimit')]
+	public function testAFreeNameOverTheLengthLimitIsRefused(string $target, string $document, string $freeName): void {
+		$file = $this->upload($this->u1, 'template.odt', '/' . $document);
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+
+		$this->assertStatus(400, $editor->putRelative('copy', $target), 'Save As');
+		$this->assertNull($this->davFileId($this->u1, '/' . $freeName));
+	}
 }
