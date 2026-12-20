@@ -206,7 +206,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken());
 
 		// On the address the token was issued for, which PostMessageOrigin also uses.
-		$this->assertSame('http://editor.local/index.php/apps/files/files/82?dir=/Reports&openfile=false', $data['BreadcrumbFolderUrl'] ?? null);
+		$this->assertSame('https://cloud.example/index.php/apps/files/files/82?dir=/Reports&openfile=false', $data['BreadcrumbFolderUrl'] ?? null);
 		$this->assertSame('Reports', $data['BreadcrumbFolderName'] ?? null);
 	}
 
@@ -225,7 +225,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$wopi->setFileid(82);
 		$wopi->setOwnerUid('alice');
 		$wopi->setEditorUid('alice');
-		$wopi->setServerHost('http://editor.local/');
+		$wopi->setServerHost('https://cloud.example/');
 		return StoredSession::issuedWith($wopi);
 	}
 

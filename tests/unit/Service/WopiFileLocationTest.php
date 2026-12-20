@@ -25,7 +25,7 @@ use PHPUnit\Framework\TestCase;
 final class WopiFileLocationTest extends TestCase {
 	private const PATH = '/index.php/apps/files/files/82?dir=/Reports&openfile=false';
 
-	public function testLinksToTheFilesViewOfTheFolderWithTheFileSelectedNotOpened(): void {
+	public function testLinksToTheFilesViewOfTheFolderWithTheFileIdAndOpenfileFalse(): void {
 		$urlGenerator = $this->urlGenerator();
 		$urlGenerator->expects($this->once())->method('linkToRoute')
 			->with('files.view.indexViewFileid', ['view' => 'files', 'fileid' => 82, 'dir' => '/Reports', 'openfile' => 'false'])
