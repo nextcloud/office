@@ -82,6 +82,8 @@ final class WopiFileLocationTest extends TestCase {
 			'none' => [''],
 			// The column's default, which has no scheme: the link would resolve relative to the editor.
 			'no scheme' => ['localhost'],
+			'another scheme' => ['javascript:alert(1)//'],
+			'a scheme not at the start' => ['x https://cloud.example/'],
 		];
 	}
 
