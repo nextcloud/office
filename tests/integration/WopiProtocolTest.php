@@ -395,6 +395,27 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertSame(200, $response->getStatusCode());
 	}
 
+	/**
+	 * The editor server may reach Nextcloud by another address than the user's browser
+	 * (callback_url): the link is on the address the token was issued for.
+	 */
+	public function testCheckFileInfoLinksOnTheAddressTheTokenWasIssuedForNotTheOneTheEditorCalled(): void {
+		$file = $this->createTestFile('other-host.docx');
+		$token = Server::get(WopiMapper::class)->generateFileToken(
+			fileId: $file->getId(),
+			ownerUid: static::TEST_USER,
+			editorUid: static::TEST_USER,
+			version: (string)$file->getMTime(),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+			serverHost: 'https://browser-facing.example/',
+		);
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $token->token()))->getBody(), true);
+
+		$this->assertStringStartsWith('https://browser-facing.example/', $body['BreadcrumbFolderUrl'] ?? '');
+		$this->assertStringContainsString('/apps/files/files/' . $file->getId() . '?', $body['BreadcrumbFolderUrl'] ?? '');
+	}
+
 	public function testCheckFileInfoNamesNoFolderForAFileInTheHomeFolder(): void {
 		$file = $this->createTestFile('at-home.docx');
 

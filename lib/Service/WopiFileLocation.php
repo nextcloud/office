@@ -39,7 +39,8 @@ final class WopiFileLocation {
 	 */
 	public function breadcrumb(Wopi $token, File $file): array {
 		$uid = $token->getEditorUid();
-		if ($token->isShareSession() || $uid === null || $uid === '') {
+		$serverHost = $token->getServerHost();
+		if ($token->isShareSession() || $uid === null || $uid === '' || $serverHost === '') {
 			return [];
 		}
 
@@ -56,19 +57,31 @@ final class WopiFileLocation {
 		// The folder of the path the session uses, which a file reached along several paths
 		// needs: Files' /f/{fileid} would pick its own. openfile=false shows the file there
 		// instead of opening it in the editor again; these are the parameters /f/ sends on.
-		$fields = [
-			'BreadcrumbFolderUrl' => $this->urlGenerator->linkToRouteAbsolute('files.view.indexViewFileid', [
-				'view' => 'files',
-				'fileid' => $file->getId(),
-				'dir' => $folder,
-				'openfile' => 'false',
-			]),
-		];
+		$path = $this->urlGenerator->linkToRoute('files.view.indexViewFileid', [
+			'view' => 'files',
+			'fileid' => $file->getId(),
+			'dir' => $folder,
+			'openfile' => 'false',
+		]);
+		$fields = ['BreadcrumbFolderUrl' => $this->onBrowserFacingHost($serverHost, $path)];
 		// The home folder itself has no name of its own to show.
 		if ($folder !== '/') {
 			$fields['BreadcrumbFolderName'] = $parent->getName();
 		}
 
 		return $fields;
+	}
+
+	/**
+	 * The user's browser opens the link, but CheckFileInfo comes from the editor server, which
+	 * may reach Nextcloud by another address (callback_url). The token keeps the address the
+	 * browser opened the editor from, with the web root, as the base for the link.
+	 */
+	private function onBrowserFacingHost(string $serverHost, string $path): string {
+		$webroot = $this->urlGenerator->getWebroot();
+		if ($webroot !== '' && str_starts_with($path, $webroot)) {
+			$path = substr($path, strlen($webroot));
+		}
+		return rtrim($serverHost, '/') . $path;
 	}
 }

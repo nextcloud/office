@@ -205,7 +205,8 @@ final class WopiCheckFileInfoTest extends TestCase {
 	public function testPointsAUsersOwnSessionToTheFilesFolder(): void {
 		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken());
 
-		$this->assertSame('http://nc.local/index.php/apps/files/files/82?dir=/Reports&openfile=false', $data['BreadcrumbFolderUrl'] ?? null);
+		// On the address the token was issued for, which PostMessageOrigin also uses.
+		$this->assertSame('http://editor.local/index.php/apps/files/files/82?dir=/Reports&openfile=false', $data['BreadcrumbFolderUrl'] ?? null);
 		$this->assertSame('Reports', $data['BreadcrumbFolderName'] ?? null);
 	}
 
@@ -252,8 +253,9 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$lockManager->method('getLocks')->willReturn([]);
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
-		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(
-			static fn (string $route, array $params): string => 'http://nc.local/index.php/apps/files/files/' . $params['fileid'] . '?dir=' . $params['dir'] . '&openfile=' . $params['openfile'],
+		$urlGenerator->method('getWebroot')->willReturn('');
+		$urlGenerator->method('linkToRoute')->willReturnCallback(
+			static fn (string $route, array $params): string => '/index.php/apps/files/files/' . $params['fileid'] . '?dir=' . $params['dir'] . '&openfile=' . $params['openfile'],
 		);
 		$userFolder = $this->createMock(Folder::class);
 		$userFolder->method('getRelativePath')->willReturnCallback(static fn (string $path): ?string => $path === '/alice/files/Reports' ? '/Reports' : null);

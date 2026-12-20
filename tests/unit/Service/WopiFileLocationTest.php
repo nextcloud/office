@@ -19,20 +19,45 @@ use OCP\Files\NotPermittedException;
 use OCP\IURLGenerator;
 use OCP\User\Exceptions\UserNotFoundException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 final class WopiFileLocationTest extends TestCase {
-	private const LINK = 'http://nc.local/index.php/apps/files/files/82?dir=/Reports&openfile=false';
+	private const PATH = '/index.php/apps/files/files/82?dir=/Reports&openfile=false';
 
 	public function testLinksToTheFileInTheFolderTheSessionReachesItThroughWithoutOpeningIt(): void {
-		$urlGenerator = $this->createMock(IURLGenerator::class);
-		$urlGenerator->expects($this->once())->method('linkToRouteAbsolute')
+		$urlGenerator = $this->urlGenerator();
+		$urlGenerator->expects($this->once())->method('linkToRoute')
 			->with('files.view.indexViewFileid', ['view' => 'files', 'fileid' => 82, 'dir' => '/Reports', 'openfile' => 'false'])
-			->willReturn(self::LINK);
+			->willReturn(self::PATH);
 
 		$fields = (new WopiFileLocation($urlGenerator, $this->rootFolder('/Reports')))->breadcrumb($this->token(), $this->file('Reports'));
 
-		$this->assertSame(self::LINK, $fields['BreadcrumbFolderUrl'] ?? null);
+		$this->assertSame('https://cloud.example' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
+	}
+
+	/**
+	 * CheckFileInfo comes from the editor server, which with callback_url set reaches Nextcloud
+	 * by an address the user's browser may not: the link must not be built on it.
+	 */
+	public function testBuildsTheLinkOnTheAddressTheBrowserOpenedTheEditorFromNotTheEditorServers(): void {
+		$urlGenerator = $this->urlGenerator('/cloud');
+		$urlGenerator->method('linkToRoute')->willReturn('/cloud' . self::PATH);
+		$urlGenerator->expects($this->never())->method('linkToRouteAbsolute');
+		$urlGenerator->expects($this->never())->method('getAbsoluteURL');
+		$token = $this->token();
+		$token->setServerHost('https://cloud.example/cloud/');
+
+		$fields = (new WopiFileLocation($urlGenerator, $this->rootFolder('/Reports')))->breadcrumb($token, $this->file('Reports'));
+
+		$this->assertSame('https://cloud.example/cloud' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
+	}
+
+	public function testSendsNoLocationWithoutTheAddressTheBrowserUses(): void {
+		$token = $this->token();
+		$token->setServerHost('');
+
+		$this->assertSame([], $this->breadcrumb($token, $this->file('Reports'), '/Reports'));
 	}
 
 	public function testNamesTheFolderTheFileIsIn(): void {
@@ -69,7 +94,7 @@ final class WopiFileLocationTest extends TestCase {
 		$rootFolder = $this->createMock(IRootFolder::class);
 		$rootFolder->method('getUserFolder')->willThrowException($failure);
 
-		$this->assertSame([], (new WopiFileLocation($this->createMock(IURLGenerator::class), $rootFolder))->breadcrumb($this->token(), $this->file('Reports')));
+		$this->assertSame([], (new WopiFileLocation($this->urlGenerator(), $rootFolder))->breadcrumb($this->token(), $this->file('Reports')));
 	}
 
 	public function testSendsNoLocationForAFolderOutsideTheEditorsTree(): void {
@@ -92,9 +117,15 @@ final class WopiFileLocationTest extends TestCase {
 
 	/** @return array<string, string> */
 	private function breadcrumb(Wopi $token, File $file, ?string $relativeParentPath): array {
-		$urlGenerator = $this->createMock(IURLGenerator::class);
-		$urlGenerator->method('linkToRouteAbsolute')->willReturn(self::LINK);
+		$urlGenerator = $this->urlGenerator();
+		$urlGenerator->method('linkToRoute')->willReturn(self::PATH);
 		return (new WopiFileLocation($urlGenerator, $this->rootFolder($relativeParentPath)))->breadcrumb($token, $file);
+	}
+
+	private function urlGenerator(string $webroot = ''): IURLGenerator&MockObject {
+		$urlGenerator = $this->createMock(IURLGenerator::class);
+		$urlGenerator->method('getWebroot')->willReturn($webroot);
+		return $urlGenerator;
 	}
 
 	private function rootFolder(?string $relativeParentPath): IRootFolder {
@@ -124,6 +155,7 @@ final class WopiFileLocationTest extends TestCase {
 		$wopi->setFileid(82);
 		$wopi->setOwnerUid('alice');
 		$wopi->setEditorUid('alice');
+		$wopi->setServerHost('https://cloud.example/');
 		return $wopi;
 	}
 }
