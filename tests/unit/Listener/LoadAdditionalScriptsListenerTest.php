@@ -100,7 +100,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 		// Files pages never fetch discovery.
 		$clientService->expects($this->never())->method('newClient');
 		$discovery = new DiscoveryService(
-			new EditorServerClient($clientService, $appConfig),
+			new EditorServerClient($clientService, $appConfig, $this->createMock(LoggerInterface::class)),
 			$this->createMock(ICacheFactory::class),
 			$appConfig,
 			$this->createMock(LoggerInterface::class),
