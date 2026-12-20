@@ -18,6 +18,7 @@ use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
+use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
@@ -25,6 +26,7 @@ use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\ArrivingBody;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
+use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
@@ -39,6 +41,7 @@ use OCP\Files\ReservedWordException;
 use OCP\Files\Storage\IStorage;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
+use OCP\ICacheFactory;
 use OCP\IRequest;
 use OCP\ITempManager;
 use OCP\IUser;
@@ -56,6 +59,7 @@ final class WopiControllerLockTest extends TestCase {
 	private IUserManager&MockObject $userManager;
 	private ILockManager&MockObject $lockManager;
 	private LoggerInterface&MockObject $logger;
+	private LogThrottle $logThrottle;
 	private IShareManager&MockObject $shareManager;
 	/** @var list<File> What the editor's user folder returns for the token's file id. */
 	private array $userFolderNodes = [];
@@ -91,6 +95,9 @@ final class WopiControllerLockTest extends TestCase {
 	private array $validatedNames = [];
 
 	protected function setUp(): void {
+		$throttleCaches = $this->createMock(ICacheFactory::class);
+		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
+		$this->logThrottle = new LogThrottle($throttleCaches);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->wopiLockMapper = $this->createMock(WopiLockMapper::class);
@@ -165,7 +172,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager());
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -173,6 +180,7 @@ final class WopiControllerLockTest extends TestCase {
 			new WopiTokenLookup($accessToken, $this->wopiMapper),
 			$this->sessionAccess(),
 			$this->logger,
+			$this->logThrottle,
 		);
 
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
@@ -355,7 +363,7 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param \Closure(): (resource|false) $openBody
 	 */
 	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
-		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $openBody) extends WopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $openBody) extends WopiController {
 			/** @param \Closure(): (resource|false) $openBody */
 			public function __construct(
 				string $appName,
@@ -366,9 +374,10 @@ final class WopiControllerLockTest extends TestCase {
 				IFilenameValidator $filenameValidator,
 				WopiSessionAccess $sessionAccess,
 				ITempManager $tempManager,
+				LogThrottle $logThrottle,
 				private \Closure $openBody,
 			) {
-				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager);
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle);
 			}
 
 			#[\Override]
@@ -510,7 +519,7 @@ final class WopiControllerLockTest extends TestCase {
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
 		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://memory', 'w+b');
@@ -526,7 +535,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager()) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -669,6 +678,17 @@ final class WopiControllerLockTest extends TestCase {
 		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus();
 
 		$this->assertSame(Http::STATUS_LENGTH_REQUIRED, $status);
+	}
+
+	/** Behind a front end that drops the Content-Length, every save hits this: it is a warning once in five minutes. */
+	public function testARepeatedEmptySaveWithoutContentLengthIsLoggedAtDebug(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('without a Content-Length'));
+		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('without a Content-Length'));
+
+		foreach ([1, 2] as $save) {
+			$this->assertSame(Http::STATUS_LENGTH_REQUIRED, $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus());
+		}
 	}
 
 	public function testAnEmptyBodyDeclaredEmptyEmptiesTheDocument(): void {

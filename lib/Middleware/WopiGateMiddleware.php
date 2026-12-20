@@ -16,6 +16,7 @@ use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Wopi\Rights;
@@ -27,6 +28,7 @@ use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Middleware;
 use OCP\IRequest;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 /**
  * One gate for every WOPI endpoint, after the allowlist and the proof check. It finds the
@@ -43,6 +45,7 @@ final class WopiGateMiddleware extends Middleware {
 		private WopiTokenLookup $tokenLookup,
 		private WopiSessionAccess $sessionAccess,
 		private LoggerInterface $logger,
+		private LogThrottle $logThrottle,
 	) {
 	}
 
@@ -132,7 +135,11 @@ final class WopiGateMiddleware extends Middleware {
 		if ($exception->status >= 500) {
 			$context['exception'] = $exception->getPrevious();
 		}
-		$this->logger->log($exception->level, 'Refused WOPI request for file {fileId} with {status}: {reason}', $context);
+		// A warning the caller can repeat on every request (an outage under autosave) is one line in five minutes.
+		$level = $exception->level === LogLevel::WARNING && !$this->logThrottle->allows('wopi-gate-refused-' . $exception->status, 300)
+			? LogLevel::DEBUG
+			: $exception->level;
+		$this->logger->log($level, 'Refused WOPI request for file {fileId} with {status}: {reason}', $context);
 		return new JSONResponse([], $exception->status);
 	}
 }

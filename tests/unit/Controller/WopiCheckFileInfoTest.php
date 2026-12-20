@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Controller;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiUserScope;
@@ -24,6 +25,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\IAppConfig;
+use OCP\ICacheFactory;
 use OCP\IRequest;
 use OCP\ITempManager;
 use OCP\IUser;
@@ -119,7 +121,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$lockManager = $this->createMock(ILockManager::class);
 		$lockManager->method('getLocks')->willReturn([]);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class));
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), new LogThrottle($this->createMock(ICacheFactory::class)));
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();

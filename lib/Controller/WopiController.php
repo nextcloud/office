@@ -13,6 +13,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
@@ -55,6 +56,7 @@ class WopiController extends Controller {
 		private IFilenameValidator $filenameValidator,
 		private WopiSessionAccess $sessionAccess,
 		private ITempManager $tempManager,
+		private LogThrottle $logThrottle,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -258,7 +260,10 @@ class WopiController extends Controller {
 				// editor sent, so an empty body can't be told from a lost one, even for a document that is still
 				// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
 				if ($declared === null && $received === 0) {
-					$this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
+					// Behind a front end that drops the length, every save lands here: once in five minutes as a warning.
+					$this->logThrottle->allows('wopi-putfile-empty-without-length', 300)
+						? $this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId])
+						: $this->logger->debug('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
 					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
 				}
 
