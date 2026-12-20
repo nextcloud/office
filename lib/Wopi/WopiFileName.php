@@ -28,16 +28,18 @@ final class WopiFileName {
 	}
 
 	/**
-	 * The name X-WOPI-SuggestedTarget asks for, as UTF-8: a target that is only an extension, '.pdf',
-	 * goes after $sourceName's base name. '.' and '..' are names, for the validator to refuse. Null when
-	 * the header isn't valid UTF-7.
+	 * The name X-WOPI-SuggestedTarget asks for, as UTF-8: a target that begins with a period ('.pdf',
+	 * '.tar.gz') is an extension and goes after $sourceName's base name. '.' and '..' are names, for the
+	 * validator to refuse. Null when the header isn't valid UTF-7.
 	 */
 	public static function suggested(string $header, string $sourceName): ?string {
 		$target = self::decode($header);
 		if ($target === null) {
 			return null;
 		}
-		return preg_match('/^\.[^.]+$/', $target) === 1 ? pathinfo($sourceName, PATHINFO_FILENAME) . $target : $target;
+		return str_starts_with($target, '.') && !in_array($target, ['.', '..'], true)
+			? pathinfo($sourceName, PATHINFO_FILENAME) . $target
+			: $target;
 	}
 
 	/** Whether $name may name a file in Nextcloud. */

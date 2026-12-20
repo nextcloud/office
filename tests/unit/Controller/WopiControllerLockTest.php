@@ -1667,6 +1667,26 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['report.pdf'], array_keys($this->created));
 	}
 
+	/** @return array<string, array{string, string}> */
+	public static function targetsThatAreAnExtension(): array {
+		return [
+			'one extension' => ['.pdf', 'report.pdf'],
+			'a double extension' => ['.tar.gz', 'report.tar.gz'],
+			'an extension starting with a dot' => ['..pdf', 'report..pdf'],
+		];
+	}
+
+	/** As the spec: a suggested target that begins with a period is an extension for the document's name. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('targetsThatAreAnExtension')]
+	public function testASuggestedTargetBeginningWithAPeriodIsAnExtension(string $target, string $name): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => $target])->getStatus());
+		$this->assertSame([$name], array_keys($this->created));
+	}
+
 	public function testATargetNameIsDecodedFromUtf7(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7));
