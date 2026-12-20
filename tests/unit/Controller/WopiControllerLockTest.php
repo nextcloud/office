@@ -695,10 +695,23 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
 	}
 
-	public function testANegativeContentLengthIsRefusedBeforeTheBodyIsCopied(): void {
+	/** @return array<string, array{string}> */
+	public static function contentLengthsThatAreNotALength(): array {
+		return [
+			'negative' => ['-5'],
+			'not a number' => ['abc'],
+			'a number with text after it' => ['0abc'],
+			'a fraction' => ['1.5'],
+			'signed' => ['+5'],
+		];
+	}
+
+	/** Cast to an integer, 'abc' would read as a declared empty save and empty the document. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('contentLengthsThatAreNotALength')]
+	public function testAContentLengthThatIsNotALengthIsRefusedBeforeTheBodyIsCopied(string $contentLength): void {
 		$this->lockedFileForPut(expectWrite: false);
 
-		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '-5'], fn () => $this->watchedBody(str_repeat('x', 50)))->putFile(82)->getStatus();
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => $contentLength], fn () => $this->watchedBody(''))->putFile(82)->getStatus();
 
 		$this->assertFalse($this->bodyRead, 'the whole body was read');
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);

@@ -221,10 +221,11 @@ class WopiController extends Controller {
 			try {
 				$freespace = $file->getStorage()->free_space($file->getInternalPath());
 				$header = $this->request->getHeader('Content-Length');
-				$declared = $header === '' ? null : (int)$header;
-				if ($declared !== null && $declared < 0) {
+				// Digits only: cast to an integer, 'abc' would read as a declared empty save.
+				if ($header !== '' && !ctype_digit($header)) {
 					return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
 				}
+				$declared = $header === '' ? null : (int)$header;
 				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
 				// A float beyond the largest integer would cast to garbage: treat it as unlimited.
 				$room = $freespace !== false && $freespace >= 0 && $freespace < PHP_INT_MAX ? (int)$freespace : null;
