@@ -25,6 +25,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use GuzzleHttp\Cookie\CookieJar;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\TokenManager;
@@ -129,6 +130,41 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		]);
 
 		$this->assertSame(303, $response->getStatusCode());
+	}
+
+	/**
+	 * A visitor who entered the link's password at /s/{token} can open the document until the password changes;
+	 * after that the old password no longer opens a new session.
+	 */
+	public function testAVisitorWhoEnteredTheLinkPasswordIsAskedAgainOnceItChanges(): void {
+		$file = $this->createTestFile('share-password-changes.docx');
+		$share = $this->createLinkShare($file, Constants::PERMISSION_READ, 'Link-password#2026');
+		$browser = ['cookies' => new CookieJar(), 'allow_redirects' => false];
+		$openShare = '/index.php/apps/office/open/share/' . $share->getToken();
+		$askedForThePassword = function (string $when) use ($openShare, $browser, $share): void {
+			$response = static::$http->get($openShare, $browser);
+			$this->assertSame(303, $response->getStatusCode(), $when);
+			$this->assertStringEndsWith('/s/' . $share->getToken(), $response->getHeaderLine('Location'), $when);
+		};
+
+		$askedForThePassword('opening before the password was entered');
+
+		$prompt = static::$http->get('/index.php/s/' . $share->getToken() . '/authenticate/showShare', $browser);
+		$this->assertSame(200, $prompt->getStatusCode());
+		$this->assertSame(1, preg_match('/data-requesttoken="([^"]+)"/', (string)$prompt->getBody(), $requestToken));
+		$entered = static::$http->post('/index.php/s/' . $share->getToken() . '/authenticate/showShare', $browser + [
+			'form_params' => ['password' => 'Link-password#2026', 'requesttoken' => html_entity_decode($requestToken[1])],
+		]);
+		$this->assertSame(303, $entered->getStatusCode(), 'Nextcloud accepts the link password');
+
+		$this->assertSame(200, static::$http->get($openShare, $browser)->getStatusCode(), 'opening with the password entered');
+
+		$shareManager = Server::get(IManager::class);
+		$changed = $shareManager->getShareById('ocinternal:' . $share->getId());
+		$changed->setPassword('Other-password#2026');
+		$shareManager->updateShare($changed);
+
+		$askedForThePassword('opening after the password changed');
 	}
 
 	public function testOpenShareReturns403ForUnreadableShareAsUnauthenticatedGuest(): void {
