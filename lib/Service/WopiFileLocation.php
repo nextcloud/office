@@ -40,7 +40,7 @@ final class WopiFileLocation {
 	public function breadcrumb(Wopi $token, File $file): array {
 		$uid = $token->getEditorUid();
 		$serverHost = $token->getServerHost();
-		if ($token->isShareSession() || $uid === null || $uid === '' || $serverHost === '') {
+		if ($token->isShareSession() || $uid === null || $uid === '' || preg_match('#^https?://#i', $serverHost) !== 1) {
 			return [];
 		}
 

@@ -53,9 +53,19 @@ final class WopiFileLocationTest extends TestCase {
 		$this->assertSame('https://cloud.example/cloud' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
 	}
 
-	public function testSendsNoLocationWithoutTheAddressTheBrowserUses(): void {
+	/** @return array<string, array{string}> */
+	public static function addressesABrowserCannotOpen(): array {
+		return [
+			'none' => [''],
+			// The column's default, which has no scheme: the link would resolve relative to the editor.
+			'no scheme' => ['localhost'],
+		];
+	}
+
+	#[DataProvider('addressesABrowserCannotOpen')]
+	public function testSendsNoLocationWithoutAnAddressTheBrowserCanOpen(string $serverHost): void {
 		$token = $this->token();
-		$token->setServerHost('');
+		$token->setServerHost($serverHost);
 
 		$this->assertSame([], $this->breadcrumb($token, $this->file('Reports'), '/Reports'));
 	}
