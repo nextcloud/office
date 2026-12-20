@@ -101,7 +101,6 @@ final class WopiCheckFileInfoTest extends TestCase {
 		return $wopi;
 	}
 
-	/** @return array<string, mixed> */
 	/** For a controller whose PutFile isn't called. */
 	private function idleSessionAccess(): WopiSessionAccess {
 		return new WopiSessionAccess(
@@ -110,6 +109,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		);
 	}
 
+	/** @return array<string, mixed> */
 	private function checkFileInfo(Rights $rights, Wopi $token): array {
 		$file = $this->createMock(File::class);
 		$file->method('getName')->willReturn('report.docx');
