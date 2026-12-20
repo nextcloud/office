@@ -192,6 +192,22 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
 
+	/**
+	 * A replay stays a replay when the editor has rotated to the key that signed it: the key
+	 * refresh must never get to accept a stale request.
+	 */
+	public function testRejectsAReplayedRequestSignedWithAKeyTheEditorRotatedTo(): void {
+		$d = $this->fixture['discovery'];
+		$signedWith = $this->keys;
+		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
+		$this->headers['X-WOPI-ProofOld'] = '';
+		$this->discoveryService->method('refreshProofKeys')->willReturn($signedWith);
+		$this->now = 1793016000 + 25 * 60;
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
 	public function testRejectsAReplayedRequestAfterTwentyMinutes(): void {
 		// The genuine signed request, replayed 25 minutes later.
 		$this->now = 1793016000 + 25 * 60;
