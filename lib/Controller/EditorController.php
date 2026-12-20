@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Controller;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\TokenManager;
@@ -98,7 +99,7 @@ final class EditorController extends Controller {
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
 			'accessTokenTtl' => $wopi->getExpiry() * 1000,
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
-			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? WopiController::ACCESS_TOKEN_HEADER : null,
+			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
 			'postMessageOrigin' => $wopi->getServerHost(),
 			'fileName' => $file->getName(),
 		]);

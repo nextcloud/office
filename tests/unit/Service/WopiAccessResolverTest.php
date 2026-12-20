@@ -11,12 +11,21 @@ namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Tests\Unit\Support\RightsList;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\Constants;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
+use OCP\Files\Mount\IMountPoint;
+use OCP\Files\Mount\IMovableMount;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
+use OCP\Files\Storage\ISharedStorage;
+use OCP\Files\Storage\IStorage;
+use OCP\IUser;
+use OCP\IUserManager;
 use OCP\Share\Exceptions\ShareNotFound;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
@@ -24,24 +33,73 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 final class WopiAccessResolverTest extends TestCase {
+	private const array DOWNLOAD_RIGHTS = [WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export];
+
 	private IRootFolder&MockObject $rootFolder;
 	private IShareManager&MockObject $shareManager;
+	/** @var array<string, bool> uid => enabled */
+	private array $accounts = ['alice' => true, 'bob' => true];
 	private WopiAccessResolver $resolver;
 
 	protected function setUp(): void {
 		$this->rootFolder = $this->createMock(IRootFolder::class);
 		$this->shareManager = $this->createMock(IShareManager::class);
-		$this->resolver = new WopiAccessResolver($this->rootFolder, $this->shareManager);
+		$userManager = $this->createMock(IUserManager::class);
+		$userManager->method('get')->willReturnCallback(function (string $uid): ?IUser {
+			if (!array_key_exists($uid, $this->accounts)) {
+				return null;
+			}
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+			$user->method('isEnabled')->willReturn($this->accounts[$uid]);
+			return $user;
+		});
+		$this->resolver = new WopiAccessResolver($this->rootFolder, $this->shareManager, $userManager);
 	}
 
-	private function file(int $id = 82): File&MockObject {
+	/**
+	 * @param array{updateable?: bool, readable?: bool, share?: IShare, parent?: Folder, movableRoot?: bool} $o
+	 */
+	private function file(int $id = 82, array $o = []): File&MockObject {
 		$file = $this->createMock(File::class);
 		$file->method('getId')->willReturn($id);
-		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
-		$file->method('isReadable')->willReturn(true);
-		$file->method('isUpdateable')->willReturn(true);
+		$file->method('isReadable')->willReturn($o['readable'] ?? true);
+		$file->method('isUpdateable')->willReturn($o['updateable'] ?? true);
+		$file->method('getStorage')->willReturn($this->storage($o['share'] ?? null));
+		$file->method('getParent')->willReturn($o['parent'] ?? $this->folder(creatable: true));
+		$movableRoot = $o['movableRoot'] ?? false;
+		$file->method('getInternalPath')->willReturn($movableRoot ? '' : 'files/report.docx');
+		$file->method('getMountPoint')->willReturn($movableRoot ? $this->createMockForIntersectionOfInterfaces([IMountPoint::class, IMovableMount::class]) : $this->createMock(IMountPoint::class));
 
 		return $file;
+	}
+
+	private function folder(bool $creatable): Folder&MockObject {
+		$folder = $this->createMock(Folder::class);
+		$folder->method('isCreatable')->willReturn($creatable);
+		$folder->method('getInternalPath')->willReturn('files');
+		$folder->method('getMountPoint')->willReturn($this->createMock(IMountPoint::class));
+
+		return $folder;
+	}
+
+	private function storage(?IShare $share): IStorage {
+		if ($share === null) {
+			return $this->createMock(IStorage::class);
+		}
+		$storage = $this->createMock(ISharedStorage::class);
+		$storage->method('instanceOfStorage')->willReturnCallback(static fn (string $class): bool => $class === ISharedStorage::class);
+		$storage->method('getShare')->willReturn($share);
+
+		return $storage;
+	}
+
+	private function userShare(bool $canDownload = true, bool $canSeeContent = true): IShare&MockObject {
+		$share = $this->createMock(IShare::class);
+		$share->method('canDownload')->willReturn($canDownload);
+		$share->method('canSeeContent')->willReturn($canSeeContent);
+
+		return $share;
 	}
 
 	private function token(?string $shareToken, ?string $editorUid, bool $canWrite = true, bool $hideDownload = false): Wopi {
@@ -56,105 +114,209 @@ final class WopiAccessResolverTest extends TestCase {
 		return $wopi;
 	}
 
-	private function shareReturns(int $permissions, Node $node, bool $hideDownload = false): void {
+	/** @param list<Node> $nodes */
+	private function bobReaches(array $nodes): void {
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getById')->with(82)->willReturn($nodes);
+		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
+	}
+
+	private function shareReturns(int $permissions, Node $node, bool $hideDownload = false, bool $canDownload = true, bool $canSeeContent = true): void {
 		$share = $this->createMock(IShare::class);
 		$share->method('getPermissions')->willReturn($permissions);
 		$share->method('getNode')->willReturn($node);
 		$share->method('getHideDownload')->willReturn($hideDownload);
+		$share->method('canDownload')->willReturn($canDownload);
+		$share->method('canSeeContent')->willReturn($canSeeContent);
 		$this->shareManager->method('getShareByToken')->with('shareTok')->willReturn($share);
 	}
 
-	public function testUserTokenResolvesThroughTheEditorsFolderWithTheTokensRights(): void {
+	/** @return list<WopiRight> */
+	private function rights(Wopi $wopi, ?Rights $asked = null): array {
+		return RightsList::of($this->resolver->resolve($wopi, $asked ?? Rights::all())->rights);
+	}
+
+	// --- user sessions ---
+
+	public function testUserTokenResolvesThroughTheEditorsFolder(): void {
 		$file = $this->file();
-		$folder = $this->createMock(Folder::class);
-		$folder->method('getById')->with(82)->willReturn([$file]);
-		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
+		$this->bobReaches([$file]);
 		$this->shareManager->expects($this->never())->method('getShareByToken');
 
-		$access = $this->resolver->resolve($this->token(null, 'bob', canWrite: true, hideDownload: true));
+		$access = $this->resolver->resolve($this->token(null, 'bob'), Rights::all());
 
 		$this->assertSame($file, $access->file);
-		$this->assertTrue($access->canWrite);
-		$this->assertTrue($access->hideDownload);
+		$this->assertSame('bob', $access->editor?->getUID());
+		$this->assertSame(WopiRight::cases(), RightsList::of($access->rights));
+	}
+
+	public function testUserWhoLostWriteSinceTheTokenWasIssuedCannotWrite(): void {
+		$this->bobReaches([$this->file(o: ['updateable' => false])]);
+
+		$rights = $this->rights($this->token(null, 'bob', canWrite: true));
+
+		$this->assertNotContains(WopiRight::Write, $rights);
+		$this->assertNotContains(WopiRight::Rename, $rights);
+		$this->assertContains(WopiRight::Read, $rights);
 	}
 
 	public function testUserTokenSkipsAWritablePathTheEditorCannotRead(): void {
-		$unreadable = $this->createMock(File::class);
-		$unreadable->method('getPermissions')->willReturn(Constants::PERMISSION_UPDATE);
-		$unreadable->method('isReadable')->willReturn(false);
-		$unreadable->method('isUpdateable')->willReturn(true);
-		$readable = $this->createMock(File::class);
-		$readable->method('getPermissions')->willReturn(Constants::PERMISSION_READ);
-		$readable->method('isReadable')->willReturn(true);
-		$readable->method('isUpdateable')->willReturn(false);
-		$folder = $this->createMock(Folder::class);
-		$folder->method('getById')->with(82)->willReturn([$unreadable, $readable]);
-		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
+		$unreadable = $this->file(o: ['readable' => false]);
+		$readable = $this->file(o: ['updateable' => false]);
+		$this->bobReaches([$unreadable, $readable]);
 
-		$access = $this->resolver->resolve($this->token(null, 'bob', canWrite: false));
-
-		$this->assertSame($readable, $access->file);
+		$this->assertSame($readable, $this->resolver->resolve($this->token(null, 'bob', canWrite: false), Rights::all())->file);
 	}
 
 	public function testUserTokenForAFileTheEditorCanNoLongerReadIsRejected(): void {
-		$unreadable = $this->createMock(File::class);
-		$unreadable->method('isReadable')->willReturn(false);
-		$folder = $this->createMock(Folder::class);
-		$folder->method('getById')->with(82)->willReturn([$unreadable]);
-		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
+		$this->bobReaches([$this->file(o: ['readable' => false])]);
 
 		$this->expectException(NotFoundException::class);
-		$this->resolver->resolve($this->token(null, 'bob'));
+		$this->rights($this->token(null, 'bob'));
 	}
 
 	public function testTokenWithNeitherUserNorShareIsRejected(): void {
 		$this->expectException(NotFoundException::class);
-		$this->resolver->resolve($this->token(null, null));
+		$this->rights($this->token(null, null));
 	}
+
+	public function testDeletedEditorIsRejected(): void {
+		$this->bobReaches([$this->file()]);
+		unset($this->accounts['bob']);
+
+		$this->expectException(NotFoundException::class);
+		$this->rights($this->token(null, 'bob'));
+	}
+
+	public function testDisabledEditorIsRejected(): void {
+		$this->bobReaches([$this->file()]);
+		$this->accounts['bob'] = false;
+
+		$this->expectException(NotFoundException::class);
+		$this->rights($this->token(null, 'bob'));
+	}
+
+	public function testDownloadForbiddenOnAnyPathTakesTheDownloadRights(): void {
+		// The chosen, writable path allows downloading; a second path, shared without download, doesn't.
+		$this->bobReaches([$this->file(), $this->file(o: ['updateable' => false, 'share' => $this->userShare(canDownload: false)])]);
+
+		$rights = $this->rights($this->token(null, 'bob'));
+
+		$this->assertSame([WopiRight::Read, WopiRight::Write, WopiRight::Rename], $rights);
+	}
+
+	public function testShareWhoseContentCannotBeSeenGivesNoRights(): void {
+		$this->bobReaches([$this->file(o: ['share' => $this->userShare(canDownload: false, canSeeContent: false)])]);
+
+		$this->assertSame([], $this->rights($this->token(null, 'bob')));
+	}
+
+	public function testRenameIsWorkedOutOnlyWhenAskedFor(): void {
+		$parent = $this->folder(creatable: true);
+		$parent->expects($this->never())->method('isCreatable');
+		$this->bobReaches([$this->file(o: ['parent' => $parent])]);
+
+		$rights = $this->rights($this->token(null, 'bob'), Rights::of(WopiRight::Write));
+
+		$this->assertSame([WopiRight::Read, WopiRight::Write], $rights);
+	}
+
+	public function testNoRenameWhereTheFolderTakesNoNewFiles(): void {
+		// Edit without create, in a shared folder: Node::move() would refuse the new name.
+		$this->bobReaches([$this->file(o: ['parent' => $this->folder(creatable: false)])]);
+
+		$this->assertNotContains(WopiRight::Rename, $this->rights($this->token(null, 'bob')));
+	}
+
+	public function testNoRenameOfAFileSharedDirectly(): void {
+		// Renaming the root of the recipient's mount would rename only their mount point.
+		$this->bobReaches([$this->file(o: ['movableRoot' => true])]);
+
+		$rights = $this->rights($this->token(null, 'bob'));
+
+		$this->assertContains(WopiRight::Write, $rights);
+		$this->assertNotContains(WopiRight::Rename, $rights);
+	}
+
+	public function testRightsNotAskedForAreLeftOut(): void {
+		$this->bobReaches([$this->file()]);
+
+		$this->assertSame([WopiRight::Read], $this->rights($this->token(null, 'bob'), Rights::of(WopiRight::Read)));
+	}
+
+	// --- share-link sessions ---
 
 	public function testShareSessionNeverUsesTheVisitorsOwnFolder(): void {
 		$this->shareReturns(Constants::PERMISSION_READ, $this->file());
 		$this->rootFolder->expects($this->never())->method('getUserFolder');
 
-		$this->resolver->resolve($this->token('shareTok', 'bob'));
+		$this->rights($this->token('shareTok', 'bob'));
+	}
+
+	public function testDisabledLinkVisitorIsRejected(): void {
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file());
+		$this->accounts['bob'] = false;
+
+		$this->expectException(NotFoundException::class);
+		$this->rights($this->token('shareTok', 'bob'));
+	}
+
+	public function testAnonymousLinkVisitorHasNoEditor(): void {
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file());
+
+		$this->assertNull($this->resolver->resolve($this->token('shareTok', null), Rights::all())->editor);
 	}
 
 	public function testDeletedOrExpiredShareEndsAccess(): void {
 		$this->shareManager->method('getShareByToken')->willThrowException(new ShareNotFound());
 
 		$this->expectException(NotFoundException::class);
-		$this->resolver->resolve($this->token('shareTok', null));
+		$this->rights($this->token('shareTok', null));
 	}
 
 	public function testShareThatIsNoLongerReadableEndsAccess(): void {
 		$this->shareReturns(0, $this->file());
 
 		$this->expectException(NotFoundException::class);
-		$this->resolver->resolve($this->token('shareTok', null));
+		$this->rights($this->token('shareTok', null));
 	}
 
 	public function testShareNarrowedToReadOnlyRevokesWrite(): void {
 		$this->shareReturns(Constants::PERMISSION_READ, $this->file());
 
-		$this->assertFalse($this->resolver->resolve($this->token('shareTok', null, canWrite: true))->canWrite);
+		$this->assertSame([WopiRight::Read, ...self::DOWNLOAD_RIGHTS], $this->rights($this->token('shareTok', null)));
 	}
 
-	public function testWritableShareKeepsAReadOnlyTokenReadOnly(): void {
+	public function testWritableShareAllowsWriteButNeverRename(): void {
 		$this->shareReturns(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE, $this->file());
 
-		$this->assertFalse($this->resolver->resolve($this->token('shareTok', null, canWrite: false))->canWrite);
+		$this->assertSame([WopiRight::Read, WopiRight::Write, ...self::DOWNLOAD_RIGHTS], $this->rights($this->token('shareTok', null)));
 	}
 
-	public function testWritableShareAllowsWrite(): void {
-		$this->shareReturns(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE, $this->file());
+	public function testWritableShareOfAFileTheOwnerCannotWrite(): void {
+		// Read-only storage or a group folder ACL on the owner's side.
+		$this->shareReturns(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE, $this->file(o: ['updateable' => false]));
 
-		$this->assertTrue($this->resolver->resolve($this->token('shareTok', null, canWrite: true))->canWrite);
+		$this->assertNotContains(WopiRight::Write, $this->rights($this->token('shareTok', null)));
 	}
 
-	public function testDownloadRestrictionAddedToTheShareApplies(): void {
-		$this->shareReturns(Constants::PERMISSION_READ, $this->file(), hideDownload: true);
+	public function testHideDownloadOnTheLinkTakesTheDownloadRights(): void {
+		// canDownload() doesn't read the link's hide-download flag.
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file(), hideDownload: true, canDownload: true);
 
-		$this->assertTrue($this->resolver->resolve($this->token('shareTok', null, hideDownload: false))->hideDownload);
+		$this->assertSame([WopiRight::Read], $this->rights($this->token('shareTok', null)));
+	}
+
+	public function testDownloadAttributeOffTakesTheDownloadRights(): void {
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file(), canDownload: false);
+
+		$this->assertSame([WopiRight::Read], $this->rights($this->token('shareTok', null)));
+	}
+
+	public function testLinkWhoseContentCannotBeSeenGivesNoRights(): void {
+		$this->shareReturns(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE, $this->file(), canDownload: false, canSeeContent: false);
+
+		$this->assertSame([], $this->rights($this->token('shareTok', null)));
 	}
 
 	public function testFolderShareResolvesTheFileInsideTheFolder(): void {
@@ -163,7 +325,7 @@ final class WopiAccessResolverTest extends TestCase {
 		$folder->method('getFirstNodeById')->with(82)->willReturn($file);
 		$this->shareReturns(Constants::PERMISSION_READ, $folder);
 
-		$this->assertSame($file, $this->resolver->resolve($this->token('shareTok', null))->file);
+		$this->assertSame($file, $this->resolver->resolve($this->token('shareTok', null), Rights::all())->file);
 	}
 
 	public function testFolderShareCannotReachAFileOutsideIt(): void {
@@ -172,13 +334,13 @@ final class WopiAccessResolverTest extends TestCase {
 		$this->shareReturns(Constants::PERMISSION_READ, $folder);
 
 		$this->expectException(NotFoundException::class);
-		$this->resolver->resolve($this->token('shareTok', null));
+		$this->rights($this->token('shareTok', null));
 	}
 
 	public function testFileShareOfAnotherFileIsRejected(): void {
 		$this->shareReturns(Constants::PERMISSION_READ, $this->file(99));
 
 		$this->expectException(NotFoundException::class);
-		$this->resolver->resolve($this->token('shareTok', null));
+		$this->rights($this->token('shareTok', null));
 	}
 }

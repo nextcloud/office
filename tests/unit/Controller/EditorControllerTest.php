@@ -10,8 +10,8 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Controller;
 
 use OCA\Office\Controller\EditorController;
-use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
+use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\TokenManager;
 use OCP\AppFramework\Http;
@@ -95,7 +95,7 @@ final class EditorControllerTest extends TestCase {
 		$this->assertSame(1700036000000, $this->initialState['editor']['accessTokenTtl']);
 		$this->assertSame('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123', $this->initialState['editor']['editorUrl']);
 		$this->assertSame([], $response->getParams(), 'the page data comes from the initial state');
-		$this->assertSame(WopiController::ACCESS_TOKEN_HEADER, $this->initialState['editor']['accessTokenHeader']);
+		$this->assertSame(AccessTokenReader::HEADER, $this->initialState['editor']['accessTokenHeader']);
 		$this->assertStringNotContainsString('eo-internal', $policy);
 	}
 

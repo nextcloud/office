@@ -9,14 +9,12 @@ declare(strict_types=1);
 
 namespace OCA\Office\Controller;
 
-use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
-use OCA\Office\Db\WopiMapper;
-use OCA\Office\Exception\ExpiredTokenException;
-use OCA\Office\Exception\UnknownTokenException;
-use OCA\Office\Service\WopiAccess;
-use OCA\Office\Service\WopiAccessResolver;
-use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Middleware\Attribute\WopiEndpoint;
+use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Wopi\WopiOverride;
+use OCA\Office\Wopi\WopiRequestContext;
+use OCA\Office\Wopi\WopiRight;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -33,32 +31,36 @@ use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
-use OCP\Files\NotPermittedException;
 use OCP\IRequest;
-use OCP\IUserManager;
 use OCP\Lock\LockedException;
 use OCP\PreConditionNotMetException;
 use Psr\Log\LoggerInterface;
 
 class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
-	// Editors that keep the token out of WOPI URLs send it in this header (the access_header
-	// form field). Not Authorization: Bearer, which Nextcloud would treat as a login attempt.
-	public const string ACCESS_TOKEN_HEADER = 'X-Office-Access-Token';
+
+	private ?WopiRequestContext $context = null;
 
 	public function __construct(
 		string $appName,
 		IRequest $request,
-		private WopiAccessResolver $accessResolver,
-		private WopiMapper $wopiMapper,
 		private WopiLockMapper $wopiLockMapper,
-		private IUserManager $userManager,
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
-		private WopiUserScope $userScope,
 		private IFilenameValidator $filenameValidator,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/**
+	 * Set by WopiGateMiddleware once the request has passed it.
+	 */
+	public function setRequestContext(WopiRequestContext $context): void {
+		$this->context = $context;
+	}
+
+	private function context(): WopiRequestContext {
+		return $this->context ?? throw new \LogicException('WOPI request reached the controller without passing the gate');
 	}
 
 	/**
@@ -68,42 +70,22 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
-	public function checkFileInfo(
-		int $fileId,
-	): JSONResponse {
-		try {
-			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
-			$access = $this->resolveAccess($wopi);
-			if (!$access instanceof WopiAccess) {
-				return $access;
-			}
-			$file = $access->file;
-		} catch (UnknownTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		} catch (ExpiredTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_UNAUTHORIZED);
-		} catch (NotFoundException|NotPermittedException $e) {
-			$this->logger->warning($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_NOT_FOUND);
-		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
-
-		if ($wopi->getFileid() !== $fileId) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		}
+	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export])]
+	public function checkFileInfo(): JSONResponse {
+		// Every right-shaped key comes from the rights the endpoints check. Another user's Files lock
+		// is the one thing on top: it takes UserCanWrite away, as before.
+		$context = $this->context();
+		$rights = $context->rights;
+		$wopi = $context->token;
+		$file = $context->file;
 
 		$isAnonymous = $wopi->isAnonymous();
 		$isShareSession = $wopi->isShareSession();
-		$user = $this->userManager->get($wopi->getEditorUid() ?? '');
 		$displayName = $isAnonymous
 			? ($wopi->getGuestDisplayname() ?? 'Guest')
-			: ($user?->getDisplayName() ?? $wopi->getEditorUid() ?? '');
+			: ($context->editor?->getDisplayName() ?? $wopi->getEditorUid() ?? '');
 
-		$canWrite = $access->canWrite;
+		$canWrite = $rights->has(WopiRight::Write);
 
 		try {
 			$locks = $this->lockManager->getLocks($wopi->getFileid());
@@ -116,7 +98,9 @@ class WopiController extends Controller {
 		} catch (NoLockProviderException|PreConditionNotMetException) {
 		}
 
-		$hideDownload = $access->hideDownload;
+		$canExport = $rights->has(WopiRight::Export);
+		$canPrint = $rights->has(WopiRight::Print);
+		$canCopy = $rights->has(WopiRight::Copy);
 
 		return new JSONResponse([
 			'BaseFileName' => $file->getName(),
@@ -137,18 +121,17 @@ class WopiController extends Controller {
 			'SupportsLocks' => true,
 			'SupportsGetLock' => true,
 			'SupportsExtendedLockLength' => true,
-			// Share-link sessions act on someone else's file through the link: no renaming, even for a
-			// logged-in visitor.
-			'SupportsRename' => !$isShareSession,
-			'UserCanRename' => !$isShareSession,
-			'HideExportOption' => $hideDownload,
-			'DisablePrint' => $hideDownload,
-			'DisableExport' => $hideDownload,
-			'DisableCopy' => $hideDownload,
-			'HidePrintOption' => $hideDownload,
-			// Copying the document out would hand over the content the link withholds; the value
+			// The host supports renaming; whether this session may is UserCanRename.
+			'SupportsRename' => true,
+			'UserCanRename' => $rights->has(WopiRight::Rename),
+			'HideExportOption' => !$canExport,
+			'DisableExport' => !$canExport,
+			'DisablePrint' => !$canPrint,
+			'HidePrintOption' => !$canPrint,
+			'DisableCopy' => !$canCopy,
+			// Copying the document out would hand over the content the session withholds; the value
 			// is only defined as a restriction, so it is left out when there is none.
-			...($hideDownload ? ['CopyPasteRestrictions' => 'BlockAll'] : []),
+			...($canCopy ? [] : ['CopyPasteRestrictions' => 'BlockAll']),
 			'HideUserList' => '',
 			'EnableOwnerTermination' => $canWrite && !$isShareSession,
 			'HasContentRange' => true,
@@ -164,31 +147,9 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}/contents')]
-	public function getFile(
-		int $fileId,
-	): Http\Response {
-		try {
-			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
-		} catch (UnknownTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		} catch (ExpiredTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_UNAUTHORIZED);
-		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
-
-		if ($wopi->getFileid() !== $fileId) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		}
-
-		$access = $this->resolveAccess($wopi);
-		if (!$access instanceof WopiAccess) {
-			return $access;
-		}
-		$file = $access->file;
+	#[WopiEndpoint(WopiRight::Read)]
+	public function getFile(): Http\Response {
+		$file = $this->context()->file;
 
 		if ($file->getSize() === 0) {
 			$empty = new Http\Response();
@@ -220,31 +181,11 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'POST', url: 'wopi/files/{fileId}/contents')]
+	#[WopiEndpoint(WopiRight::Write)]
 	public function putFile(
 		int $fileId,
 	): JSONResponse {
-		try {
-			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
-		} catch (UnknownTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		} catch (ExpiredTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_UNAUTHORIZED);
-		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
-
-		if ($wopi->getFileid() !== $fileId) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		}
-
-		$access = $this->resolveWriteAccess($wopi);
-		if (!$access instanceof WopiAccess) {
-			return $access;
-		}
-		$file = $access->file;
+		$file = $this->context()->file;
 
 		// Enforce WOPI lock: if a non-expired lock exists the client must supply the matching lock ID.
 		$lockId = $this->request->getHeader('X-WOPI-Lock');
@@ -295,7 +236,7 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 
-				$this->writeWithLock($wopi, $file, static function () use ($file, $content): void {
+				$this->writeWithLock($file, static function () use ($file, $content): void {
 					$file->putContent($content);
 				});
 			} finally {
@@ -326,52 +267,22 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'POST', url: 'wopi/files/{fileId}')]
+	#[WopiOverrideEndpoint]
 	public function executeOperation(
 		int $fileId,
 	): Http\Response {
-		try {
-			$wopi = $this->wopiMapper->getWopiForToken(self::accessToken($this->request));
-		} catch (UnknownTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		} catch (ExpiredTokenException $e) {
-			$this->logger->debug($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_UNAUTHORIZED);
-		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
-
-		if ($wopi->getFileid() !== $fileId) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		}
-
-		$access = $this->resolveWriteAccess($wopi);
-		if (!$access instanceof WopiAccess) {
-			return $access;
-		}
-
-		$override = $this->request->getHeader('X-WOPI-Override');
+		$context = $this->context();
+		$override = $context->override ?? throw new \LogicException('The gate admitted an operation without an override');
 		$lockId = $this->request->getHeader('X-WOPI-Lock');
 
+		// No default arm: the gate answers unsupported overrides, and every WopiOverride case is handled here.
 		return match ($override) {
-			'LOCK' => $this->handleLock($fileId, $lockId),
-			'UNLOCK' => $this->handleUnlock($fileId, $lockId),
-			'REFRESH_LOCK' => $this->handleRefreshLock($fileId, $lockId),
-			'GET_LOCK' => $this->handleGetLock($fileId),
-			'RENAME_FILE' => $this->handleRenameFile($fileId, $wopi, $access->file),
-			default => new JSONResponse(['error' => 'Unsupported WOPI operation'], Http::STATUS_NOT_IMPLEMENTED),
+			WopiOverride::Lock => $this->handleLock($fileId, $lockId),
+			WopiOverride::Unlock => $this->handleUnlock($fileId, $lockId),
+			WopiOverride::RefreshLock => $this->handleRefreshLock($fileId, $lockId),
+			WopiOverride::GetLock => $this->handleGetLock($fileId),
+			WopiOverride::RenameFile => $this->handleRenameFile($fileId, $context->file),
 		};
-	}
-
-	/**
-	 * The access_token request parameter (query string or POST field) wins: some URLs
-	 * carry their own token. Anything but a non-empty string falls back to the header.
-	 */
-	public static function accessToken(IRequest $request): string {
-		/** @var mixed $param an array for ?access_token[]=x */
-		$param = $request->getParam('access_token');
-		return is_string($param) && $param !== '' ? $param : $request->getHeader(self::ACCESS_TOKEN_HEADER);
 	}
 
 	private function handleLock(int $fileId, string $lockId): Http\Response {
@@ -417,12 +328,7 @@ class WopiController extends Controller {
 		return $response;
 	}
 
-	private function handleRenameFile(int $fileId, Wopi $wopi, File $file): Http\Response {
-		// Renaming acts on the owner's file: not through a share link, logged in or not.
-		if ($wopi->isShareSession()) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		}
-
+	private function handleRenameFile(int $fileId, File $file): Http\Response {
 		$requestedName = $this->request->getHeader('X-WOPI-RequestedName');
 		if ($requestedName === '') {
 			return new JSONResponse(['error' => 'X-WOPI-RequestedName is required'], Http::STATUS_BAD_REQUEST);
@@ -510,36 +416,6 @@ class WopiController extends Controller {
 		return $response;
 	}
 
-	/**
-	 * Like resolveAccess(), for a request that may write: refused unless the token can
-	 * write. Every write goes through here.
-	 */
-	private function resolveWriteAccess(Wopi $wopi): WopiAccess|JSONResponse {
-		$access = $this->resolveAccess($wopi);
-		if ($access instanceof WopiAccess && !$access->canWrite) {
-			return new JSONResponse([], Http::STATUS_FORBIDDEN);
-		}
-		return $access;
-	}
-
-	/**
-	 * The token's file and current rights, or the response to send when the file
-	 * or the share it was opened through is gone. Run as the token's editor, so a
-	 * write is versioned and attributed, and storages that apply per-user rules
-	 * (group folders) apply the editor's to reads too. Every WOPI file access goes
-	 * through here.
-	 */
-	private function resolveAccess(Wopi $wopi): WopiAccess|JSONResponse {
-		try {
-			// Before the file is resolved, so it's resolved as the editor too.
-			$this->userScope->actAsEditor($wopi);
-			return $this->accessResolver->resolve($wopi);
-		} catch (NotFoundException $e) {
-			$this->logger->info($e->getMessage(), ['fileId' => $wopi->getFileid()]);
-			return new JSONResponse([], Http::STATUS_NOT_FOUND);
-		}
-	}
-
 	private function getFileRange(File $file, string $rangeHeader): Http\Response {
 		// getSize() is int|float only for sizes beyond PHP_INT_MAX on 32-bit builds.
 		$size = (int)$file->getSize();
@@ -607,7 +483,7 @@ class WopiController extends Controller {
 	 * Write file content while acquiring an advisory ILockManager lock if available.
 	 * Falls back to writing without a lock when no provider is registered.
 	 */
-	private function writeWithLock(Wopi $wopi, File $file, callable $write): void {
+	private function writeWithLock(File $file, callable $write): void {
 		try {
 			$this->lockManager->runInScope(
 				new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),

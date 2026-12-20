@@ -12,7 +12,10 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
@@ -22,7 +25,6 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\Lock\ILockManager;
 use OCP\IDBConnection;
 use OCP\IRequest;
-use OCP\IUserManager;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
@@ -145,20 +147,31 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** @param array<string, string> $headers */
 	private function send(IDBConnection $connection, int $fileId, string $token, array $headers): Response {
 		$request = $this->createMock(IRequest::class);
-		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => $name === 'access_token' ? $token : null);
+		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => match ($name) {
+			'access_token' => $token,
+			'fileId' => (string)$fileId,
+			default => null,
+		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$controller = new WopiController(
 			'office',
 			$request,
-			Server::get(WopiAccessResolver::class),
-			Server::get(WopiMapper::class),
 			new WopiLockMapper($connection, Server::get(ITimeFactory::class)),
-			Server::get(IUserManager::class),
 			Server::get(ILockManager::class),
 			Server::get(LoggerInterface::class),
-			Server::get(WopiUserScope::class),
 			Server::get(IFilenameValidator::class),
 		);
+		$accessToken = new AccessTokenReader($request);
+		$gate = new WopiGateMiddleware(
+			$request,
+			$accessToken,
+			new WopiTokenLookup($accessToken, Server::get(WopiMapper::class)),
+			Server::get(WopiUserScope::class),
+			Server::get(WopiAccessResolver::class),
+			Server::get(LoggerInterface::class),
+		);
+		// The request passes the gate as it would over HTTP; only the lock table goes through $connection.
+		$gate->beforeController($controller, 'executeOperation');
 
 		return $controller->executeOperation($fileId);
 	}

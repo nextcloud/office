@@ -64,6 +64,29 @@ final class WopiSession {
 		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => (string)$this->lockId]]);
 	}
 
+	/** LOCK with X-WOPI-OldLock: replace the lock $oldLockId with $newLockId in one step. */
+	public function relock(string $newLockId, string $oldLockId): ResponseInterface {
+		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => $newLockId, 'X-WOPI-OldLock' => $oldLockId]]);
+	}
+
+	/** UNLOCK with a lock id this session may not have taken itself. */
+	public function unlockWith(string $lockId): ResponseInterface {
+		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => $lockId]]);
+	}
+
+	public function getLock(): ResponseInterface {
+		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'GET_LOCK']]);
+	}
+
+	/** The lock id this session sent with LOCK, or null before it locked. */
+	public function lockId(): ?string {
+		return $this->lockId;
+	}
+
+	public function token(): string {
+		return $this->token;
+	}
+
 	/**
 	 * Save as the editor does: lock (unless told not to), then PutFile with the lock and the timestamp
 	 * header of the profile, set to CheckFileInfo's LastModifiedTime.

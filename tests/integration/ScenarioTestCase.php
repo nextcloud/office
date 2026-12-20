@@ -148,6 +148,10 @@ abstract class ScenarioTestCase extends IntegrationTestCase {
 		return $this->ocs('PUT', '/ocs/v2.php/apps/files_sharing/api/v1/shares/' . $id, $uid, $params);
 	}
 
+	protected function unshare(string $uid, int|string $id): void {
+		$this->ocs('DELETE', '/ocs/v2.php/apps/files_sharing/api/v1/shares/' . $id, $uid, []);
+	}
+
 	/** The user opens the file through office (GET /open?fileId=) and the fake editor takes over. */
 	protected function open(string $uid, File|int $file, EditorProfile $profile): WopiSession {
 		$fileId = $file instanceof File ? $file->getId() : $file;

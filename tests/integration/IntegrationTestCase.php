@@ -112,7 +112,7 @@ abstract class IntegrationTestCase extends TestCase {
 	 * With memcache.local the web server caches app config for up to 3 seconds
 	 * (OC\AppConfig::LOCAL_CACHE_TTL), and this process can't clear that cache.
 	 */
-	private static function waitForWebServerConfig(): void {
+	protected static function waitForWebServerConfig(): void {
 		if (Server::get(IConfig::class)->getSystemValueString('memcache.local') !== '') {
 			sleep(4);
 		}
