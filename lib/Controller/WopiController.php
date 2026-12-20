@@ -217,7 +217,8 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
 				}
 				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
-				$room = $freespace !== false && $freespace >= 0 ? (int)$freespace : null;
+				// A float beyond the largest integer would cast to garbage: treat it as unlimited.
+				$room = $freespace !== false && $freespace >= 0 && $freespace < PHP_INT_MAX ? (int)$freespace : null;
 				if ($declared !== null && $room !== null && $declared > $room) {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}

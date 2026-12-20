@@ -74,7 +74,7 @@ final class WopiControllerLockTest extends TestCase {
 	/** What the last PutFile wrote. */
 	private ?string $written = null;
 	/** What the file's storage answers for free_space(): negative when unknown or unlimited, false on error. */
-	private int|false $freeSpace = -1;
+	private int|float|false $freeSpace = -1;
 	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
 	private string $heldLock = 'eo-lock';
 	private int $mtime = self::MTIME;
@@ -309,7 +309,7 @@ final class WopiControllerLockTest extends TestCase {
 	 */
 	private function lockedFileForPut(?bool $expectWrite, ?\Closure $updateable = null): File&MockObject {
 		$storage = $this->createMock(IStorage::class);
-		$storage->method('free_space')->willReturnCallback(fn (): int|false => $this->freeSpace);
+		$storage->method('free_space')->willReturnCallback(fn (): int|float|false => $this->freeSpace);
 
 		$file = $this->createMock(File::class);
 		$file->method('getSize')->willReturn(1024);
@@ -530,19 +530,20 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('new content', $this->written);
 	}
 
-	/** @return array<string, array{array<string, string>, int|false}> */
+	/** @return array<string, array{array<string, string>, int|float|false}> */
 	public static function wholeBodies(): array {
 		return [
 			'as long as its Content-Length' => [['Content-Length' => '50'], -1],
 			'no Content-Length, unknown free space' => [[], -1],
 			'no Content-Length, within the free space' => [[], 50],
 			'no Content-Length, free space unreadable' => [[], false],
+			'no Content-Length, free space beyond the largest integer' => [[], (float)PHP_INT_MAX * 4],
 		];
 	}
 
 	/** @param array<string, string> $headers */
 	#[\PHPUnit\Framework\Attributes\DataProvider('wholeBodies')]
-	public function testTheWholeBodyIsWritten(array $headers, int|false $freeSpace): void {
+	public function testTheWholeBodyIsWritten(array $headers, int|float|false $freeSpace): void {
 		$this->lockedFileForPut(expectWrite: true);
 		$this->freeSpace = $freeSpace;
 		$body = str_repeat('0123456789', 5);
