@@ -493,7 +493,7 @@ class DiscoveryService {
 	 * host, which may not resolve inside the editor's network. Mirrors the eurooffice
 	 * "server address for internal requests" setting.
 	 */
-	public function editorReachableUrl(string $url): string {
+	public function editorReachableUrl(#[\SensitiveParameter] string $url): string {
 		$callbackUrl = rtrim($this->appConfig->getValueString('office', 'callback_url', ''), '/');
 		if ($callbackUrl === '') {
 			return $url;

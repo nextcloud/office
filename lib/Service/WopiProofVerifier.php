@@ -64,7 +64,13 @@ final class WopiProofVerifier {
 			|| $this->verify($current, $signed, $proofOld);
 	}
 
-	private function signedData(string $accessToken, string $url, string $timestamp): string {
+	private function signedData(
+		#[\SensitiveParameter]
+		string $accessToken,
+		#[\SensitiveParameter]
+		string $url,
+		string $timestamp,
+	): string {
 		$upperUrl = mb_strtoupper($url, 'UTF-8');
 
 		return pack('N', strlen($accessToken)) . $accessToken
