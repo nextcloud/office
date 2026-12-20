@@ -976,6 +976,25 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertMatchesRegularExpression('/^Guest-[0-9a-f]{8}$/', $data['UserId']);
 	}
 
+	/** Editors tell collaborators apart by UserId: a guest keeps one for the session, and another guest has another. */
+	public function testAnAnonymousLinkVisitorsIdComesFromTheirSessionAndNotTheToken(): void {
+		$sessions = [
+			$this->wopi(['editorUid' => null, 'guestDisplayname' => 'Visitor', 'shareToken' => 'shareTok', 'token' => 'first-visitor']),
+			$this->wopi(['editorUid' => null, 'guestDisplayname' => 'Visitor', 'shareToken' => 'shareTok', 'token' => 'second-visitor']),
+		];
+		$this->wopiMapper->method('getWopiForToken')->willReturnCallback(static function () use (&$sessions): Wopi {
+			return array_shift($sessions);
+		});
+		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ));
+
+		$first = $this->controller([])->checkFileInfo(82)->getData()['UserId'];
+		$second = $this->controller([])->checkFileInfo(82)->getData()['UserId'];
+
+		$this->assertSame('Guest-' . substr(md5(WopiMapper::hash('first-visitor')), 0, 8), $first);
+		$this->assertNotSame($first, $second);
+		$this->assertStringNotContainsString(substr(md5('first-visitor'), 0, 8), $first, 'derived from the stored hash, not the token');
+	}
+
 	// --- executeOperation() dispatch guard ---
 
 	public function testWritingOverridesReturn403WhenTokenCannotWrite(): void {
