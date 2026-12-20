@@ -515,7 +515,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/**
-	 * A PutFile whose body runs $meanwhile once its last byte has arrived.
+	 * A PutFile whose body runs $meanwhile once the controller has read its last byte.
 	 *
 	 * @param array<string, string> $headers
 	 * @param \Closure(): void $meanwhile
@@ -524,7 +524,7 @@ final class WopiControllerLockTest extends TestCase {
 		return $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => ArrivingBody::open('new content', $meanwhile))->putFile(82);
 	}
 
-	public function testWriteRevokedWhileTheBodyArrivesIsRefusedBeforeAnythingIsWritten(): void {
+	public function testWriteRevokedWhileTheBodyIsCopiedIsRefusedBeforeAnythingIsWritten(): void {
 		$this->lockedFileForPut(expectWrite: null, updateable: function (): bool {
 			return $this->writable;
 		});
@@ -537,7 +537,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_FORBIDDEN, $status);
 	}
 
-	public function testASaveWithoutTheLockIsRefusedBeforeItsBodyIsRead(): void {
+	public function testASaveWithoutTheLockIsRefusedBeforeItsBodyIsCopied(): void {
 		$this->lockedFileForPut(expectWrite: false);
 		$this->heldLock = 'another-session';
 
@@ -549,7 +549,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 	}
 
-	public function testASaveOfAnUnlockedNonEmptyFileIsRefusedBeforeItsBodyIsRead(): void {
+	public function testASaveOfAnUnlockedNonEmptyFileIsRefusedBeforeItsBodyIsCopied(): void {
 		$this->lockedFileForPut(expectWrite: false);
 		$this->heldLock = null;
 
@@ -561,7 +561,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 	}
 
-	public function testALockTakenWhileTheBodyArrivesKeepsTheSaveOut(): void {
+	public function testALockTakenWhileTheBodyIsCopiedKeepsTheSaveOut(): void {
 		$this->lockedFileForPut(expectWrite: null);
 
 		$response = $this->putFileWhile([], function (): void {
@@ -573,7 +573,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('another-session', $this->header($response, 'X-WOPI-Lock'));
 	}
 
-	public function testAFileChangedWhileTheBodyArrivesIsNotOverwrittenForCollabora(): void {
+	public function testAFileChangedWhileTheBodyIsCopiedIsNotOverwrittenForCollabora(): void {
 		$this->lockedFileForPut(expectWrite: null);
 
 		$response = $this->putFileWhile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], function (): void {
@@ -674,7 +674,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
 	}
 
-	public function testANegativeContentLengthIsRefusedBeforeTheBodyIsRead(): void {
+	public function testANegativeContentLengthIsRefusedBeforeTheBodyIsCopied(): void {
 		$this->lockedFileForPut(expectWrite: false);
 
 		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '-5'], fn () => $this->watchedBody(str_repeat('x', 50)))->putFile(82)->getStatus();
@@ -692,7 +692,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
 	}
 
-	public function testABodyDeclaredLargerThanTheFreeSpaceIsRefusedBeforeItIsRead(): void {
+	public function testABodyDeclaredLargerThanTheFreeSpaceIsRefusedBeforeItIsCopied(): void {
 		$this->lockedFileForPut(expectWrite: false);
 		$this->freeSpace = 49;
 

@@ -201,8 +201,9 @@ class WopiController extends Controller {
 	): JSONResponse {
 		$file = $this->context()->file;
 
-		// A save without the lock is refused before its body is read, and the lock is checked
-		// again once it has arrived.
+		// A save without the lock is refused before its body is copied, and the lock is checked
+		// again before the write. PHP usually has the whole body before the script starts, so
+		// refusing here saves the local copy, not the upload.
 		$refusal = $this->lockRefusal($fileId, $file);
 		if ($refusal !== null) {
 			return $refusal;
@@ -231,9 +232,9 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 
-				// The whole body is read before anything is written, and the session is asked again
-				// then whether it may write: a revocation that lands while a large save arrives is
-				// refused instead of written.
+				// The body is copied to a temporary file and written only once it is complete, as DAV
+				// does with its part files: a body cut short or too large never reaches the document.
+				// The copy costs one temporary file the size of the body on every save.
 				$spoolPath = $this->tempManager->getTemporaryFile();
 				[$body, $received] = $this->spool($content, $spoolPath, $declared ?? $room);
 			} finally {
@@ -259,9 +260,10 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
 				}
 
-				// Everything that decides whether this save may land is checked once the body is here:
-				// a slow upload can outlast its lock, and another session can lock or change the file
-				// meanwhile.
+				// Everything that decides whether this save may land is checked again just before the
+				// write: another session can lock or change the file, or the right to write can go,
+				// while the body is copied. Where PHP streams the body to the script (one larger than
+				// post_max_size behind a front end that doesn't buffer it), that is the whole upload.
 				$file = $this->fileStillWritable();
 
 				$refusal = $this->lockRefusal($fileId, $file);
