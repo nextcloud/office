@@ -44,6 +44,8 @@ use Psr\Log\LoggerInterface;
 
 class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
+	// Nextcloud's file name limit (oc_filecache), checked by IFilenameValidator.
+	private const int MAX_NAME_BYTES = 250;
 
 	private ?WopiRequestContext $context = null;
 
@@ -144,6 +146,7 @@ class WopiController extends Controller {
 			'HideUserList' => '',
 			'EnableOwnerTermination' => $canWrite && !$isShareSession,
 			'HasContentRange' => true,
+			'FileNameMaxLength' => self::nameMaxLength($file->getName()),
 			// ServerPrivateInfo is intentionally empty — credentials must never travel via CheckFileInfo.
 			'ServerPrivateInfo' => [],
 		]);
@@ -452,6 +455,16 @@ class WopiController extends Controller {
 		$response = new JSONResponse([]);
 		$response->addHeader('X-WOPI-Lock', $current);
 		return $response;
+	}
+
+	/**
+	 * The longest name a rename can ask for: RenameFile keeps the extension, and Nextcloud takes
+	 * file names up to 250 bytes. An editor counting characters can still ask for more bytes than
+	 * that; the rename then refuses the name.
+	 */
+	private static function nameMaxLength(string $currentName): int {
+		$extension = pathinfo($currentName, PATHINFO_EXTENSION);
+		return self::MAX_NAME_BYTES - ($extension !== '' ? strlen($extension) + 1 : 0);
 	}
 
 	private function handleRenameFile(int $fileId, File $file): Http\Response {

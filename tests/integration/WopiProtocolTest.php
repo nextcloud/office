@@ -305,4 +305,26 @@ class WopiProtocolTest extends IntegrationTestCase {
 			$this->assertNotEmpty($response->getHeaderLine('X-WOPI-InvalidFileNameError'));
 		}
 	}
+
+	public function testCheckFileInfoAdvertisesExactlyTheLongestNameARenameTakes(): void {
+		$file = $this->createTestFile('name-limit.docx');
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->getToken());
+		$maxLength = json_decode((string)static::$http->get($filesUrl)->getBody(), true)['FileNameMaxLength'] ?? null;
+		$this->assertSame(245, $maxLength);
+		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'length-lock']]);
+
+		$atTheLimit = $this->renameTo($filesUrl, str_repeat('a', $maxLength), 'length-lock');
+		$overTheLimit = $this->renameTo($filesUrl, str_repeat('b', $maxLength + 1), 'length-lock');
+
+		$this->assertSame(200, $atTheLimit->getStatusCode());
+		$this->assertSame(str_repeat('a', $maxLength) . '.docx', json_decode((string)$atTheLimit->getBody(), true)['Name']);
+		$this->assertSame(400, $overTheLimit->getStatusCode());
+		$this->assertNotSame('', $overTheLimit->getHeaderLine('X-WOPI-InvalidFileNameError'));
+	}
+
+	private function renameTo(string $filesUrl, string $name, string $lockId): \Psr\Http\Message\ResponseInterface {
+		return static::$http->post($filesUrl, [
+			'headers' => ['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => $name, 'X-WOPI-Lock' => $lockId],
+		]);
+	}
 }
