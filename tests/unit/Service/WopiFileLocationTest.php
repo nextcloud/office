@@ -68,6 +68,14 @@ final class WopiFileLocationTest extends TestCase {
 		$this->assertSame('https://cloud.example/cloud' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
 	}
 
+	/** With Files disabled its route doesn't resolve, and a link to Nextcloud's root would be no location. */
+	public function testSendsNoLocationWhenFilesHasNoRouteForIt(): void {
+		$urlGenerator = $this->urlGenerator();
+		$urlGenerator->method('linkToRoute')->willReturn('');
+
+		$this->assertSame([], (new WopiFileLocation($urlGenerator, $this->rootFolder('/Reports')))->breadcrumb($this->token(), $this->file('Reports')));
+	}
+
 	/** @return array<string, array{string}> */
 	public static function addressesABrowserCannotOpen(): array {
 		return [

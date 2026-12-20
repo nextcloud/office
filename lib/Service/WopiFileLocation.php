@@ -63,6 +63,10 @@ final class WopiFileLocation {
 			'dir' => $folder,
 			'openfile' => 'false',
 		]);
+		// The router answers '' for a route it can't find, such as with Files disabled.
+		if ($path === '') {
+			return [];
+		}
 		$fields = ['BreadcrumbFolderUrl' => $this->onBrowserFacingHost($serverHost, $path)];
 		// The home folder itself has no name of its own to show.
 		if ($folder !== '/') {
