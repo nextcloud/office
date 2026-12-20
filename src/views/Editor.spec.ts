@@ -24,7 +24,6 @@ describe('Editor', () => {
 		// isn't arbitrary - getting it backwards breaks EO's own routing.
 		setEditorData({
 			editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=http%3A%2F%2Fnc%2Fwopi%2Ffiles%2F76&access_token=secret-token',
-			postMessageOrigin: 'http://nc',
 			fileName: 'test.docx',
 		})
 
@@ -52,7 +51,6 @@ describe('Editor', () => {
 		setEditorData({
 			editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
 			accessTokenTtl: 1700036000000,
-			postMessageOrigin: 'http://nc',
 			fileName: 'test.docx',
 		})
 		vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
@@ -69,7 +67,6 @@ describe('Editor', () => {
 			editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
 			accessTokenTtl: 1700036000000,
 			accessTokenHeader: 'X-Test-Access-Token',
-			postMessageOrigin: 'http://nc',
 			fileName: 'test.docx',
 		})
 		vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
