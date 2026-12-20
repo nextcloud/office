@@ -20,6 +20,8 @@ use Psr\Log\LoggerInterface;
 
 /** @template-extends QBMapper<Wopi> */
 class WopiMapper extends QBMapper {
+	use RowsByFileId;
+
 	private const int TOKEN_TTL = 36000; // 10 hours
 
 	public function __construct(
@@ -158,6 +160,32 @@ class WopiMapper extends QBMapper {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete('office_wopi')
 			->where($qb->expr()->in('id', $qb->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+		$qb->executeStatement();
+	}
+
+	/**
+	 * Delete the tokens of the sessions opened through this share link.
+	 */
+	public function deleteByShareToken(
+		#[\SensitiveParameter]
+		string $shareToken,
+	): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('office_wopi')
+			->where($qb->expr()->eq('share_token', $qb->createNamedParameter($shareToken)));
+		$qb->executeStatement();
+	}
+
+	/**
+	 * Delete the tokens where $uid is the editor or the file's owner.
+	 */
+	public function deleteByUser(string $uid): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('office_wopi')
+			->where($qb->expr()->orX(
+				$qb->expr()->eq('editor_uid', $qb->createNamedParameter($uid)),
+				$qb->expr()->eq('owner_uid', $qb->createNamedParameter($uid)),
+			));
 		$qb->executeStatement();
 	}
 
