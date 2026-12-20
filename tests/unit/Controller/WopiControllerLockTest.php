@@ -78,6 +78,10 @@ final class WopiControllerLockTest extends TestCase {
 	/** @var array<string, string> What PutRelativeFile created, by name, in the order it did. */
 	private array $created = [];
 	private ?\Throwable $createThrows = null;
+	private ?\Throwable $writeThrows = null;
+	private ?\Throwable $deleteThrows = null;
+	/** @var list<string> What happened to the folder and the new files, in order. */
+	private array $events = [];
 	private ?\Throwable $freeNameThrows = null;
 	private ILockingProvider&MockObject $lockingProvider;
 	private WopiTokenIssuer&MockObject $tokenIssuer;
@@ -181,7 +185,7 @@ final class WopiControllerLockTest extends TestCase {
 				throw new FileNameTooLongException();
 			}
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator);
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator, $this->logger);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -1611,14 +1615,29 @@ final class WopiControllerLockTest extends TestCase {
 			}
 			return $candidate;
 		});
-		$folder->method('newFile')->willReturnCallback(function (string $name, $content) use ($id): File {
+		$folder->method('newFile')->willReturnCallback(function (string $name, $content = null) use ($id): File {
 			if ($this->createThrows !== null) {
 				throw $this->createThrows;
 			}
 			$this->created[$name] = is_resource($content) ? (string)stream_get_contents($content) : (string)$content;
+			$this->events[] = 'created:' . $name;
 			$file = $this->createMock(File::class);
 			$file->method('getId')->willReturn($id * 100 + count($this->created));
 			$file->method('getName')->willReturn($name);
+			$file->method('putContent')->willReturnCallback(function ($data) use ($name): void {
+				if ($this->writeThrows !== null) {
+					throw $this->writeThrows;
+				}
+				$this->created[$name] = is_resource($data) ? (string)stream_get_contents($data) : (string)$data;
+				$this->events[] = 'written:' . $name;
+			});
+			$file->method('delete')->willReturnCallback(function () use ($name): void {
+				if ($this->deleteThrows !== null) {
+					throw $this->deleteThrows;
+				}
+				unset($this->created[$name]);
+				$this->events[] = 'deleted:' . $name;
+			});
 			return $file;
 		});
 		return $folder;
@@ -1910,25 +1929,55 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/** Picking the name and creating the file hold the folder: another request's turn comes after. */
-	public function testTheFolderIsHeldWhileTheNameIsPickedAndTheFileCreated(): void {
+	/** The folder is held to pick the name and reserve it with an empty file, not while the content is written. */
+	public function testTheFolderIsHeldOnlyToReserveTheName(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7));
 		$this->copiesGetATokenOfTheirOwn();
-		$events = [];
 		$attempts = 0;
-		$this->lockingProvider->method('acquireLock')->willReturnCallback(function (string $key, int $type) use (&$events, &$attempts): void {
+		$this->lockingProvider->method('acquireLock')->willReturnCallback(function (string $key, int $type) use (&$attempts): void {
 			$this->assertSame(['office/put-relative/7', ILockingProvider::LOCK_EXCLUSIVE], [$key, $type]);
 			if (++$attempts === 1) {
 				throw new LockedException($key);
 			}
-			$events[] = 'held';
+			$this->events[] = 'held';
 		});
-		$this->lockingProvider->method('releaseLock')->willReturnCallback(function (string $key) use (&$events): void {
-			$events[] = 'released:' . implode(',', array_keys($this->created));
+		$this->lockingProvider->method('releaseLock')->willReturnCallback(function (): void {
+			$this->events[] = 'released';
 		});
 
 		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
-		$this->assertSame(['held', 'released:Copy.docx'], $events);
+		$this->assertSame(['held', 'created:Copy.docx', 'released', 'written:Copy.docx'], $this->events);
+		$this->assertSame(['Copy.docx' => 'converted bytes'], $this->created);
+	}
+
+	/** An empty copy that can't be removed is logged; the write's own failure is what the request reports. */
+	public function testAnEmptyCopyThatCannotBeRemovedIsLogged(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		$this->copiesGetATokenOfTheirOwn();
+		$this->writeThrows = new \RuntimeException('storage went away');
+		$this->deleteThrows = new \RuntimeException('still away');
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('empty copy is left behind'));
+		$this->logger->expects($this->once())->method('error')->with($this->anything(), $this->callback(
+			fn (array $context): bool => ($context['exception'] ?? null) === $this->writeThrows,
+		));
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(['Copy.docx' => ''], $this->created);
+	}
+
+	/** A copy whose content can't be written is taken away again, not left empty under the name. */
+	public function testACopyWhoseContentFailsIsRemoved(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		$this->copiesGetATokenOfTheirOwn();
+		$this->writeThrows = new \RuntimeException('storage went away');
+		$this->logger->expects($this->once())->method('error');
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(['created:Copy.docx', 'deleted:Copy.docx'], $this->events);
+		$this->assertSame([], $this->created);
 	}
 
 	public function testAFolderHeldTooLongIs503(): void {
