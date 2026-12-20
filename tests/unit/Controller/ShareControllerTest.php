@@ -19,6 +19,7 @@ use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
+use OCP\AppFramework\PublicShareController;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\Config\IUserConfig;
 use OCP\Constants;
@@ -68,8 +69,9 @@ final class ShareControllerTest extends TestCase {
 		$this->share->method('getNode')->willReturnCallback(fn (): Node => $this->node);
 
 		$shareManager = $this->createMock(IShareManager::class);
+		// Case-insensitive, as a database collation can be: a URL may spell the token unlike the share does.
 		$shareManager->method('getShareByToken')->willReturnCallback(function (string $token): IShare {
-			if ($token !== 'shareTok') {
+			if (strtolower($token) !== 'sharetok') {
 				throw new \OCP\Share\Exceptions\ShareNotFound();
 			}
 			return $this->share;
@@ -126,7 +128,12 @@ final class ShareControllerTest extends TestCase {
 
 	private function passwordProtected(): void {
 		$this->share->method('getPassword')->willReturn('hashed-password');
-		$this->session->method('get')->with('public_link_authenticated')->willReturn(null);
+		$this->session->method('get')->willReturn(null);
+	}
+
+	/** The session as NC core leaves it once a visitor has entered link passwords at /s/{token}. */
+	private function sessionHolds(array $values): void {
+		$this->session->method('get')->willReturnCallback(fn (string $key): mixed => $values[$key] ?? null);
 	}
 
 	private function initialStateRecorder(): IInitialState {
@@ -283,23 +290,63 @@ final class ShareControllerTest extends TestCase {
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
 	}
 
-	/** @return array<string, array{mixed}> */
+	/** @return array<string, array{array<string, string>}> */
 	public static function enteredPasswordSessions(): array {
 		return [
-			'list of share IDs' => [['3', '7']],
-			'legacy single share ID' => ['7'],
+			'this link only' => [['shareTok' => 'hashed-password']],
+			'this link among others' => [['otherTok' => 'other-hash', 'shareTok' => 'hashed-password']],
 		];
 	}
 
+	/** @param array<string, string> $entered link token => hash of the password the visitor entered for it */
 	#[\PHPUnit\Framework\Attributes\DataProvider('enteredPasswordSessions')]
-	public function testAnonymousVisitorWhoEnteredTheLinkPasswordGetsIn(mixed $sessionValue): void {
+	public function testAnonymousVisitorWhoEnteredTheLinkPasswordGetsIn(array $entered): void {
 		$this->userSession->method('isLoggedIn')->willReturn(false);
 		$this->share->method('getPassword')->willReturn('hashed-password');
-		$this->session->method('get')->with('public_link_authenticated')->willReturn($sessionValue);
+		$this->sessionHolds([PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode($entered)]);
 		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	/**
+	 * Core records the entered password under the token as the visitor's URL spelt it at /s/{token}, and the
+	 * password page sends them on to the same spelling here.
+	 */
+	public function testTheEnteredPasswordIsFoundUnderTheTokenTheVisitorUsed(): void {
+		$this->userSession->method('isLoggedIn')->willReturn(false);
+		$this->share->method('getPassword')->willReturn('hashed-password');
+		$this->sessionHolds([PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode(['SHARETOK' => 'hashed-password'])]);
+		$this->tokenManager->method('generateGuestToken')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('SHARETOK'));
+	}
+
+	/** @return array<string, array{array<string, mixed>}> */
+	public static function sessionsWithoutTheCurrentPassword(): array {
+		return [
+			'a password the link had before' => [[PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode(['shareTok' => 'old-hash'])]],
+			'another link\'s password' => [[PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode(['otherTok' => 'hashed-password'])]],
+			'only the share ID, which outlives a password change' => [['public_link_authenticated' => ['7']]],
+			'unreadable' => [[PublicShareController::DAV_AUTHENTICATED_FRONTEND => '{']],
+		];
+	}
+
+	/**
+	 * A visitor who entered the link's password before it was changed can't open a new session with the old one.
+	 *
+	 * @param array<string, mixed> $session
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('sessionsWithoutTheCurrentPassword')]
+	public function testAnonymousVisitorWithoutTheCurrentPasswordIsAskedForIt(array $session): void {
+		$this->userSession->method('isLoggedIn')->willReturn(false);
+		$this->share->method('getPassword')->willReturn('hashed-password');
+		$this->sessionHolds($session);
+		$this->tokenManager->expects($this->never())->method('generateGuestToken');
+
+		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
 	}
 
 	public function testAnonymousVisitorNeedsTheLinkPassword(): void {

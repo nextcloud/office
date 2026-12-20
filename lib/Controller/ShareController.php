@@ -26,6 +26,7 @@ use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
+use OCP\AppFramework\PublicShareController;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\Files\File;
 use OCP\Files\Folder;
@@ -86,15 +87,10 @@ final class ShareController extends Controller {
 			return $response;
 		}
 
-		// Password-protected share: NC core sets 'public_link_authenticated' in the session
-		// once the user has entered the password at /s/{token}. Check both legacy (string)
-		// and current (array of share IDs) formats, matching richdocuments' pattern.
-		// getPassword() returns null (not '') for a share with no password at all - both
-		// must be treated as "no password", or every passwordless share incorrectly
-		// redirects unauthenticated guests away instead of letting them through.
-		// (array) turns the legacy single-ID string into a one-element list and null into [].
-		$passwordPending = $share->getPassword() !== null && $share->getPassword() !== ''
-			&& !in_array($share->getId(), (array)$this->session->get('public_link_authenticated'), true);
+		// getPassword() is null, not '', for a share with no password; both mean "no password".
+		$passwordHash = $share->getPassword();
+		$passwordPending = $passwordHash !== null && $passwordHash !== ''
+			&& !$this->enteredCurrentLinkPassword($shareToken, $passwordHash);
 
 		// Logged-in users who can reach the file through their own folder skip the password below;
 		// everyone whose only access is this link has to pass it.
@@ -218,6 +214,22 @@ final class ShareController extends Controller {
 			'files_sharing.sharecontroller.showShare',
 			['token' => $shareToken],
 		));
+	}
+
+	/**
+	 * Whether this browser entered the link's current password at /s/{token}. NC core records, per link token,
+	 * the hash of the password that was entered, so changing the password sends the visitor back to the prompt.
+	 * The list of share IDs it also keeps for older callers outlives a password change, so it isn't used here.
+	 */
+	private function enteredCurrentLinkPassword(string $shareToken, string $passwordHash): bool {
+		/** @var mixed $entered */
+		$entered = json_decode((string)$this->session->get(PublicShareController::DAV_AUTHENTICATED_FRONTEND), true);
+		if (!is_array($entered)) {
+			return false;
+		}
+		/** @var mixed $enteredHash */
+		$enteredHash = $entered[$shareToken] ?? null;
+		return is_string($enteredHash) && hash_equals($passwordHash, $enteredHash);
 	}
 
 	private function refuse(bool $passwordPending, string $shareToken, JSONResponse $error): JSONResponse|RedirectResponse {
