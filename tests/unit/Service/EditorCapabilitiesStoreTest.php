@@ -49,10 +49,10 @@ final class EditorCapabilitiesStoreTest extends TestCase {
 		$this->assertEquals(new EditorCapabilities('9.3.8', true, true, false), $this->store->get());
 	}
 
-	public function testStoresThemLazily(): void {
+	public function testStoresThemSoAPageReadsThemWithoutLoadingLazyConfig(): void {
 		$this->store->put('https://eo.example.com', new EditorCapabilities('9.3.8', true, true, false));
 
-		$this->assertTrue($this->lazy['capabilities']);
+		$this->assertFalse($this->lazy['capabilities']);
 	}
 
 	public function testForgetsThePreviousEditorsCapabilitiesOnceTheUrlChanges(): void {

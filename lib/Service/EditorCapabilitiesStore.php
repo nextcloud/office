@@ -15,8 +15,9 @@ use OCP\IAppConfig;
 /**
  * The editor server's capabilities, kept in app config so every node reads the same copy and
  * nothing is fetched while a page renders. Stored with the editor URL they came from: after
- * `wopi_url` changes, the previous editor's capabilities read as unknown. Lazy, since only
- * the code that needs a capability loads them.
+ * `wopi_url` changes, the previous editor's capabilities read as unknown. Not lazy: they are a
+ * few hundred bytes, and code on every Files page may read them, where the first lazy read
+ * would load every app's lazy values, the discovery document among them.
  */
 final class EditorCapabilitiesStore {
 	private const string CONFIG = 'capabilities';
@@ -31,7 +32,7 @@ final class EditorCapabilitiesStore {
 		$this->appConfig->setValueArray(Application::APP_ID, self::CONFIG, [
 			'url' => $editorUrl,
 			'capabilities' => $capabilities->toArray(),
-		], lazy: true);
+		]);
 	}
 
 	/**
@@ -41,7 +42,7 @@ final class EditorCapabilitiesStore {
 	 * @psalm-api Read by the template creators (#224 3.1) and the admin status (#235 7.1).
 	 */
 	public function get(): ?EditorCapabilities {
-		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::CONFIG, lazy: true);
+		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::CONFIG);
 		$capabilities = $stored['capabilities'] ?? null;
 		if (($stored['url'] ?? null) !== $this->editorUrl() || !is_array($capabilities)) {
 			return null;
