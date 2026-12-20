@@ -7,11 +7,11 @@
 <wopi-discovery>
 	<net-zone name="external-http">
 		<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.document">
-			<action name="edit" ext="docx" default="true" urlsrc="https://collabora/browser/dist/cool.html?WOPISrc=&lt;WOPI_SOURCE&amp;&gt;"/>
-			<action name="view" ext="docx" urlsrc="https://collabora/browser/dist/cool.html?WOPISrc=&lt;WOPI_SOURCE&amp;&gt;"/>
+			<action name="edit" ext="docx" default="true" urlsrc="https://collabora/browser/dist/cool.html?"/>
+			<action name="view" ext="docx" urlsrc="https://collabora/browser/dist/cool.html?"/>
 		</app>
 		<app name="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-			<action name="edit" ext="xlsx" default="true" urlsrc="https://collabora/browser/dist/cool.html?WOPISrc=&lt;WOPI_SOURCE&amp;&gt;"/>
+			<action name="edit" ext="xlsx" default="true" urlsrc="https://collabora/browser/dist/cool.html?"/>
 		</app>
 	</net-zone>
 </wopi-discovery>
