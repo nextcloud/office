@@ -207,6 +207,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: false,
 			hideDownload: true,
+			sharePassword: $share->getPassword(),
 		);
 
 		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token));
@@ -244,6 +245,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: false,
 			hideDownload: false,
+			sharePassword: $share->getPassword(),
 		);
 
 		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token));
@@ -271,6 +273,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: true,
 			hideDownload: false,
+			sharePassword: $share->getPassword(),
 		);
 		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
 
@@ -299,6 +302,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: true,
 			hideDownload: false,
+			sharePassword: $share->getPassword(),
 		);
 		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
 

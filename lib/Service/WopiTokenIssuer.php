@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
+use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRight;
@@ -105,6 +106,7 @@ class WopiTokenIssuer {
 	 * @param string|null $editorUid The logged-in visitor, or null for an anonymous guest
 	 * @param string $guestName Display name shown in the editor
 	 * @param bool $canWrite Whether the share allows editing
+	 * @param string|null $sharePassword The share's stored password hash, as IShare::getPassword() gives it
 	 */
 	public function forShareLink(
 		int $fileId,
@@ -115,6 +117,8 @@ class WopiTokenIssuer {
 		string $guestName,
 		bool $canWrite,
 		bool $hideDownload,
+		#[\SensitiveParameter]
+		?string $sharePassword,
 	): IssuedToken {
 		$ownerFolder = $this->rootFolder->getUserFolder($ownerUid);
 		$file = $ownerFolder->getFirstNodeById($fileId);
@@ -137,6 +141,7 @@ class WopiTokenIssuer {
 			version: $version,
 			ceiling: self::ceiling($canWrite, $hideDownload),
 			serverHost: $serverHost,
+			linkPasswordFp: Wopi::linkPasswordFingerprint($sharePassword),
 		);
 	}
 

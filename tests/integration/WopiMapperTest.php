@@ -62,7 +62,7 @@ final class WopiMapperTest extends TestCase {
 		$this->sessions->getWopiForToken($this->row($issued)['token_hash']);
 	}
 
-	public function testTheCeilingAndConnectionAreStoredAsIssued(): void {
+	public function testWhatASessionMayDoIsStoredAsIssued(): void {
 		$issued = $this->forUser(Rights::all()->without(WopiRight::Write, WopiRight::Rename));
 
 		$row = $this->row($issued);
@@ -70,7 +70,10 @@ final class WopiMapperTest extends TestCase {
 		$this->assertSame('user', $row['principal']);
 		$this->assertSame('Read,Download,Print,Copy,Export', $row['rights_ceiling']);
 		$this->assertSame('default', $row['connection_id']);
-		$this->assertSame('link', $this->row($this->forShareLink())['principal']);
+		$this->assertNull($row['link_password_fp']);
+		$link = $this->row($this->forShareLink());
+		$this->assertSame('link', $link['principal']);
+		$this->assertSame(hash('sha256', 'stored-password-hash'), $link['link_password_fp']);
 	}
 
 	/** @return array<string, array{bool, ?string}> */
@@ -116,6 +119,7 @@ final class WopiMapperTest extends TestCase {
 			version: '1',
 			ceiling: Rights::of(WopiRight::Read),
 			serverHost: 'http://nc.local/',
+			linkPasswordFp: Wopi::linkPasswordFingerprint('stored-password-hash'),
 		);
 	}
 

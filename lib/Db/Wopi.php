@@ -80,7 +80,7 @@ final class Wopi extends Entity {
 	/** @var string */
 	protected $connectionId = 'default';
 
-	/** @var string|null */
+	/** @var string|null a link session's linkPasswordFingerprint() of its share's password when it opened */
 	protected $linkPasswordFp;
 
 	/** @var int|null */
@@ -135,6 +135,29 @@ final class Wopi extends Entity {
 	/** The most the session may ever do, whatever today's permissions allow. */
 	public function ceiling(): Rights {
 		return Rights::fromNames($this->rightsCeiling);
+	}
+
+	/**
+	 * What a link session keeps of its share's password: a SHA-256 of the share's stored
+	 * password hash, or of '' for a link without one. Never the password itself.
+	 */
+	public static function linkPasswordFingerprint(
+		#[\SensitiveParameter]
+		?string $sharePassword,
+	): string {
+		return hash('sha256', $sharePassword ?? '');
+	}
+
+	/**
+	 * Whether the share still has the password the session was opened under: setting,
+	 * changing or removing it ends the share's sessions.
+	 */
+	public function wasOpenedWithLinkPassword(
+		#[\SensitiveParameter]
+		?string $sharePassword,
+	): bool {
+		return $this->linkPasswordFp !== null
+			&& hash_equals($this->linkPasswordFp, self::linkPasswordFingerprint($sharePassword));
 	}
 
 	public function isExpired(): bool {

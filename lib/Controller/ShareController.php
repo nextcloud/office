@@ -167,6 +167,7 @@ final class ShareController extends Controller {
 					guestName: $displayName,
 					canWrite: $canWrite,
 					hideDownload: $hideDownload,
+					sharePassword: $share->getPassword(),
 				);
 			}
 		} catch (NotPermittedException $e) {

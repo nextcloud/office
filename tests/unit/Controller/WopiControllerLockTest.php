@@ -228,6 +228,7 @@ final class WopiControllerLockTest extends TestCase {
 		$wopi->setEditorUid(array_key_exists('editorUid', $overrides) ? $overrides['editorUid'] : 'admin');
 		$wopi->setGuestDisplayname(array_key_exists('guestDisplayname', $overrides) ? $overrides['guestDisplayname'] : null);
 		$wopi->setServerHost($overrides['serverHost'] ?? 'http://nc.local/');
+		$wopi->setShareToken($overrides['shareToken'] ?? null);
 
 		return StoredSession::issuedWith($wopi, $overrides['canwrite'] ?? true, $overrides['hideDownload'] ?? false, $overrides['token'] ?? 'tok123');
 	}
@@ -874,8 +875,7 @@ final class WopiControllerLockTest extends TestCase {
 	// --- Share-link sessions: access follows the live share ---
 
 	private function linkSession(?string $editorUid = null): Wopi {
-		$wopi = $this->wopi(['editorUid' => $editorUid, 'guestDisplayname' => 'Visitor']);
-		$wopi->setShareToken('shareTok');
+		$wopi = $this->wopi(['editorUid' => $editorUid, 'guestDisplayname' => 'Visitor', 'shareToken' => 'shareTok']);
 		$this->wopiMapper->method('getWopiForToken')->willReturn($wopi);
 
 		return $wopi;
@@ -1245,8 +1245,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	public function testRenameFileThroughShareLinkReturns403(): void {
-		$wopi = $this->wopi(['editorUid' => null, 'guestDisplayname' => 'Guest User']);
-		$wopi->setShareToken('shareTok');
+		$wopi = $this->wopi(['editorUid' => null, 'guestDisplayname' => 'Guest User', 'shareToken' => 'shareTok']);
 		$this->wopiMapper->method('getWopiForToken')->willReturn($wopi);
 		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE));
 

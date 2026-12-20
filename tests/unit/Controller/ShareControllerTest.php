@@ -304,7 +304,10 @@ final class ShareControllerTest extends TestCase {
 		$this->userSession->method('isLoggedIn')->willReturn(false);
 		$this->share->method('getPassword')->willReturn('hashed-password');
 		$this->sessionHolds([PublicShareController::DAV_AUTHENTICATED_FRONTEND => json_encode($entered)]);
-		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
+		// The session keeps a fingerprint of the password it was opened under, so it ends if that changes.
+		$this->tokenIssuer->expects($this->once())->method('forShareLink')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'hashed-password')
+			->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));

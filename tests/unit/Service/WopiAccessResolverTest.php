@@ -31,6 +31,7 @@ use OCP\IUserManager;
 use OCP\Share\Exceptions\ShareNotFound;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -121,8 +122,9 @@ final class WopiAccessResolverTest extends TestCase {
 		$this->rootFolder->method('getUserFolder')->with('bob')->willReturn($folder);
 	}
 
-	private function shareReturns(int $permissions, Node $node, bool $hideDownload = false, bool $canDownload = true, bool $canSeeContent = true): void {
+	private function shareReturns(int $permissions, Node $node, bool $hideDownload = false, bool $canDownload = true, bool $canSeeContent = true, ?string $password = null): void {
 		$share = $this->createMock(IShare::class);
+		$share->method('getPassword')->willReturn($password);
 		$share->method('getPermissions')->willReturn($permissions);
 		$share->method('getNode')->willReturn($node);
 		$share->method('getHideDownload')->willReturn($hideDownload);
@@ -277,6 +279,43 @@ final class WopiAccessResolverTest extends TestCase {
 
 		$this->expectException(NotFoundException::class);
 		$this->rights($this->token('shareTok', null));
+	}
+
+	/** @return array<string, array{?string, ?string}> */
+	public static function passwordsChangedSinceOpening(): array {
+		return [
+			'a password set on an open link' => [null, 'new-hash'],
+			'the password changed' => ['old-hash', 'new-hash'],
+			'the password removed' => ['old-hash', null],
+		];
+	}
+
+	/** Setting, changing or removing a link's password ends the sessions opened through it. */
+	#[DataProvider('passwordsChangedSinceOpening')]
+	public function testALinkWhosePasswordChangedEndsAccess(?string $whenOpened, ?string $now): void {
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file(), password: $now);
+		$wopi = $this->token('shareTok', null);
+		$wopi->setLinkPasswordFp(Wopi::linkPasswordFingerprint($whenOpened));
+
+		$this->expectException(NotFoundException::class);
+		$this->rights($wopi);
+	}
+
+	public function testALinkWithTheSamePasswordKeepsAccess(): void {
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file(), password: 'same-hash');
+		$wopi = $this->token('shareTok', null);
+		$wopi->setLinkPasswordFp(Wopi::linkPasswordFingerprint('same-hash'));
+
+		$this->assertSame([WopiRight::Read, ...self::DOWNLOAD_RIGHTS], $this->rights($wopi));
+	}
+
+	public function testALinkSessionWithoutAPasswordFingerprintIsRefused(): void {
+		$this->shareReturns(Constants::PERMISSION_READ, $this->file());
+		$wopi = $this->token('shareTok', null);
+		$wopi->setLinkPasswordFp(null);
+
+		$this->expectException(NotFoundException::class);
+		$this->rights($wopi);
 	}
 
 	public function testShareThatIsNoLongerReadableEndsAccess(): void {

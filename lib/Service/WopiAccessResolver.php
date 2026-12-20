@@ -175,6 +175,9 @@ final class WopiAccessResolver {
 		} catch (ShareNotFound) {
 			throw new NotFoundException('The share of this WOPI token no longer exists');
 		}
+		if (!$wopi->wasOpenedWithLinkPassword($share->getPassword())) {
+			throw new NotFoundException('The share of this WOPI token has another password now');
+		}
 
 		$permissions = $share->getPermissions();
 		if (($permissions & Constants::PERMISSION_READ) === 0) {

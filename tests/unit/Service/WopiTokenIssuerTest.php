@@ -23,6 +23,7 @@ use OCP\Files\IRootFolder;
 use OCP\Files\NotPermittedException;
 use OCP\IURLGenerator;
 use OCP\IUser;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Constraint\Callback;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -271,7 +272,7 @@ final class WopiTokenIssuerTest extends TestCase {
 			->with(82, 'owner-uid', 'shareTok', null, 'Guest Name', $this->anything(), $this->ceilingIs('Read,Write,Rename'), $this->anything())
 			->willReturn(self::stored());
 
-		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest Name', true, true);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest Name', true, true, null);
 	}
 
 	public function testForShareLinkBindsTheShareAndTheLoggedInVisitor(): void {
@@ -282,7 +283,7 @@ final class WopiTokenIssuerTest extends TestCase {
 			->with(82, 'owner-uid', 'shareTok', 'bob', 'Bob', $this->anything(), $this->ceilingIs('Read,Download,Print,Copy,Export'), $this->anything())
 			->willReturn(self::stored());
 
-		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', 'bob', 'Bob', false, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', 'bob', 'Bob', false, false, null);
 	}
 
 	public function testForShareLinkResolvesFileViaOwnerFolderNotCurrentUser(): void {
@@ -294,7 +295,7 @@ final class WopiTokenIssuerTest extends TestCase {
 		// The issuer's own userId ('current-user') must play no part in a guest
 		// token - the file is resolved via the file OWNER's folder, since guests
 		// have no folder of their own.
-		$this->issuer('current-user')->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer('current-user')->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, null);
 	}
 
 	public function testForShareLinkCapturesServerHostFromUrlGenerator(): void {
@@ -306,7 +307,7 @@ final class WopiTokenIssuerTest extends TestCase {
 			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
 			->willReturn(self::stored());
 
-		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, null);
 	}
 
 	public function testForShareLinkDispatchesBeforeNodeReadEvent(): void {
@@ -317,21 +318,41 @@ final class WopiTokenIssuerTest extends TestCase {
 			->method('dispatchTyped')
 			->with($this->isInstanceOf(BeforeNodeReadEvent::class));
 
-		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, null);
 	}
 
 	public function testForShareLinkThrowsWhenFileNotReadable(): void {
 		$this->userFolderReturning($this->fileMock(['readable' => false]), 'owner-uid');
 
 		$this->expectException(NotPermittedException::class);
-		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, null);
 	}
 
 	public function testForShareLinkThrowsWhenFileNotFound(): void {
 		$this->userFolderReturning(null, 'owner-uid');
 
 		$this->expectException(NotPermittedException::class);
-		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, null);
+	}
+
+	/** @return array<string, array{?string, string}> */
+	public static function sharePasswords(): array {
+		return [
+			'a link with a password' => ['stored-password-hash', hash('sha256', 'stored-password-hash')],
+			'a link without one' => [null, hash('sha256', '')],
+		];
+	}
+
+	/** The session keeps a fingerprint of the share's stored password hash, never the hash itself. */
+	#[DataProvider('sharePasswords')]
+	public function testForShareLinkStoresTheFingerprintOfTheSharesPassword(?string $sharePassword, string $fingerprint): void {
+		$this->userFolderReturning($this->fileMock(), 'owner-uid');
+		$this->wopiMapper->expects($this->once())
+			->method('generateGuestToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $fingerprint)
+			->willReturn(self::stored());
+
+		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, $sharePassword);
 	}
 
 	public function testForShareLinkHandsOutTheStoredSessionAndItsToken(): void {
@@ -339,7 +360,7 @@ final class WopiTokenIssuerTest extends TestCase {
 		$expected = self::stored();
 		$this->wopiMapper->method('generateGuestToken')->willReturn($expected);
 
-		$issued = $this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
+		$issued = $this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false, null);
 
 		$this->assertSame($expected, $issued);
 	}

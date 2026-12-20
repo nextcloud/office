@@ -78,6 +78,7 @@ class WopiMapper extends QBMapper {
 		string $version,
 		Rights $ceiling,
 		string $serverHost,
+		string $linkPasswordFp,
 	): IssuedToken {
 		$token = $this->newToken();
 
@@ -90,6 +91,7 @@ class WopiMapper extends QBMapper {
 			'version' => $version,
 			'principal' => Wopi::PRINCIPAL_LINK,
 			'rightsCeiling' => $ceiling->names(),
+			'linkPasswordFp' => $linkPasswordFp,
 			'serverHost' => $serverHost,
 			'tokenHash' => self::hash($token),
 			'expiry' => $this->newExpiry(),

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Wopi\Rights;
@@ -178,6 +179,7 @@ final class DeleteEndsSessionsTest extends ScenarioTestCase {
 			version: '1',
 			ceiling: Rights::all()->without(WopiRight::Write, WopiRight::Rename),
 			serverHost: self::baseUrl(),
+			linkPasswordFp: Wopi::linkPasswordFingerprint(null),
 		);
 	}
 
