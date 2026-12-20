@@ -382,6 +382,16 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertNotSame(0, $this->gateStatus($method));
 	}
 
+	/** The route's fileId is the caller's text until it is cast: a refusal logs only the number. */
+	public function testARefusalLogsTheFileIdAsANumber(): void {
+		$this->token();
+		$this->params['fileId'] = "82\nforged log line";
+		$this->logger->expects($this->once())->method('log')
+			->with(LogLevel::WARNING, $this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 82));
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+	}
+
 	private function setUpGateWith(IRootFolder $rootFolder): void {
 		$users = $this->createMock(IUserManager::class);
 		$users->method('get')->willReturnCallback(function (string $uid): IUser {

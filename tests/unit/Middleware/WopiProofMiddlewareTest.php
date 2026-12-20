@@ -250,6 +250,14 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
 
+	public function testARejectionLogsTheFileIdAsANumber(): void {
+		$this->params['fileId'] = "82\nforged log line";
+		$this->logger->expects($this->once())->method('warning')
+			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 82));
+
+		$this->middleware->afterException($this->wopiController(), 'getFile', new WopiProofException('Invalid X-WOPI-Proof'));
+	}
+
 	public function testRepeatedRejectionsAreNotEachAWarning(): void {
 		// Core adds the request URL, access token included, to every log line.
 		$this->logger->expects($this->once())->method('warning');

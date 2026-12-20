@@ -134,7 +134,8 @@ final class WopiProofMiddleware extends Middleware {
 		}
 
 		$context = [
-			'fileId' => $this->request->getParam('fileId'),
+			// The route's fileId is the caller's text; only its number is logged.
+			'fileId' => (int)$this->request->getParam('fileId'),
 			'reason' => $exception->getMessage(),
 			'remoteAddress' => $this->request->getRemoteAddress(),
 		];

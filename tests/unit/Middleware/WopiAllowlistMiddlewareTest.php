@@ -28,12 +28,15 @@ use Psr\Log\LoggerInterface;
 final class WopiAllowlistMiddlewareTest extends TestCase {
 	private string $allowlist = '';
 	private string $remoteAddress = '10.0.0.5';
+	/** @var array<string, string> */
+	private array $params = ['fileId' => '82'];
 	private LoggerInterface&MockObject $logger;
 	private WopiAllowlistMiddleware $middleware;
 
 	protected function setUp(): void {
 		$request = $this->createMock(IRequest::class);
 		$request->method('getRemoteAddress')->willReturnCallback(fn (): string => $this->remoteAddress);
+		$request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
 
 		$appConfig = $this->createMock(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(fn (string $app, string $key): string => $key === 'wopi_allowlist' ? $this->allowlist : '');
@@ -127,6 +130,15 @@ final class WopiAllowlistMiddlewareTest extends TestCase {
 		$response = $this->middleware->afterException($this->createMock(WopiController::class), 'getFile', new WopiCallerNotAllowedException('x'));
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+	}
+
+	/** Checked before any token, so the route's fileId is anyone's text: only its number is logged. */
+	public function testARejectionLogsTheFileIdAsANumber(): void {
+		$this->params['fileId'] = "82\nforged log line";
+		$this->logger->expects($this->once())->method('warning')
+			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 82));
+
+		$this->middleware->afterException($this->createMock(WopiController::class), 'getFile', new WopiCallerNotAllowedException('x'));
 	}
 
 	private function throttleCache(): \OCP\ICacheFactory {

@@ -127,7 +127,8 @@ final class WopiGateMiddleware extends Middleware {
 			throw $exception;
 		}
 
-		$context = ['fileId' => $this->request->getParam('fileId'), 'status' => $exception->status, 'reason' => $exception->getMessage()];
+		// The route's fileId is the caller's text; only its number is logged.
+		$context = ['fileId' => (int)$this->request->getParam('fileId'), 'status' => $exception->status, 'reason' => $exception->getMessage()];
 		if ($exception->status >= 500) {
 			$context['exception'] = $exception->getPrevious();
 		}
