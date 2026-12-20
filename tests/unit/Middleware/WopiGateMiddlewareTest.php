@@ -324,22 +324,22 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->gateStatus('checkFileInfo'));
 	}
 
-	/** @return array<string, array{string, string}> */
+	/** @return array<string, array{string, string, int}> */
 	public static function refusalLogLevels(): array {
 		return [
-			'no token' => ['no token', LogLevel::DEBUG],
-			'unknown token' => ['unknown token', LogLevel::DEBUG],
-			'token for another file' => ['another file', LogLevel::WARNING],
-			'file gone' => ['file gone', LogLevel::INFO],
-			'right missing' => ['right missing', LogLevel::INFO],
-			'unsupported override' => ['unsupported override', LogLevel::INFO],
-			'storage unavailable' => ['storage unavailable', LogLevel::WARNING],
-			'unexpected failure' => ['unexpected', LogLevel::ERROR],
+			'no token' => ['no token', LogLevel::DEBUG, Http::STATUS_UNAUTHORIZED],
+			'unknown token' => ['unknown token', LogLevel::DEBUG, Http::STATUS_UNAUTHORIZED],
+			'token for another file' => ['another file', LogLevel::WARNING, Http::STATUS_NOT_FOUND],
+			'file gone' => ['file gone', LogLevel::INFO, Http::STATUS_NOT_FOUND],
+			'right missing' => ['right missing', LogLevel::INFO, Http::STATUS_FORBIDDEN],
+			'unsupported override' => ['unsupported override', LogLevel::INFO, Http::STATUS_NOT_IMPLEMENTED],
+			'storage unavailable' => ['storage unavailable', LogLevel::WARNING, Http::STATUS_SERVICE_UNAVAILABLE],
+			'unexpected failure' => ['unexpected', LogLevel::ERROR, Http::STATUS_INTERNAL_SERVER_ERROR],
 		];
 	}
 
 	#[DataProvider('refusalLogLevels')]
-	public function testEachRefusalIsLoggedAtItsLevel(string $refusal, string $level): void {
+	public function testEachRefusalIsLoggedAtItsLevel(string $refusal, string $level, int $status): void {
 		$method = 'checkFileInfo';
 		$failure = match ($refusal) {
 			'file gone' => new NotFoundException('gone'),
@@ -379,7 +379,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		}
 		$this->logger->expects($this->once())->method('log')->with($level, $this->stringContains('WOPI request'), $this->anything());
 
-		$this->assertNotSame(0, $this->gateStatus($method));
+		$this->assertSame($status, $this->gateStatus($method));
 	}
 
 	/** The route's fileId is the caller's text until it is cast: a refusal logs only the number. */
