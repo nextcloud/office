@@ -91,6 +91,8 @@ final class RelativeFileCreator {
 			}
 			$target = $exactName ? $name : $this->freeName($folder, $name);
 			$file = $folder->newFile($target);
+			// Now, while the name is surely this file's: core's new node looks its id up by path later.
+			$fileId = $file->getId();
 		} finally {
 			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		}
@@ -98,11 +100,7 @@ final class RelativeFileCreator {
 		try {
 			$file->putContent($content);
 		} catch (\Throwable $e) {
-			try {
-				$file->delete();
-			} catch (\Throwable $deleteError) {
-				$this->logger->warning('An empty copy is left behind: its content failed and it could not be removed', ['exception' => $deleteError, 'fileId' => $file->getId()]);
-			}
+			$this->removeIfStillThere($folder, $file, $fileId);
 			throw $e;
 		}
 		return $file;
@@ -114,6 +112,23 @@ final class RelativeFileCreator {
 			return $folder->get($name);
 		} catch (NotFoundException) {
 			return null;
+		}
+	}
+
+	/**
+	 * Remove the empty copy whose content failed. Core deletes by path, so only while the name still
+	 * holds $fileId: a file that replaced it meanwhile isn't ours to remove. A replacement in the
+	 * moment between the check and the delete would still go; core offers no delete by id.
+	 */
+	private function removeIfStillThere(Folder $folder, File $file, int $fileId): void {
+		try {
+			if ($this->nodeAt($folder, $file->getName())?->getId() !== $fileId) {
+				$this->logger->info('A failed copy was not removed: its name no longer holds it', ['fileId' => $fileId]);
+				return;
+			}
+			$file->delete();
+		} catch (\Throwable $deleteError) {
+			$this->logger->warning('An empty copy is left behind: its content failed and it could not be removed', ['exception' => $deleteError, 'fileId' => $fileId]);
 		}
 	}
 
