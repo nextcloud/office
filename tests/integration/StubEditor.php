@@ -23,6 +23,8 @@ use Psr\Http\Message\RequestInterface;
 final class StubEditor {
 	// .NET ticks (100 ns since 0001-01-01) at the Unix epoch.
 	private const int EPOCH_TICKS = 621355968000000000;
+	public const string PRODUCT_VERSION = '1.2.3';
+	public const string DECOY_PRODUCT_VERSION = '6.6.6';
 
 	/** @param resource $process */
 	private function __construct(
@@ -48,6 +50,11 @@ final class StubEditor {
 		file_put_contents($root . '/hit.php', '<?php file_put_contents(__DIR__ . "/hit", "1"); echo "decoy";');
 		// About 4 MiB of empty stored deflate blocks in a gzip answer: large on the wire, nothing inflated.
 		file_put_contents($root . '/hosting/empty-blocks.php', '<?php header("Content-Encoding: gzip"); echo "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03"; $b = str_repeat("\x00\x00\x00\xff\xff", 1000); for ($i = 0; $i < 800; $i++) { echo $b; } echo "\x01\x00\x00\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00";');
+		// The capabilities, and a decoy where discovery's capabilities link points: the app must
+		// fetch them from wopi_url, never from a link the editor server hands it.
+		file_put_contents($root . '/hosting/capabilities', '{"productVersion":"' . self::PRODUCT_VERSION . '","hasTemplateSource":true}');
+		mkdir($root . '/elsewhere', 0700);
+		file_put_contents($root . '/elsewhere/capabilities', '{"productVersion":"' . self::DECOY_PRODUCT_VERSION . '"}');
 
 		$process = proc_open(
 			[PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root],
@@ -86,6 +93,9 @@ final class StubEditor {
 		@unlink($this->root . '/hit.php');
 		@unlink($this->root . '/hosting/empty-blocks.php');
 		@unlink($this->root . '/hit');
+		@unlink($this->root . '/hosting/capabilities');
+		@unlink($this->root . '/elsewhere/capabilities');
+		@rmdir($this->root . '/elsewhere');
 		@rmdir($this->root . '/hosting');
 		@rmdir($this->root);
 	}
@@ -172,6 +182,9 @@ final class StubEditor {
 					</app>
 					<app name="application/vnd.oasis.opendocument.spreadsheet">
 						<action name="edit" ext="ods" urlsrc="{$urlsrc}"/>
+					</app>
+					<app name="Capabilities">
+						<action name="getinfo" ext="" requires="locks,update" urlsrc="{$url}/elsewhere/capabilities"/>
 					</app>
 				</net-zone>
 				<proof-key value="" modulus="{$modulus}" exponent="{$exponent}" oldvalue="" oldmodulus="{$modulus}" oldexponent="{$exponent}"/>

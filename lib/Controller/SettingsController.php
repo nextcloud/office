@@ -11,6 +11,7 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -25,6 +26,7 @@ class SettingsController extends Controller {
 		IRequest $request,
 		private IAppConfig $appConfig,
 		private DiscoveryService $discoveryService,
+		private EditorCapabilitiesRefresher $capabilitiesRefresher,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -81,6 +83,11 @@ class SettingsController extends Controller {
 			return new DataResponse([
 				'error' => "Settings saved, but the editor server's discovery could not be read from $wopiUrl/hosting/discovery. The Nextcloud log has the details.",
 			], Http::STATUS_BAD_GATEWAY);
+		}
+		// The capabilities too, once discovery shows the editor answers, so an unreachable one
+		// costs one timeout. They are stored by URL, so the previous editor's no longer read.
+		if ($wopiUrl !== '') {
+			$this->capabilitiesRefresher->refresh();
 		}
 
 		return new DataResponse([]);
