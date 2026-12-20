@@ -13,6 +13,7 @@ use OCA\Office\Controller\ShareController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
@@ -88,7 +89,9 @@ final class ShareControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrc')->willReturnCallback(fn (): ?string => $this->urlsrc);
+		$this->discoveryService->method('getUrlSrc')->willReturnCallback(
+			fn (string $extension, string $action = 'edit'): ?string => $this->urlsrc === null ? null : str_replace('/edit?', '/' . $action . '?', $this->urlsrc),
+		);
 
 		$this->controller = new ShareController(
 			'office',
@@ -102,6 +105,7 @@ final class ShareControllerTest extends TestCase {
 			$urlGenerator,
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
+			new EditorActionChooser($this->createMock(IRequest::class), $this->discoveryService),
 		);
 	}
 
@@ -180,6 +184,24 @@ final class ShareControllerTest extends TestCase {
 		$response = $this->controller->openShare('shareTok');
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
+	}
+
+	/** @return array<string, array{bool, string}> */
+	public static function linkRights(): array {
+		return ['view only' => [false, 'view'], 'can edit' => [true, 'edit']];
+	}
+
+	/** A session that can't write opens the editor's view action, so the editor takes no lock. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('linkRights')]
+	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, string $action): void {
+		$issued = $this->wopi();
+		$issued->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
+		$this->tokenIssuer->method('forShareLink')->willReturn($issued);
+		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
+			->with('http://eo-internal/hosting/wopi/word/' . $action . '?<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $action . '?wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
 	}
 
 	public function testLoggedInUserWithOwnAccessGetsTheirOwnToken(): void {

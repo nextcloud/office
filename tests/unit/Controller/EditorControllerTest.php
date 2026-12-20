@@ -13,6 +13,7 @@ use OCA\Office\Controller\EditorController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
@@ -39,6 +40,7 @@ final class EditorControllerTest extends TestCase {
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
 	private EditorController $controller;
+	private Wopi $session;
 
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
@@ -53,6 +55,7 @@ final class EditorControllerTest extends TestCase {
 		$wopi = new Wopi();
 		$wopi->setServerHost('http://nc.local/');
 		$wopi->setExpiry(1700036000);
+		$this->session = $wopi;
 
 		$tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
@@ -62,7 +65,9 @@ final class EditorControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrc')->willReturn('http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>');
+		$this->discoveryService->method('getUrlSrc')->willReturnCallback(
+			static fn (string $extension, string $action = 'edit'): string => 'http://eo-internal/hosting/wopi/word/' . $action . '?<rs=DC_LLCC&>',
+		);
 
 		$this->controller = new EditorController(
 			'office',
@@ -75,6 +80,7 @@ final class EditorControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			'alice',
+			new EditorActionChooser($this->createMock(IRequest::class), $this->discoveryService),
 		);
 	}
 
@@ -84,6 +90,22 @@ final class EditorControllerTest extends TestCase {
 			$this->initialState[$key] = $data;
 		});
 		return $initialState;
+	}
+
+	/** @return array<string, array{bool, string}> */
+	public static function sessionRights(): array {
+		return ['read only' => [false, 'view'], 'can write' => [true, 'edit']];
+	}
+
+	/** A session that can't write opens the editor's view action, so the editor takes no lock. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('sessionRights')]
+	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, string $action): void {
+		$this->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
+		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
+			->with('http://eo-internal/hosting/wopi/word/' . $action . '?<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $action . '?wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82));
 	}
 
 	public function testEditorPageAllowsTheEditorUrlOrigin(): void {

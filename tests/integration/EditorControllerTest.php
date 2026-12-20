@@ -51,6 +51,18 @@ class EditorControllerTest extends IntegrationTestCase {
 		$this->assertSame(static::TEST_USER, $body['UserId']);
 	}
 
+	public function testOpenGivesAPhoneTheMobileEditor(): void {
+		$file = $this->createTestFile('editor-phone.docx');
+
+		$response = static::$http->get('/index.php/apps/office/open?fileId=' . $file->getId(), [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+			'headers' => ['User-Agent' => 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'],
+		]);
+
+		$this->assertSame(200, $response->getStatusCode());
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/mobileEdit?', $this->editorUrlFrom($response));
+	}
+
 	public function testOpenReturns415ForAFileTypeTheEditorDoesNotHandle(): void {
 		$file = $this->createTestFile('editor-open.txt');
 

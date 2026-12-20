@@ -13,6 +13,7 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -54,6 +55,7 @@ final class ShareController extends Controller {
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
 		private IInitialState $initialState,
+		private EditorActionChooser $actionChooser,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -117,6 +119,7 @@ final class ShareController extends Controller {
 		}
 
 		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
+		// Whether the editor opens this type at all: the action is chosen once the session is issued.
 		$urlsrc = $this->discoveryService->getUrlSrc($extension, 'edit')
 			?? $this->discoveryService->getUrlSrc($extension, 'view');
 
@@ -178,6 +181,7 @@ final class ShareController extends Controller {
 			return new JSONResponse(['error' => 'Internal error'], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 
+		$urlsrc = $this->actionChooser->urlSrc($extension, $issued->session->ceiling()) ?? $urlsrc;
 		$wopiSrc = $this->urlGenerator->linkToRouteAbsolute(
 			'office.wopi.checkFileInfo',
 			['fileId' => $file->getId()],
