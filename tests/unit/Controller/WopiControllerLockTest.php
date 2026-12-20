@@ -77,6 +77,7 @@ final class WopiControllerLockTest extends TestCase {
 	private ?string $written = null;
 	/** What the file's storage answers for free_space(): negative when unknown or unlimited, false on error. */
 	private int|float|false $freeSpace = -1;
+	private int $size = 1024;
 	/** The target storage goes offline: free_space() throws, as the Availability wrapper does. */
 	private bool $storageOffline = false;
 	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
@@ -321,7 +322,7 @@ final class WopiControllerLockTest extends TestCase {
 		});
 
 		$file = $this->createMock(File::class);
-		$file->method('getSize')->willReturn(1024);
+		$file->method('getSize')->willReturnCallback(fn (): int => $this->size);
 		$file->method('getMTime')->willReturnCallback(fn (): int => $this->mtime);
 		$file->method('getStorage')->willReturn($storage);
 		$file->method('getInternalPath')->willReturn('files/report.docx');
@@ -646,21 +647,24 @@ final class WopiControllerLockTest extends TestCase {
 	/** @return array<string, array{int|float|false}> */
 	public static function freeSpaceReadings(): array {
 		return [
-			'unknown free space' => [-1],
-			'within the free space' => [50],
-			'free space unreadable' => [false],
-			'free space beyond the largest integer' => [(float)PHP_INT_MAX * 4],
+			'unknown free space' => [-1, 1024],
+			'within the free space' => [50, 1024],
+			'free space unreadable' => [false, 1024],
+			'free space beyond the largest integer' => [(float)PHP_INT_MAX * 4, 1024],
+			// An editor saving into the empty document it was opened on: that save may have been lost too.
+			'a document that is still empty' => [-1, 0],
 		];
 	}
 
 	/**
 	 * Without a Content-Length, PHP-FPM and php-cgi hand the script an empty body whatever the
-	 * editor sent, so an empty body can't be told from a lost one: it doesn't replace a document.
+	 * editor sent, so an empty body can't be told from a lost one: it is refused, whatever the document holds.
 	 */
 	#[\PHPUnit\Framework\Attributes\DataProvider('freeSpaceReadings')]
-	public function testAnEmptyBodyWithoutContentLengthDoesNotEmptyADocument(int|float|false $freeSpace): void {
+	public function testAnEmptyBodyWithoutContentLengthDoesNotEmptyADocument(int|float|false $freeSpace, int $size): void {
 		$this->lockedFileForPut(expectWrite: false);
 		$this->freeSpace = $freeSpace;
+		$this->size = $size;
 
 		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus();
 

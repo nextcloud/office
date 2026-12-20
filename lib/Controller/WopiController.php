@@ -255,8 +255,9 @@ class WopiController extends Controller {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 				// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
-				// editor sent, so an empty body can't be told from a lost one: it doesn't replace a document.
-				if ($declared === null && $received === 0 && $file->getSize() > 0) {
+				// editor sent, so an empty body can't be told from a lost one, even for a document that is still
+				// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
+				if ($declared === null && $received === 0) {
 					$this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
 					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
 				}
