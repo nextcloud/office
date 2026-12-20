@@ -14,9 +14,9 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
-use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
-use OCA\Office\Service\WopiUserScope;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -25,6 +25,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\Lock\ILockManager;
 use OCP\IDBConnection;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
@@ -160,15 +161,18 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(ILockManager::class),
 			Server::get(LoggerInterface::class),
 			Server::get(IFilenameValidator::class),
+			Server::get(WopiSessionAccess::class),
+			Server::get(ITempManager::class),
+			Server::get(LogThrottle::class),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
 			$accessToken,
 			new WopiTokenLookup($accessToken, Server::get(WopiMapper::class)),
-			Server::get(WopiUserScope::class),
-			Server::get(WopiAccessResolver::class),
+			Server::get(WopiSessionAccess::class),
 			Server::get(LoggerInterface::class),
+			Server::get(LogThrottle::class),
 		);
 		// The request passes the gate as it would over HTTP; only the lock table goes through $connection.
 		$gate->beforeController($controller, 'executeOperation');

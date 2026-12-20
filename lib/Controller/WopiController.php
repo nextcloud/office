@@ -10,8 +10,12 @@ declare(strict_types=1);
 namespace OCA\Office\Controller;
 
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiSessionAccess;
+use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -31,7 +35,9 @@ use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\Lock\LockedException;
 use OCP\PreConditionNotMetException;
 use Psr\Log\LoggerInterface;
@@ -48,6 +54,9 @@ class WopiController extends Controller {
 		private ILockManager $lockManager,
 		private LoggerInterface $logger,
 		private IFilenameValidator $filenameValidator,
+		private WopiSessionAccess $sessionAccess,
+		private ITempManager $tempManager,
+		private LogThrottle $logThrottle,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -149,8 +158,15 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}/contents')]
 	#[WopiEndpoint(WopiRight::Read)]
 	public function getFile(): Http\Response {
-		$file = $this->context()->file;
+		try {
+			return $this->fileContents($this->context()->file);
+		} catch (StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('Storage not available', $e);
+		}
+	}
 
+	/** $file's bytes, or the range the request asks for. */
+	private function fileContents(File $file): Http\Response {
 		if ($file->getSize() === 0) {
 			$empty = new Http\Response();
 			$empty->addHeader('Content-Type', 'application/octet-stream');
@@ -187,38 +203,12 @@ class WopiController extends Controller {
 	): JSONResponse {
 		$file = $this->context()->file;
 
-		// Enforce WOPI lock: if a non-expired lock exists the client must supply the matching lock ID.
-		$lockId = $this->request->getHeader('X-WOPI-Lock');
-		$existingLock = $this->wopiLockMapper->findByFileId($fileId);
-		if ($existingLock !== null && !$existingLock->isExpired()) {
-			if ($lockId !== $existingLock->getLockId()) {
-				return $this->lockConflict($existingLock->getLockId(), 'File is locked');
-			}
-		}
-
-		// Per WOPI spec §3.3.5.3: a non-empty file must be locked before it can be saved.
-		if (($existingLock === null || $existingLock->isExpired()) && $file->getSize() > 0) {
-			return $this->lockConflict('', 'A lock is required to save a non-empty file');
-		}
-
-		// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
-		// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
-		// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
-		// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
-		// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
-		// stays in the file's versions, and log the overwrite.
-		$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
-		$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
-		if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
-			$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
-			return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
-		}
-		if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
-			$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
-				'fileId' => $fileId,
-				'editorTimestamp' => $loolTimestamp,
-				'fileTimestamp' => $this->toISO8601($file->getMTime()),
-			]);
+		// A save without the lock is refused before its body is copied, and the lock is checked
+		// again before the write. PHP usually has the whole body before the script starts, so
+		// refusing here saves the local copy, not the upload.
+		$refusal = $this->lockRefusal($fileId, $file);
+		if ($refusal !== null) {
+			return $refusal;
 		}
 
 		$content = $this->openRequestBody();
@@ -228,35 +218,171 @@ class WopiController extends Controller {
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 
+		$spoolPath = null;
 		try {
 			try {
 				$freespace = $file->getStorage()->free_space($file->getInternalPath());
-				$contentLength = (int)$this->request->getHeader('Content-Length');
-				if ($freespace >= 0 && $contentLength > $freespace) {
+				$header = $this->request->getHeader('Content-Length');
+				// Digits only: cast to an integer, 'abc' would read as a declared empty save.
+				if ($header !== '' && !ctype_digit($header)) {
+					return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
+				}
+				$declared = $header === '' ? null : (int)$header;
+				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
+				// A float beyond the largest integer would cast to garbage: treat it as unlimited.
+				$room = $freespace !== false && $freespace >= 0 && $freespace < PHP_INT_MAX ? (int)$freespace : null;
+				if ($declared !== null && $room !== null && $declared > $room) {
 					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
 				}
 
-				$this->writeWithLock($file, static function () use ($file, $content): void {
-					$file->putContent($content);
+				// The body is copied to a temporary file and written only once it is complete, as DAV
+				// does with its part files: a body cut short or too large never reaches the document.
+				// The copy costs one temporary file the size of the body on every save.
+				$spoolPath = $this->tempManager->getTemporaryFile();
+				[$body, $received] = $this->spool($content, $spoolPath, $declared ?? $room);
+			} finally {
+				fclose($content);
+			}
+
+			try {
+				// A body cut short (the editor gave up, the connection dropped) would replace the
+				// document with a broken one.
+				if ($declared !== null && $received !== $declared) {
+					$this->logger->warning('PutFile body for file {fileId} has {received} bytes, not the {declared} it declared', [
+						'fileId' => $fileId, 'received' => $received, 'declared' => $declared,
+					]);
+					return new JSONResponse(['message' => 'Incomplete request body'], Http::STATUS_BAD_REQUEST);
+				}
+				if ($declared === null && $room !== null && $received > $room) {
+					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+				}
+				// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
+				// editor sent, so an empty body can't be told from a lost one, even for a document that is still
+				// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
+				if ($declared === null && $received === 0) {
+					// Behind a front end that drops the length, every save lands here: once per file in five minutes as a warning.
+					$this->logThrottle->allows('wopi-putfile-empty-without-length-' . $fileId, 300)
+						? $this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId])
+						: $this->logger->debug('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
+					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
+				}
+
+				// Everything that decides whether this save may land is checked again just before the
+				// write: another session can lock or change the file, or the right to write can go,
+				// while the body is copied. Where PHP streams the body to the script (one larger than
+				// post_max_size behind a front end that doesn't buffer it), that is the whole upload.
+				$file = $this->fileStillWritable();
+
+				$refusal = $this->lockRefusal($fileId, $file);
+				if ($refusal !== null) {
+					return $refusal;
+				}
+
+				// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
+				// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
+				// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
+				// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
+				// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
+				// stays in the file's versions, and log the overwrite.
+				$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
+				$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
+				if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
+					$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
+					return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
+				}
+				if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
+					$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
+						'fileId' => $fileId,
+						'editorTimestamp' => $loolTimestamp,
+						'fileTimestamp' => $this->toISO8601($file->getMTime()),
+					]);
+				}
+
+				$this->writeWithLock($file, static function () use ($file, $body): void {
+					$file->putContent($body);
 				});
 			} finally {
 				// putContent() may close the stream internally; guard to avoid a warning.
 				/** @psalm-suppress RedundantConditionGivenDocblockType psalm can't see putContent() closing it */
-				if (is_resource($content)) {
-					fclose($content);
+				if (is_resource($body)) {
+					fclose($body);
 				}
 			}
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
 		} catch (LockedException $e) {
 			$this->logger->warning($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse(['message' => 'File locked'], Http::STATUS_CONFLICT);
+		} catch (StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		} catch (\Throwable $e) {
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		} finally {
+			if (is_string($spoolPath)) {
+				@unlink($spoolPath);
+			}
 		}
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
 		$response->addHeader('X-WOPI-ItemVersion', (string)$file->getMTime());
 		return $response;
+	}
+
+	/**
+	 * The answer refusing a save of $file under its WOPI lock, or null if the request may save it.
+	 */
+	private function lockRefusal(int $fileId, File $file): ?JSONResponse {
+		// If a non-expired lock exists the client must supply the matching lock ID.
+		$existingLock = $this->wopiLockMapper->findByFileId($fileId);
+		if ($existingLock !== null && !$existingLock->isExpired()) {
+			if ($this->request->getHeader('X-WOPI-Lock') !== $existingLock->getLockId()) {
+				return $this->lockConflict($existingLock->getLockId(), 'File is locked');
+			}
+			return null;
+		}
+
+		// Per WOPI spec §3.3.5.3: a non-empty file must be locked before it can be saved.
+		if ($file->getSize() > 0) {
+			return $this->lockConflict('', 'A lock is required to save a non-empty file');
+		}
+		return null;
+	}
+
+	/**
+	 * Copy the request body to $path, reading at most one byte past $limit, and return the copy,
+	 * rewound, with the number of bytes read.
+	 *
+	 * @param resource $content
+	 * @return array{resource, int}
+	 * @throws \RuntimeException
+	 */
+	private function spool($content, string|false $path, ?int $limit): array {
+		$body = $path === false ? false : fopen($path, 'w+b');
+		if ($body === false) {
+			throw new \RuntimeException('Could not create a temporary file for the PutFile body');
+		}
+		// A write that stops short, as on a full disk, makes the copy return false.
+		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : min($limit, PHP_INT_MAX - 1) + 1);
+		if ($copied === false || !rewind($body)) {
+			fclose($body);
+			throw new \RuntimeException('Could not copy the PutFile body to a temporary file; is the temporary directory full?');
+		}
+		return [$body, $copied];
+	}
+
+	/**
+	 * The session's file, if the session may still write it.
+	 *
+	 * @throws WopiRequestRefused
+	 */
+	private function fileStillWritable(): File {
+		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::Write));
+		if (!$access->rights->has(WopiRight::Write)) {
+			throw WopiRequestRefused::forbidden('The session lost the Write right while the file was uploaded');
+		}
+		return $access->file;
 	}
 
 	/**

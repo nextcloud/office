@@ -48,11 +48,10 @@ final class WopiAccessResolver {
 	 * Rights not in $asked are left out of the result; Rename costs a parent lookup, so it is
 	 * worked out only when asked for.
 	 *
-	 * @throws NotFoundException if the file, the share it was opened through, or the editor's
-	 *                           account is gone, or the account is disabled
+	 * @param ?IUser $editor the token's editor, as editor() returned it
+	 * @throws NotFoundException if the file or the share it was opened through is gone
 	 */
-	public function resolve(Wopi $wopi, Rights $asked): WopiAccess {
-		$editor = $this->editor($wopi);
+	public function resolve(Wopi $wopi, ?IUser $editor, Rights $asked): WopiAccess {
 		$access = $wopi->isShareSession()
 			? $this->resolveThroughShare($wopi, $editor)
 			: $this->resolveForUser($wopi, $editor, $asked);
@@ -61,11 +60,12 @@ final class WopiAccessResolver {
 	}
 
 	/**
-	 * The editor's account, checked here for every kind of session.
+	 * The editor's account, checked for every kind of session before anything acts as them;
+	 * null for an anonymous link guest.
 	 *
-	 * @throws NotFoundException
+	 * @throws NotFoundException if the account is gone or disabled
 	 */
-	private function editor(Wopi $wopi): ?IUser {
+	public function editor(Wopi $wopi): ?IUser {
 		$editorUid = $wopi->getEditorUid();
 		if ($editorUid === null) {
 			return null;

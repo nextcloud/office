@@ -11,9 +11,8 @@ namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
 use OCP\Encryption\IManager as IEncryptionManager;
-use OCP\Files\NotFoundException;
 use OCP\IAppConfig;
-use OCP\IUserManager;
+use OCP\IUser;
 use OCP\IUserSession;
 
 /**
@@ -31,23 +30,20 @@ use OCP\IUserSession;
 final class WopiUserScope {
 	public function __construct(
 		private IUserSession $userSession,
-		private IUserManager $userManager,
 		private IEncryptionManager $encryptionManager,
 		private IAppConfig $appConfig,
 	) {
 	}
 
 	/**
-	 * @throws NotFoundException if the editor's account no longer exists
+	 * @param ?IUser $editor the token's editor, already checked to exist and be enabled
 	 */
-	public function actAsEditor(Wopi $wopi): void {
-		$editorUid = $wopi->getEditorUid();
-
+	public function actAsEditor(Wopi $wopi, ?IUser $editor): void {
 		// Share-link sessions reach the file through the owner's folder, so versions are
 		// kept without an acting user. A logged-in link visitor can't be named either: the
 		// versions app looks the file up in the visitor's own folder, where it isn't, and
 		// logs an error instead of setting the author.
-		if ($wopi->isShareSession() || $editorUid === null) {
+		if ($wopi->isShareSession() || $editor === null) {
 			return;
 		}
 
@@ -58,10 +54,6 @@ final class WopiUserScope {
 			return;
 		}
 
-		$editor = $this->userManager->get($editorUid);
-		if ($editor === null) {
-			throw new NotFoundException('The editor of this WOPI token no longer exists');
-		}
 		$this->userSession->setVolatileActiveUser($editor);
 	}
 

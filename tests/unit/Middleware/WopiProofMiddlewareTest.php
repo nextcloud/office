@@ -155,12 +155,11 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
 
-	public function testRejectsAHeaderModeProofWithoutTheToken(): void {
+	public function testLeavesAHeaderModeRequestWithoutTheTokenToTheGate(): void {
 		$this->useHeaderModeFixture();
 		unset($this->headers['X-Office-Access-Token']);
 
-		$this->expectException(WopiProofException::class);
-		$this->middleware->beforeController($this->wopiController(), 'getFile');
+		$this->assertLeftToTheGate();
 	}
 
 	public function testRejectsAHeaderModeProofReplayedWithTheTokenInTheUrl(): void {
@@ -172,11 +171,10 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
 
-	public function testRejectsAProofWithoutAnyToken(): void {
+	public function testLeavesARequestWithoutAnyTokenToTheGate(): void {
 		unset($this->params['access_token']);
 
-		$this->expectException(WopiProofException::class);
-		$this->middleware->beforeController($this->wopiController(), 'getFile');
+		$this->assertLeftToTheGate();
 	}
 
 	public function testRejectsAForgedProof(): void {
@@ -189,6 +187,22 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 	public function testRejectsAnUnsignedRequestWhenTheEditorPublishesKeys(): void {
 		$this->headers = ['X-WOPI-TimeStamp' => $this->fixture['timestamp']];
+
+		$this->expectException(WopiProofException::class);
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+	}
+
+	/**
+	 * A replay stays a replay when the editor has rotated to the key that signed it: the key
+	 * refresh must never get to accept a stale request.
+	 */
+	public function testRejectsAReplayedRequestSignedWithAKeyTheEditorRotatedTo(): void {
+		$d = $this->fixture['discovery'];
+		$signedWith = $this->keys;
+		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
+		$this->headers['X-WOPI-ProofOld'] = '';
+		$this->discoveryService->method('refreshProofKeys')->willReturn($signedWith);
+		$this->now = 1793016000 + 25 * 60;
 
 		$this->expectException(WopiProofException::class);
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
@@ -234,6 +248,14 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$response = $this->middleware->afterException($this->wopiController(), 'getFile', new WopiProofException('Invalid X-WOPI-Proof'));
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+	}
+
+	public function testARejectionLogsTheFileIdAsANumber(): void {
+		$this->params['fileId'] = "82\nforged log line";
+		$this->logger->expects($this->once())->method('warning')
+			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 82));
+
+		$this->middleware->afterException($this->wopiController(), 'getFile', new WopiProofException('Invalid X-WOPI-Proof'));
 	}
 
 	public function testRepeatedRejectionsAreNotEachAWarning(): void {
@@ -282,14 +304,13 @@ final class WopiProofMiddlewareTest extends TestCase {
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
-	public function testAFailedProofWithAnInvalidTokenIsRejectedWithoutRereadingTheKeys(string $token): void {
+	public function testLeavesAFailedProofWithAnInvalidTokenToTheGateWithoutRereadingTheKeys(string $token): void {
 		$this->token = $token;
 		$this->headers['X-WOPI-Proof'] = $this->fixture['proofOtherKey'];
 		$this->headers['X-WOPI-ProofOld'] = $this->fixture['proofOtherKey'];
 		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
 
-		$this->expectException(WopiProofException::class);
-		$this->middleware->beforeController($this->wopiController(), 'getFile');
+		$this->assertLeftToTheGate();
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
@@ -322,13 +343,33 @@ final class WopiProofMiddlewareTest extends TestCase {
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
-	public function testRejectsAKeyChangeSignedOnceWithAnInvalidTokenWithoutRereading(string $token): void {
+	public function testLeavesAKeyChangeSignedOnceWithAnInvalidTokenToTheGateWithoutRereading(string $token): void {
 		$this->token = $token;
 		$this->keyChangedWithOneSignature();
 		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
 
-		$this->expectException(WopiProofException::class);
-		$this->middleware->beforeController($this->wopiController(), 'getFile');
+		$this->assertLeftToTheGate();
+	}
+
+	/**
+	 * The proof check doesn't refuse the request; the gate answers it (401 for a missing,
+	 * unknown or expired token).
+	 */
+	private function assertLeftToTheGate(): void {
+		try {
+			$this->middleware->beforeController($this->wopiController(), 'getFile');
+		} catch (WopiProofException $e) {
+			$this->fail('Refused for its proof: ' . $e->getMessage());
+		}
+		$this->addToAssertionCount(1);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]
+	public function testLeavesAStaleProofWithAnInvalidTokenToTheGate(string $token): void {
+		$this->token = $token;
+		$this->now = 1793016000 + 25 * 60;
+
+		$this->assertLeftToTheGate();
 	}
 
 	public function testOtherExceptionsPassThrough(): void {

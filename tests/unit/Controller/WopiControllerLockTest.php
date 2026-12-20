@@ -18,10 +18,15 @@ use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
+use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\ArrivingBody;
+use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
+use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
@@ -34,8 +39,11 @@ use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
 use OCP\Files\ReservedWordException;
 use OCP\Files\Storage\IStorage;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
+use OCP\ICacheFactory;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
@@ -51,6 +59,8 @@ final class WopiControllerLockTest extends TestCase {
 	private IUserManager&MockObject $userManager;
 	private ILockManager&MockObject $lockManager;
 	private LoggerInterface&MockObject $logger;
+	private LogThrottle $logThrottle;
+	private MemoryCache $throttleCache;
 	private IShareManager&MockObject $shareManager;
 	/** @var list<File> What the editor's user folder returns for the token's file id. */
 	private array $userFolderNodes = [];
@@ -64,12 +74,31 @@ final class WopiControllerLockTest extends TestCase {
 	private array $disabledUids = [];
 	private IUserManager&MockObject $accounts;
 	private IFilenameValidator&MockObject $filenameValidator;
+	/** @var list<string> */
+	private array $tempFiles = [];
+	private bool $writable = true;
+	private int $writes = 0;
+	/** What the last PutFile wrote. */
+	private ?string $written = null;
+	/** What the file's storage answers for free_space(): negative when unknown or unlimited, false on error. */
+	private int|float|false $freeSpace = -1;
+	private int $size = 1024;
+	/** The target storage goes offline: free_space() throws, as the Availability wrapper does. */
+	private bool $storageOffline = false;
+	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
+	private ?string $heldLock = 'eo-lock';
+	private int $mtime = self::MTIME;
+	/** Whether a body from watchedBody() has been read to its end. */
+	private bool $bodyRead = false;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
 	private array $forbiddenNames = [];
 	/** @var list<string> Every name the controller asked the validator about. */
 	private array $validatedNames = [];
 
 	protected function setUp(): void {
+		$throttleCaches = $this->createMock(ICacheFactory::class);
+		$throttleCaches->method('createLocal')->willReturn($this->throttleCache = new MemoryCache());
+		$this->logThrottle = new LogThrottle($throttleCaches);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->wopiLockMapper = $this->createMock(WopiLockMapper::class);
@@ -103,7 +132,7 @@ final class WopiControllerLockTest extends TestCase {
 		$userSession->method('setVolatileActiveUser')->willReturnCallback(function (?IUser $user): void {
 			$this->scopeEvents[] = 'actAs:' . ($user?->getUID() ?? 'none');
 		});
-		$this->userScope = new WopiUserScope($userSession, $this->accounts, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+		$this->userScope = new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
 
 		// Behaves like the server's validator for what these tests touch: '/' and '\\' are always
 		// forbidden, as are control characters, plus whatever the admin forbade.
@@ -144,20 +173,41 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator);
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
 			$accessToken,
 			new WopiTokenLookup($accessToken, $this->wopiMapper),
-			$this->userScope,
-			new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts),
+			$this->sessionAccess(),
 			$this->logger,
+			$this->logThrottle,
 		);
 
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
 			$params['fileId'] = $fileId;
 		});
+	}
+
+	private function sessionAccess(): WopiSessionAccess {
+		return new WopiSessionAccess($this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
+	}
+
+	/** Hands out real temporary files, and removes any PutFile leaves behind. */
+	private function tempManager(): ITempManager&MockObject {
+		$tempManager = $this->createMock(ITempManager::class);
+		$tempManager->method('getTemporaryFile')->willReturnCallback(function (): string {
+			$path = (string)tempnam(sys_get_temp_dir(), 'office-test');
+			$this->tempFiles[] = $path;
+			return $path;
+		});
+		return $tempManager;
+	}
+
+	protected function tearDown(): void {
+		foreach ($this->tempFiles as $path) {
+			$this->assertFileDoesNotExist($path, 'PutFile left its spooled body behind');
+		}
 	}
 
 	private function creatableFolder(): Folder&MockObject {
@@ -267,37 +317,105 @@ final class WopiControllerLockTest extends TestCase {
 	private const int SAVED_MTIME = 1700000060;
 
 	/** The mock's mtime moves to SAVED_MTIME once putContent() runs, like a real write. */
-	private function lockedFileForPut(bool $expectWrite): File&MockObject {
+	/**
+	 * @param ?bool $expectWrite null to only count writes, in $this->writes
+	 * @param ?\Closure(): bool $updateable
+	 */
+	private function lockedFileForPut(?bool $expectWrite, ?\Closure $updateable = null): File&MockObject {
 		$storage = $this->createMock(IStorage::class);
-		$storage->method('free_space')->willReturn(-1);
-
-		$mtime = self::MTIME;
-		$file = $this->createMock(File::class);
-		$file->method('getSize')->willReturn(1024);
-		$file->method('getMTime')->willReturnCallback(static function () use (&$mtime): int {
-			return $mtime;
+		$storage->method('free_space')->willReturnCallback(function (): int|float|false {
+			if ($this->storageOffline) {
+				throw self::storageOffline();
+			}
+			return $this->freeSpace;
 		});
+
+		$file = $this->createMock(File::class);
+		$file->method('getSize')->willReturnCallback(fn (): int => $this->size);
+		$file->method('getMTime')->willReturnCallback(fn (): int => $this->mtime);
 		$file->method('getStorage')->willReturn($storage);
 		$file->method('getInternalPath')->willReturn('files/report.docx');
 		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
 		$file->method('isReadable')->willReturn(true);
-		$file->method('isUpdateable')->willReturn(true);
-		$file->expects($expectWrite ? $this->once() : $this->never())
+		$file->method('isUpdateable')->willReturnCallback($updateable ?? static fn (): bool => true);
+		$file->expects(match ($expectWrite) {
+			true => $this->once(),
+			false => $this->never(),
+			null => $this->any(),
+		})
 			->method('putContent')
-			->willReturnCallback(static function () use (&$mtime): void {
-				$mtime = self::SAVED_MTIME;
+			->willReturnCallback(function (mixed $data): void {
+				$this->writes++;
+				$this->written = is_resource($data) ? (string)stream_get_contents($data) : (string)$data;
+				$this->mtime = self::SAVED_MTIME;
 			});
 
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('eo-lock'));
+		$this->wopiLockMapper->method('findByFileId')->willReturnCallback(fn (): ?WopiLock => $this->heldLock === null ? null : $this->lock($this->heldLock));
 		$this->mockFileLookup($file);
 
 		return $file;
 	}
 
-	/** @param array<string, string> $headers */
+	/**
+	 * A controller that reads its PutFile body from $openBody.
+	 *
+	 * @param array<string, string> $headers
+	 * @param \Closure(): (resource|false) $openBody
+	 */
+	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $openBody) extends WopiController {
+			/** @param \Closure(): (resource|false) $openBody */
+			public function __construct(
+				string $appName,
+				IRequest $request,
+				WopiLockMapper $wopiLockMapper,
+				ILockManager $lockManager,
+				LoggerInterface $logger,
+				IFilenameValidator $filenameValidator,
+				WopiSessionAccess $sessionAccess,
+				ITempManager $tempManager,
+				LogThrottle $logThrottle,
+				private \Closure $openBody,
+			) {
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle);
+			}
+
+			#[\Override]
+			protected function openRequestBody() {
+				return ($this->openBody)();
+			}
+		});
+	}
+
+	/**
+	 * A body that records, in $this->bodyRead, that its last byte was read.
+	 *
+	 * @return resource
+	 */
+	private function watchedBody(string $bytes) {
+		return ArrivingBody::open($bytes, function (): void {
+			$this->bodyRead = true;
+		});
+	}
+
+	/** @return resource */
+	private static function body(string $bytes) {
+		$stream = fopen('php://memory', 'w+b');
+		self::assertIsResource($stream);
+		fwrite($stream, $bytes);
+		rewind($stream);
+		return $stream;
+	}
+
+	/**
+	 * A locked save of 'new content'. Its length is left out, as for a chunked upload: these
+	 * tests are about what is checked, not how the body arrives.
+	 *
+	 * @param array<string, string> $headers
+	 */
 	private function putFile(array $headers): Http\Response {
-		return $this->controller(['X-WOPI-Lock' => 'eo-lock'] + $headers)->putFile(82);
+		return $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => self::body('new content'))->putFile(82);
 	}
 
 	public function testPutFileRejectsStaleCollaboraTimestamp(): void {
@@ -357,9 +475,68 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame((string)self::SAVED_MTIME, $this->header($response, 'X-WOPI-ItemVersion'));
 	}
 
+	/** Built without its constructor, which needs a running server for its translated message. */
+	private static function storageOffline(): StorageNotAvailableException {
+		return (new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor();
+	}
+
+	/** An offline storage is the editor's cue to try again later, not a server error. */
+	public function testAPutFileOnOfflineStorageIs503(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->storageOffline = true;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body('new content'))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $status);
+	}
+
+	/** @return array<string, array{array<string, string>}> */
+	public static function wholeAndRangedReads(): array {
+		return [
+			'the whole file' => [[]],
+			'a range' => [['Range' => 'bytes=0-9']],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('wholeAndRangedReads')]
+	public function testAGetFileOnOfflineStorageIs503(array $headers): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$file = $this->createMock(File::class);
+		$file->method('getSize')->willReturn(1024);
+		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
+		$file->method('fopen')->willThrowException(self::storageOffline());
+		$this->mockFileLookup($file);
+
+		// The gated controller takes the route's fileId from the first argument; getFile() itself has none.
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->controller($headers)->getFile(82)->getStatus());
+	}
+
+	/** A full temporary directory is named as such, not blamed on the editor's request. */
+	public function testAFullTemporaryDirectoryLeavesTheDocumentAloneAndSaysSo(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$tempManager = $this->createMock(ITempManager::class);
+		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
+		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle) extends WopiController {
+			#[\Override]
+			protected function openRequestBody() {
+				$body = fopen('php://memory', 'w+b');
+				assert(is_resource($body));
+				fwrite($body, 'new content');
+				rewind($body);
+				return $body;
+			}
+		});
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
+	}
+
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -367,6 +544,233 @@ final class WopiControllerLockTest extends TestCase {
 		});
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $controller->putFile(82)->getStatus());
+	}
+
+	/**
+	 * A PutFile whose body runs $meanwhile once the controller has read its last byte.
+	 *
+	 * @param array<string, string> $headers
+	 * @param \Closure(): void $meanwhile
+	 */
+	private function putFileWhile(array $headers, \Closure $meanwhile): Http\Response {
+		return $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => ArrivingBody::open('new content', $meanwhile))->putFile(82);
+	}
+
+	public function testWriteRevokedWhileTheBodyIsCopiedIsRefusedBeforeAnythingIsWritten(): void {
+		$this->lockedFileForPut(expectWrite: null, updateable: function (): bool {
+			return $this->writable;
+		});
+
+		$status = $this->putFileWhile([], function (): void {
+			$this->writable = false;
+		})->getStatus();
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_FORBIDDEN, $status);
+	}
+
+	public function testASaveWithoutTheLockIsRefusedBeforeItsBodyIsCopied(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->heldLock = 'another-session';
+
+		$response = $this->putFileWhile([], function (): void {
+			$this->bodyRead = true;
+		});
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
+	public function testASaveOfAnUnlockedNonEmptyFileIsRefusedBeforeItsBodyIsCopied(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->heldLock = null;
+
+		$response = $this->putFileWhile([], function (): void {
+			$this->bodyRead = true;
+		});
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
+	public function testALockTakenWhileTheBodyIsCopiedKeepsTheSaveOut(): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$response = $this->putFileWhile([], function (): void {
+			$this->heldLock = 'another-session';
+		});
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertSame('another-session', $this->header($response, 'X-WOPI-Lock'));
+	}
+
+	public function testAFileChangedWhileTheBodyIsCopiedIsNotOverwrittenForCollabora(): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$response = $this->putFileWhile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], function (): void {
+			$this->mtime = self::MTIME + 30;
+		});
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(['COOLStatusCode' => 1010], $response->getData());
+	}
+
+	public function testTheBodyThatArrivedIsWhatIsWritten(): void {
+		$this->lockedFileForPut(expectWrite: true);
+
+		$status = $this->putFileWhile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], static function (): void {
+		})->getStatus();
+
+		$this->assertSame(Http::STATUS_OK, $status);
+		$this->assertSame('new content', $this->written);
+	}
+
+	/**
+	 * A non-empty body, with or without its length: an empty one without a length is refused below.
+	 *
+	 * @return array<string, array{array<string, string>, int|float|false}>
+	 */
+	public static function wholeBodies(): array {
+		return [
+			'as long as its Content-Length' => [['Content-Length' => '50'], -1],
+			'no Content-Length, unknown free space' => [[], -1],
+			'no Content-Length, within the free space' => [[], 50],
+			'no Content-Length, free space unreadable' => [[], false],
+			'no Content-Length, free space beyond the largest integer' => [[], (float)PHP_INT_MAX * 4],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('wholeBodies')]
+	public function testTheWholeBodyIsWritten(array $headers, int|float|false $freeSpace): void {
+		$this->lockedFileForPut(expectWrite: true);
+		$this->freeSpace = $freeSpace;
+		$body = str_repeat('0123456789', 5);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => self::body($body))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_OK, $status);
+		$this->assertSame($body, $this->written);
+	}
+
+	/** @return array<string, array{int|float|false}> */
+	public static function freeSpaceReadings(): array {
+		return [
+			'unknown free space' => [-1, 1024],
+			'within the free space' => [50, 1024],
+			'free space unreadable' => [false, 1024],
+			'free space beyond the largest integer' => [(float)PHP_INT_MAX * 4, 1024],
+			// An editor saving into the empty document it was opened on: that save may have been lost too.
+			'a document that is still empty' => [-1, 0],
+		];
+	}
+
+	/**
+	 * Without a Content-Length, PHP-FPM and php-cgi hand the script an empty body whatever the
+	 * editor sent, so an empty body can't be told from a lost one: it is refused, whatever the document holds.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('freeSpaceReadings')]
+	public function testAnEmptyBodyWithoutContentLengthDoesNotEmptyADocument(int|float|false $freeSpace, int $size): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->freeSpace = $freeSpace;
+		$this->size = $size;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_LENGTH_REQUIRED, $status);
+	}
+
+	/** Behind a front end that drops the Content-Length, every save hits this: it is a warning once in five minutes. */
+	public function testARepeatedEmptySaveWithoutContentLengthIsLoggedAtDebug(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('without a Content-Length'));
+		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('without a Content-Length'));
+
+		foreach ([1, 2] as $save) {
+			$this->assertSame(Http::STATUS_LENGTH_REQUIRED, $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus());
+		}
+		// Held back per file, so another file's empty saves are still a warning.
+		$this->assertTrue($this->throttleCache->hasKey('wopi-putfile-empty-without-length-82'));
+	}
+
+	public function testAnEmptyBodyDeclaredEmptyEmptiesTheDocument(): void {
+		$this->lockedFileForPut(expectWrite: true);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '0'], fn () => self::body(''))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_OK, $status);
+		$this->assertSame('', $this->written);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function contentLengthsThatDontMatch(): array {
+		return [
+			'the body stopped short' => ['100'],
+			'the body ran long' => ['10'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('contentLengthsThatDontMatch')]
+	public function testABodyThatDoesNotMatchItsContentLengthIsNotWritten(string $contentLength): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => $contentLength], fn () => self::body(str_repeat('x', 50)))
+			->putFile(82)->getStatus();
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function contentLengthsThatAreNotALength(): array {
+		return [
+			'negative' => ['-5'],
+			'not a number' => ['abc'],
+			'a number with text after it' => ['0abc'],
+			'a fraction' => ['1.5'],
+			'signed' => ['+5'],
+		];
+	}
+
+	/** Cast to an integer, 'abc' would read as a declared empty save and empty the document. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('contentLengthsThatAreNotALength')]
+	public function testAContentLengthThatIsNotALengthIsRefusedBeforeTheBodyIsCopied(string $contentLength): void {
+		$this->lockedFileForPut(expectWrite: false);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => $contentLength], fn () => $this->watchedBody(''))->putFile(82)->getStatus();
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
+	}
+
+	public function testAContentLengthBeyondTheLargestIntegerIsAnIncompleteBody(): void {
+		$this->lockedFileForPut(expectWrite: false);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '99999999999999999999'], fn () => self::body(str_repeat('x', 50)))
+			->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $status);
+	}
+
+	public function testABodyDeclaredLargerThanTheFreeSpaceIsRefusedBeforeItIsCopied(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->freeSpace = 49;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '50'], fn () => $this->watchedBody(str_repeat('x', 50)))->putFile(82)->getStatus();
+
+		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
+	}
+
+	public function testABodyWithoutContentLengthThatOutgrowsTheFreeSpaceIsNotWritten(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->freeSpace = 49;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(str_repeat('x', 50)))->putFile(82)->getStatus();
+
+		$this->assertSame(0, $this->writes, 'the file was written');
+		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
 	}
 
 	public function testPutFileWithoutTimestampHeaderStillWrites(): void {
@@ -381,7 +785,8 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: true);
 
 		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
-		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+		// Once in the gate, and again before the write.
+		$this->assertSame(['actAs:admin', 'folder:admin', 'actAs:admin', 'folder:admin'], $this->scopeEvents);
 	}
 
 	public function testRenameRunsAsTheEditorBeforeResolvingTheFile(): void {

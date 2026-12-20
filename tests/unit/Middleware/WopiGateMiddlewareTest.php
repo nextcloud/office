@@ -26,6 +26,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
@@ -47,9 +48,11 @@ use OCP\Files\Mount\IMountPoint;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\Storage\IStorage;
+use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use OCP\IRequest;
+use OCP\ITempManager;
 use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
@@ -60,6 +63,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 final class WopiGateMiddlewareTest extends TestCase {
 	/** @var array<string, string> */
@@ -70,6 +74,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	private WopiMapper&MockObject $wopiMapper;
 	private IRootFolder&MockObject $rootFolder;
 	private LoggerInterface&MockObject $logger;
+	private LogThrottle $logThrottle;
 	private File&MockObject $file;
 	/** @var array<int, File&MockObject> the files the editor's folder finds, by id */
 	private array $files = [];
@@ -78,6 +83,9 @@ final class WopiGateMiddlewareTest extends TestCase {
 	private WopiGateMiddleware $gate;
 
 	protected function setUp(): void {
+		$throttleCaches = $this->createMock(ICacheFactory::class);
+		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
+		$this->logThrottle = new LogThrottle($throttleCaches);
 		$this->request = $this->createMock(IRequest::class);
 		$this->request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
 		$this->request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
@@ -98,7 +106,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$user->method('isEnabled')->willReturn(true);
 			return $user;
 		});
-		$userScope = new WopiUserScope($this->createMock(IUserSession::class), $users, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+		$userScope = new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
 
 		$accessToken = new AccessTokenReader($this->request);
 		$this->tokenLookup = new WopiTokenLookup($accessToken, $this->wopiMapper);
@@ -106,9 +114,9 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			$accessToken,
 			$this->tokenLookup,
-			$userScope,
-			new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users),
+			new WopiSessionAccess($userScope, new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
+			$this->logThrottle,
 		);
 	}
 
@@ -140,8 +148,16 @@ final class WopiGateMiddlewareTest extends TestCase {
 		return $wopi;
 	}
 
+	/** For a controller whose PutFile isn't called. */
+	private function idleSessionAccess(): WopiSessionAccess {
+		return new WopiSessionAccess(
+			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
+		);
+	}
+
 	private function controller(): WopiController {
-		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class));
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle);
 	}
 
 	/**
@@ -266,12 +282,186 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->rootFolder->method('getUserFolder')->willThrowException(new \RuntimeException('storage exploded'));
 		$this->setUpGateWith($this->rootFolder);
 		$this->token();
-		$this->logger->expects($this->once())->method('error')->with(
+		$this->logger->expects($this->once())->method('log')->with(
+			LogLevel::ERROR,
 			$this->anything(),
 			$this->callback(static fn (array $context): bool => ($context['exception'] ?? null) instanceof \RuntimeException),
 		);
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->gateStatus('checkFileInfo'));
+	}
+
+	public function testADisabledEditorIsRefusedBeforeTheGateActsAsThem(): void {
+		$users = $this->createMock(IUserManager::class);
+		$users->method('get')->willReturnCallback(function (string $uid): IUser {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+			$user->method('isEnabled')->willReturn(false);
+			return $user;
+		});
+		$actedAs = [];
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('setVolatileActiveUser')->willReturnCallback(static function (?IUser $user) use (&$actedAs): void {
+			$actedAs[] = $user?->getUID();
+		});
+		$this->gate = new WopiGateMiddleware(
+			$this->request,
+			new AccessTokenReader($this->request),
+			$this->tokenLookup,
+			new WopiSessionAccess(new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
+			$this->logger,
+			$this->logThrottle,
+		);
+		$this->token();
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+		$this->assertSame([], $actedAs, 'the gate acted as a disabled editor');
+	}
+
+	public function testUnavailableStorageIs503(): void {
+		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->rootFolder->method('getUserFolder')->willThrowException(
+			// Its constructor needs the server's translations; the gate only looks at its class.
+			(new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor(),
+		);
+		$this->setUpGateWith($this->rootFolder);
+		$this->token();
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->gateStatus('checkFileInfo'));
+	}
+
+	/** @return array<string, array{string, string, int}> */
+	public static function refusalLogLevels(): array {
+		return [
+			'no token' => ['no token', LogLevel::DEBUG, Http::STATUS_UNAUTHORIZED],
+			'unknown token' => ['unknown token', LogLevel::DEBUG, Http::STATUS_UNAUTHORIZED],
+			'token for another file' => ['another file', LogLevel::WARNING, Http::STATUS_NOT_FOUND],
+			'file gone' => ['file gone', LogLevel::INFO, Http::STATUS_NOT_FOUND],
+			'right missing' => ['right missing', LogLevel::INFO, Http::STATUS_FORBIDDEN],
+			'unsupported override' => ['unsupported override', LogLevel::INFO, Http::STATUS_NOT_IMPLEMENTED],
+			'storage unavailable' => ['storage unavailable', LogLevel::WARNING, Http::STATUS_SERVICE_UNAVAILABLE],
+			'unexpected failure' => ['unexpected', LogLevel::ERROR, Http::STATUS_INTERNAL_SERVER_ERROR],
+		];
+	}
+
+	#[DataProvider('refusalLogLevels')]
+	public function testEachRefusalIsLoggedAtItsLevel(string $refusal, string $level, int $status): void {
+		$method = 'checkFileInfo';
+		$failure = match ($refusal) {
+			'file gone' => new NotFoundException('gone'),
+			// Its constructor needs the server's translations; the gate only looks at its class.
+			'storage unavailable' => (new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor(),
+			'unexpected' => new \RuntimeException('storage exploded'),
+			default => null,
+		};
+		if ($failure !== null) {
+			$this->rootFolder = $this->createMock(IRootFolder::class);
+			$this->rootFolder->method('getUserFolder')->willThrowException($failure);
+			$this->setUpGateWith($this->rootFolder);
+		}
+		switch ($refusal) {
+			case 'no token':
+				unset($this->params['access_token']);
+				break;
+			case 'unknown token':
+				$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('Could not find token.'));
+				break;
+			case 'another file':
+				$this->fileWithId(83);
+				$this->token(['fileid' => 83]);
+				break;
+			case 'right missing':
+				$this->updateable = false;
+				$this->token();
+				$method = 'putFile';
+				break;
+			case 'unsupported override':
+				$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+				$this->token();
+				$method = 'executeOperation';
+				break;
+			default:
+				$this->token();
+		}
+		$this->logger->expects($this->once())->method('log')->with($level, $this->stringContains('WOPI request'), $this->anything());
+
+		$this->assertSame($status, $this->gateStatus($method));
+	}
+
+	/** @return array<string, array{WopiRequestRefused, string}> */
+	public static function refusalsLoggedOnEveryRequest(): array {
+		return [
+			// Every autosave of every open editor during a storage outage.
+			'storage unavailable' => [WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')), LogLevel::DEBUG],
+			'token for another file' => [WopiRequestRefused::anotherFilesToken('Token is for another file', 82), LogLevel::DEBUG],
+			// An unexpected failure is logged each time.
+			'unexpected failure' => [WopiRequestRefused::failed(new \RuntimeException('storage exploded')), LogLevel::ERROR],
+		];
+	}
+
+	/**
+	 * Each log line of a WOPI request carries its URL, and with it the access token of editors that send it
+	 * there: a warning a caller can repeat is logged once in five minutes, and its repeats at debug.
+	 */
+	#[DataProvider('refusalsLoggedOnEveryRequest')]
+	public function testARepeatedWarningIsLoggedAtDebug(WopiRequestRefused $refusal, string $repeatedAt): void {
+		$levels = [];
+		$this->logger->method('log')->willReturnCallback(static function (string $level) use (&$levels): void {
+			$levels[] = $level;
+		});
+
+		$this->gate->afterException($this->controller(), 'checkFileInfo', $refusal);
+		$this->gate->afterException($this->controller(), 'checkFileInfo', $refusal);
+
+		$this->assertSame([$refusal->level, $repeatedAt], $levels);
+	}
+
+	/**
+	 * The throttle holds a warning per status and file: a second storage going offline, or a token tried
+	 * on one file after another, is still a warning.
+	 */
+	public function testAWarningForAnotherFileOrStatusIsNotHeldBack(): void {
+		$levels = [];
+		$this->logger->method('log')->willReturnCallback(static function (string $level) use (&$levels): void {
+			$levels[] = $level;
+		});
+		$refuse = function (string $fileId, WopiRequestRefused $refusal): void {
+			$this->params['fileId'] = $fileId;
+			$this->gate->afterException($this->controller(), 'checkFileInfo', $refusal);
+		};
+
+		$refuse('82', WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')));
+		$refuse('83', WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')));
+		$refuse('84', WopiRequestRefused::anotherFilesToken('Token is for another file', 82));
+		$refuse('84', WopiRequestRefused::anotherFilesToken('Token is for another file', 85));
+
+		$this->assertSame([LogLevel::WARNING, LogLevel::WARNING, LogLevel::WARNING, LogLevel::WARNING], $levels);
+	}
+
+	/** The file a caller names is theirs to choose: one token tried on file after file is one warning, not one each. */
+	public function testATokenTriedOnFileAfterFileIsOneWarning(): void {
+		$levels = [];
+		$this->logger->method('log')->willReturnCallback(static function (string $level) use (&$levels): void {
+			$levels[] = $level;
+		});
+		$this->token();
+
+		foreach (['83', '84', '85'] as $fileId) {
+			$this->params['fileId'] = $fileId;
+			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+		}
+
+		$this->assertSame([LogLevel::WARNING, LogLevel::DEBUG, LogLevel::DEBUG], $levels);
+	}
+
+	/** The route's fileId is the caller's text until it is cast: a refusal logs only the number. */
+	public function testARefusalLogsTheFileIdAsANumber(): void {
+		$this->token();
+		$this->params['fileId'] = "82\nforged log line";
+		$this->logger->expects($this->once())->method('log')
+			->with(LogLevel::WARNING, $this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 82));
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
 	}
 
 	private function setUpGateWith(IRootFolder $rootFolder): void {
@@ -286,9 +476,9 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiUserScope($this->createMock(IUserSession::class), $users, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
-			new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users),
+			new WopiSessionAccess(new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
+			$this->logThrottle,
 		);
 	}
 
@@ -364,7 +554,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('downloadByToken')]
 	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
 		$this->token(['hideDownload' => $hideDownload]);
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class)) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle) extends WopiController {
 			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
 			public function reportsDownload(int $fileId): JSONResponse {
 				return new JSONResponse([]);
@@ -421,7 +611,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
 		$this->token();
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class)) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle) extends WopiController {
 			public function unguarded(int $fileId): JSONResponse {
 				return new JSONResponse(['reached' => $fileId]);
 			}
@@ -483,11 +673,16 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testRefusalsAreOnlyEverTheTableStatuses(): void {
 		$statuses = [];
-		foreach (['unauthorized', 'notFound', 'forbidden', 'notImplemented'] as $factory) {
+		foreach (['unauthorized', 'notFound'] as $factory) {
 			$statuses[] = WopiRequestRefused::$factory('reason')->status;
 		}
+		$statuses[] = WopiRequestRefused::anotherFilesToken('reason', 82)->status;
+		foreach (['forbidden', 'notImplemented'] as $factory) {
+			$statuses[] = WopiRequestRefused::$factory('reason')->status;
+		}
+		$statuses[] = WopiRequestRefused::unavailable('reason', new \RuntimeException())->status;
 		$statuses[] = WopiRequestRefused::failed(new \RuntimeException())->status;
 
-		$this->assertSame([401, 404, 403, 501, 500], $statuses);
+		$this->assertSame([401, 404, 404, 403, 501, 503, 500], $statuses);
 	}
 }

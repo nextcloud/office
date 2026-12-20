@@ -10,16 +10,15 @@ declare(strict_types=1);
 namespace OCA\Office\Middleware;
 
 use OCA\Office\Controller\WopiController;
-use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
-use OCA\Office\Service\WopiAccessResolver;
+use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
-use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
@@ -27,11 +26,9 @@ use OCA\Office\Wopi\WopiRight;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Middleware;
-use OCP\Files\NotFoundException;
-use OCP\Files\NotPermittedException;
 use OCP\IRequest;
-use OCP\User\Exceptions\UserNotFoundException;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 /**
  * One gate for every WOPI endpoint, after the allowlist and the proof check. It finds the
@@ -46,9 +43,9 @@ final class WopiGateMiddleware extends Middleware {
 		private IRequest $request,
 		private AccessTokenReader $accessToken,
 		private WopiTokenLookup $tokenLookup,
-		private WopiUserScope $userScope,
-		private WopiAccessResolver $accessResolver,
+		private WopiSessionAccess $sessionAccess,
 		private LoggerInterface $logger,
+		private LogThrottle $logThrottle,
 	) {
 	}
 
@@ -85,7 +82,7 @@ final class WopiGateMiddleware extends Middleware {
 
 		// As strings, so a route id the framework would cast to the token's (082, 82abc) doesn't match.
 		if ((string)$wopi->getFileid() !== (string)$this->request->getParam('fileId')) {
-			throw WopiRequestRefused::notFound('Token issued for another file');
+			throw WopiRequestRefused::anotherFilesToken('Token issued for another file', $wopi->getFileid());
 		}
 
 		$override = null;
@@ -98,24 +95,17 @@ final class WopiGateMiddleware extends Middleware {
 			$asked = Rights::of($required, ...$endpoint->reports);
 		}
 
-		try {
-			// Before the file is resolved, so it's resolved as the editor too.
-			$this->userScope->actAsEditor($wopi);
-			$access = $this->accessResolver->resolve($wopi, $asked);
-		} catch (NotFoundException|NotPermittedException|UserNotFoundException $e) {
-			throw WopiRequestRefused::notFound($e->getMessage(), $e);
-		}
+		$access = $this->sessionAccess->now($wopi, $asked);
 
 		if ($endpoint instanceof WopiOverrideEndpoint && $override === null) {
 			throw WopiRequestRefused::notImplemented('Unsupported WOPI operation');
 		}
 
-		$rights = $access->rights->intersect($this->ceiling($wopi));
-		if (!$rights->has($required)) {
+		if (!$access->rights->has($required)) {
 			throw WopiRequestRefused::forbidden('The session lacks the ' . $required->name . ' right');
 		}
 
-		return new WopiRequestContext($wopi, $access->file, $rights, $access->editor, $override);
+		return new WopiRequestContext($wopi, $access->file, $access->rights, $access->editor, $override);
 	}
 
 	/**
@@ -134,33 +124,28 @@ final class WopiGateMiddleware extends Middleware {
 		return $attributes[0]->newInstance();
 	}
 
-	/**
-	 * A token never allows more than it was issued with. Until tokens store their own ceiling,
-	 * the rights recorded at issue are the ceiling.
-	 */
-	private function ceiling(Wopi $wopi): Rights {
-		$ceiling = Rights::all();
-		if (!$wopi->getCanwrite()) {
-			$ceiling = $ceiling->without(WopiRight::Write, WopiRight::Rename);
-		}
-		if ($wopi->getHideDownload()) {
-			$ceiling = $ceiling->without(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
-		}
-		return $ceiling;
-	}
-
 	#[\Override]
 	public function afterException($controller, $methodName, \Exception $exception): Response {
 		if (!$exception instanceof WopiRequestRefused) {
 			throw $exception;
 		}
 
-		$context = ['fileId' => $this->request->getParam('fileId'), 'status' => $exception->status, 'reason' => $exception->getMessage()];
+		// The route's fileId is the caller's text; only its number is logged.
+		$context = ['fileId' => (int)$this->request->getParam('fileId'), 'status' => $exception->status, 'reason' => $exception->getMessage()];
 		if ($exception->status >= 500) {
-			$this->logger->error('WOPI request for file {fileId} failed in the gate', $context + ['exception' => $exception->getPrevious()]);
-		} else {
-			$this->logger->debug('Refused WOPI request for file {fileId} with {status}: {reason}', $context);
+			$context['exception'] = $exception->getPrevious();
 		}
+		if ($exception->tokenFileId !== null) {
+			$context['tokenFileId'] = $exception->tokenFileId;
+		}
+		// A warning the caller can repeat on every request (an outage under autosave) is one line per file in five
+		// minutes, so another file's outage is still a warning. A token sent for another file is counted by the
+		// token's own file: the file a request names is the caller's choice, and would make every request a line.
+		$about = $exception->tokenFileId ?? $context['fileId'];
+		$level = $exception->level === LogLevel::WARNING && !$this->logThrottle->allows('wopi-gate-refused-' . $exception->status . '-' . $about, 300)
+			? LogLevel::DEBUG
+			: $exception->level;
+		$this->logger->log($level, 'Refused WOPI request for file {fileId} with {status}: {reason}', $context);
 		return new JSONResponse([], $exception->status);
 	}
 }
