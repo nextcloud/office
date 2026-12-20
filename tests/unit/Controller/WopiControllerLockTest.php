@@ -509,7 +509,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: false);
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
-		$this->logger->expects($this->once())->method('error')->with($this->stringContains('temporary file'));
+		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
 		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
