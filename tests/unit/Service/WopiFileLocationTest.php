@@ -57,15 +57,21 @@ final class WopiFileLocationTest extends TestCase {
 	 * Whether a link carries /index.php depends on the web server of the request it is built in:
 	 * the editor server's may rewrite to the front controller where the browser's doesn't.
 	 */
-	public function testLinksThroughIndexPhpEvenWhenTheEditorServersRequestLeavesItOut(): void {
-		$urlGenerator = $this->urlGenerator('/cloud');
-		$urlGenerator->method('linkToRoute')->willReturn('/cloud/apps/files/files/82?dir=/Reports&openfile=false');
+	#[DataProvider('webRoots')]
+	public function testLinksThroughIndexPhpEvenWhenTheEditorServersRequestLeavesItOut(string $webroot): void {
+		$urlGenerator = $this->urlGenerator($webroot);
+		$urlGenerator->method('linkToRoute')->willReturn($webroot . '/apps/files/files/82?dir=/Reports&openfile=false');
 		$token = $this->token();
-		$token->setServerHost('https://cloud.example/cloud/');
+		$token->setServerHost('https://cloud.example' . $webroot . '/');
 
 		$fields = (new WopiFileLocation($urlGenerator, $this->rootFolder('/Reports')))->breadcrumb($token, $this->file('Reports'));
 
-		$this->assertSame('https://cloud.example/cloud' . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
+		$this->assertSame('https://cloud.example' . $webroot . self::PATH, $fields['BreadcrumbFolderUrl'] ?? null);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function webRoots(): array {
+		return ['at the root' => [''], 'under a web root' => ['/cloud']];
 	}
 
 	/** With Files disabled its route doesn't resolve, and a link to Nextcloud's root would be no location. */
