@@ -1588,6 +1588,16 @@ final class WopiControllerLockTest extends TestCase {
 		$folder->method('getStorage')->willReturn($storage);
 		$taken = fn (string $name): bool => in_array($name, $existing, true) || array_key_exists($name, $this->created);
 		$folder->method('nodeExists')->willReturnCallback($taken);
+		// A name that is taken is a file of its own: 900, 901, … in the order of $existing.
+		$folder->method('get')->willReturnCallback(function (string $name) use ($existing): File {
+			$index = array_search($name, $existing, true);
+			if ($index === false) {
+				throw new NotFoundException();
+			}
+			$file = $this->createMock(File::class);
+			$file->method('getId')->willReturn(900 + $index);
+			return $file;
+		});
 		$folder->method('getNonExistingName')->willReturnCallback(function (string $name) use ($taken): string {
 			if ($this->freeNameThrows !== null) {
 				throw $this->freeNameThrows;
@@ -1800,6 +1810,22 @@ final class WopiControllerLockTest extends TestCase {
 		$this->logger->expects($this->once())->method('error');
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	/** As the spec: a 409 always says who holds the target, empty when nobody does. */
+	public function testAnExactTargetThatExistsAnswersWithItsLock(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx', 'Taken.docx', 'Held.docx']));
+		$this->wopiLockMapper->method('findByFileId')->willReturnCallback(fn (int $fileId): ?WopiLock => $fileId === 902 ? $this->lock('editing-elsewhere') : null);
+
+		$unlocked = $this->putRelative(['X-WOPI-RelativeTarget' => 'Taken.docx']);
+		$locked = $this->putRelative(['X-WOPI-RelativeTarget' => 'Held.docx']);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $unlocked->getStatus());
+		$this->assertSame('', $this->header($unlocked, 'X-WOPI-Lock'));
+		$this->assertSame(Http::STATUS_CONFLICT, $locked->getStatus());
+		$this->assertSame('editing-elsewhere', $this->header($locked, 'X-WOPI-Lock'));
 		$this->assertSame([], $this->created);
 	}
 

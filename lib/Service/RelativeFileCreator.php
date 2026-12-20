@@ -81,7 +81,7 @@ final class RelativeFileCreator {
 		$this->acquire($key);
 		try {
 			if ($exactName && $folder->nodeExists($name)) {
-				throw new RelativeTargetExistsException('A file with the requested name already exists');
+				throw new RelativeTargetExistsException($folder->get($name)->getId());
 			}
 			$target = $exactName ? $name : $this->freeName($folder, $name);
 			$file = $folder->newFile($target, $content);

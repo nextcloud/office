@@ -510,11 +510,13 @@ class WopiController extends Controller {
 			}
 
 			return new JSONResponse($this->relativeFiles->describe($copy, $creator));
-		} catch (RelativeTargetExistsException) {
+		} catch (RelativeTargetExistsException $e) {
 			if ($overwrite) {
 				return new JSONResponse(['message' => 'Overwriting a file is not supported'], Http::STATUS_NOT_IMPLEMENTED);
 			}
-			return new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
+			$response = new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
+			$response->addHeader('X-WOPI-Lock', $this->currentLockId($e->fileId));
+			return $response;
 		} catch (RelativeTargetNotAllowedException) {
 			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		} catch (NotPermittedException) {
@@ -562,12 +564,15 @@ class WopiController extends Controller {
 	}
 
 	private function handleGetLock(int $fileId): Http\Response {
-		$existing = $this->wopiLockMapper->findByFileId($fileId);
-		$current = ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
-
 		$response = new JSONResponse([]);
-		$response->addHeader('X-WOPI-Lock', $current);
+		$response->addHeader('X-WOPI-Lock', $this->currentLockId($fileId));
 		return $response;
+	}
+
+	/** The WOPI lock on $fileId, or '' when it has none or it has expired. */
+	private function currentLockId(int $fileId): string {
+		$existing = $this->wopiLockMapper->findByFileId($fileId);
+		return ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
 	}
 
 	/**
