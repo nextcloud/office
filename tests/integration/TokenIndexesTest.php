@@ -20,14 +20,17 @@ use PHPUnit\Framework\TestCase;
 final class TokenIndexesTest extends TestCase {
 	public function testTheTokenTableIsIndexedByShareTokenEditorAndOwner(): void {
 		$connection = Server::get(Connection::class);
+		// The schema the migrations themselves introspect. listTableIndexes() upper-cases a bare
+		// table name on Oracle, where Nextcloud creates tables quoted and lower-case, so it finds none.
+		$table = $connection->createSchema()->getTable($connection->getPrefix() . 'office_wopi');
 		$columns = [];
-		foreach ($connection->createSchemaManager()->listTableIndexes($connection->getPrefix() . 'office_wopi') as $index) {
+		foreach ($table->getIndexes() as $name => $index) {
 			// Oracle reports lower-case column names quoted ("share_token"); the others report them bare.
-			$columns[] = $index->getUnquotedColumns();
+			$columns[$name] = $index->getUnquotedColumns();
 		}
 
 		foreach (['share_token', 'editor_uid', 'owner_uid'] as $column) {
-			$this->assertContains([$column], $columns, 'an index on ' . $column);
+			$this->assertContains([$column], $columns, 'an index on ' . $column . '; indexes found: ' . json_encode($columns, JSON_THROW_ON_ERROR));
 		}
 	}
 }
