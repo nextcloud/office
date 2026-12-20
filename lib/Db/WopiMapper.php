@@ -11,6 +11,8 @@ namespace OCA\Office\Db;
 
 use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
+use OCA\Office\Service\IssuedToken;
+use OCA\Office\Wopi\Rights;
 use OCP\AppFramework\Db\QBMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -34,37 +36,37 @@ class WopiMapper extends QBMapper {
 	}
 
 	/**
-	 * Generate and persist a WOPI token for an authenticated user.
+	 * Store a session for an authenticated user and return it with its access token.
+	 * Only the token's hash is stored.
 	 */
 	public function generateFileToken(
 		int $fileId,
 		string $ownerUid,
 		string $editorUid,
 		string $version,
-		bool $canWrite,
-		bool $hideDownload,
+		Rights $ceiling,
 		string $serverHost,
-	): Wopi {
-		$token = $this->random->generate(32, ISecureRandom::CHAR_LOWER . ISecureRandom::CHAR_UPPER . ISecureRandom::CHAR_DIGITS);
+	): IssuedToken {
+		$token = $this->newToken();
 
 		$wopi = $this->insert(Wopi::fromParams([
 			'fileid' => $fileId,
 			'ownerUid' => $ownerUid,
 			'editorUid' => $editorUid,
 			'version' => $version,
-			'canwrite' => $canWrite,
-			'hideDownload' => $hideDownload,
+			'principal' => Wopi::PRINCIPAL_USER,
+			'rightsCeiling' => $ceiling->names(),
 			'serverHost' => $serverHost,
-			'token' => $token,
+			'tokenHash' => self::hash($token),
 			'expiry' => $this->newExpiry(),
 		]));
 
-		return $wopi;
+		return new IssuedToken($wopi, $token);
 	}
 
 	/**
-	 * Generate and persist a WOPI token for a share-link session, bound to the share.
-	 * $editorUid is the logged-in visitor, or null for an anonymous guest.
+	 * Store a share-link session, bound to the share, and return it with its access token.
+	 * $editorUid is the logged-in visitor, or null for an anonymous guest. Only the token's hash is stored.
 	 */
 	public function generateGuestToken(
 		int $fileId,
@@ -74,11 +76,10 @@ class WopiMapper extends QBMapper {
 		?string $editorUid,
 		string $guestDisplayname,
 		string $version,
-		bool $canWrite,
-		bool $hideDownload,
+		Rights $ceiling,
 		string $serverHost,
-	): Wopi {
-		$token = $this->random->generate(32, ISecureRandom::CHAR_LOWER . ISecureRandom::CHAR_UPPER . ISecureRandom::CHAR_DIGITS);
+	): IssuedToken {
+		$token = $this->newToken();
 
 		$wopi = $this->insert(Wopi::fromParams([
 			'fileid' => $fileId,
@@ -87,14 +88,14 @@ class WopiMapper extends QBMapper {
 			'guestDisplayname' => $guestDisplayname,
 			'shareToken' => $shareToken,
 			'version' => $version,
-			'canwrite' => $canWrite,
-			'hideDownload' => $hideDownload,
+			'principal' => Wopi::PRINCIPAL_LINK,
+			'rightsCeiling' => $ceiling->names(),
 			'serverHost' => $serverHost,
-			'token' => $token,
+			'tokenHash' => self::hash($token),
 			'expiry' => $this->newExpiry(),
 		]));
 
-		return $wopi;
+		return new IssuedToken($wopi, $token);
 	}
 
 	/**
@@ -110,7 +111,7 @@ class WopiMapper extends QBMapper {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')
 			->from('office_wopi')
-			->where($qb->expr()->eq('token', $qb->createNamedParameter($token)));
+			->where($qb->expr()->eq('token_hash', $qb->createNamedParameter(self::hash($token))));
 
 		$result = $qb->executeQuery();
 		$row = $result->fetch();
@@ -120,11 +121,14 @@ class WopiMapper extends QBMapper {
 			throw new UnknownTokenException('Could not find token.');
 		}
 
-		// Only identifiers: the row also holds the access token and the share token, both credentials.
+		// Only identifiers: the row also holds the share token, a credential.
 		$this->logger->debug('Loaded WOPI token record {id} for file {fileId}.', ['id' => $row['id'] ?? null, 'fileId' => $row['fileid'] ?? null]);
 
 		$wopi = Wopi::fromRow($row);
 
+		if (!$wopi->hasValidPrincipal()) {
+			throw new UnknownTokenException('The token\'s session does not say consistently who opened it.');
+		}
 		if ($wopi->isExpired()) {
 			throw new ExpiredTokenException('Provided token is expired.');
 		}
@@ -187,6 +191,19 @@ class WopiMapper extends QBMapper {
 				$qb->expr()->eq('owner_uid', $qb->createNamedParameter($uid)),
 			));
 		$qb->executeStatement();
+	}
+
+	/** 32 characters of [A-Za-z0-9]: about 190 bits, so a plain SHA-256 is enough to store it. */
+	private function newToken(): string {
+		return $this->random->generate(32, ISecureRandom::CHAR_LOWER . ISecureRandom::CHAR_UPPER . ISecureRandom::CHAR_DIGITS);
+	}
+
+	/** What is stored for, and looked up by, an access token. */
+	public static function hash(
+		#[\SensitiveParameter]
+		string $token,
+	): string {
+		return hash('sha256', $token);
 	}
 
 	private function newExpiry(): int {

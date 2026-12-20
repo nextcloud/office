@@ -16,6 +16,7 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -109,13 +110,10 @@ final class WopiCheckFileInfoTest extends TestCase {
 	private function userToken(): Wopi {
 		$wopi = new Wopi();
 		$wopi->setFileid(82);
-		$wopi->setCanwrite(true);
 		$wopi->setOwnerUid('alice');
 		$wopi->setEditorUid('alice');
 		$wopi->setServerHost('http://editor.local/');
-		$wopi->setToken('tok123');
-		$wopi->setHideDownload(false);
-		return $wopi;
+		return StoredSession::issuedWith($wopi);
 	}
 
 	/** For a controller whose PutFile isn't called. */

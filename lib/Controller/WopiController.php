@@ -117,7 +117,7 @@ class WopiController extends Controller {
 			'BaseFileName' => $file->getName(),
 			'Size' => $file->getSize(),
 			'Version' => (string)$file->getMTime(),
-			'UserId' => $isAnonymous ? 'Guest-' . substr(md5($wopi->getToken()), 0, 8) : $wopi->getEditorUid(),
+			'UserId' => $isAnonymous ? 'Guest-' . substr(md5($wopi->getTokenHash()), 0, 8) : $wopi->getEditorUid(),
 			'OwnerId' => $wopi->getOwnerUid(),
 			'UserFriendlyName' => $displayName,
 			'IsAnonymousUser' => $isAnonymous,

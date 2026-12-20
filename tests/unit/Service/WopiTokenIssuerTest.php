@@ -11,7 +11,10 @@ namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\BeforeNodeReadEvent;
 use OCP\Files\File;
@@ -20,6 +23,7 @@ use OCP\Files\IRootFolder;
 use OCP\Files\NotPermittedException;
 use OCP\IURLGenerator;
 use OCP\IUser;
+use PHPUnit\Framework\Constraint\Callback;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -39,9 +43,32 @@ final class WopiTokenIssuerTest extends TestCase {
 		$this->eventDispatcher = $this->createMock(IEventDispatcher::class);
 	}
 
-	/** A session row as the mapper stores it: with its token. */
-	private static function stored(): Wopi {
-		return Wopi::fromParams(['token' => 'tok-from-mapper']);
+	/** What the mapper hands back: the stored session and its token. */
+	private static function stored(): IssuedToken {
+		return new IssuedToken(Wopi::fromParams(['tokenHash' => WopiMapper::hash('tok-from-mapper')]), 'tok-from-mapper');
+	}
+
+	/** The ceiling the session is stored with, exactly. */
+	private function ceilingIs(string $names): Callback {
+		return $this->callback(static fn (Rights $ceiling): bool => $ceiling->names() === $names);
+	}
+
+	/** A ceiling that allows writing and renaming, or neither. */
+	private function ceilingWrites(bool $writes): Callback {
+		return $this->callback(static fn (Rights $ceiling): bool
+			=> $ceiling->has(WopiRight::Write) === $writes && $ceiling->has(WopiRight::Rename) === $writes);
+	}
+
+	/** A ceiling that leaves out every way to take the content away, or none. */
+	private function ceilingHidesDownload(bool $hidden): Callback {
+		return $this->callback(static function (Rights $ceiling) use ($hidden): bool {
+			foreach ([WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export] as $right) {
+				if ($ceiling->has($right) === $hidden) {
+					return false;
+				}
+			}
+			return true;
+		});
 	}
 
 	private function issuer(?string $userId = 'admin'): WopiTokenIssuer {
@@ -110,7 +137,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $expected, $this->anything())
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingHidesDownload($expected), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer()->forUser(82);
@@ -124,7 +151,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
 			->willReturn(self::stored());
 
 		$this->issuer()->forUser(82);
@@ -137,7 +164,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with(82, 'owner-uid', 'admin', '1700000000', true, false, $this->anything())
+			->with(82, 'owner-uid', 'admin', '1700000000', $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export'), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer('admin')->forUser(82);
@@ -148,7 +175,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), false, $this->anything(), $this->anything())
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingWrites(false), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer()->forUser(82);
@@ -159,7 +186,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), true, $this->anything(), $this->anything())
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingWrites(true), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer()->forUser(82);
@@ -182,7 +209,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), false, $this->anything(), $this->anything())
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingWrites(false), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer()->forUser(82);
@@ -231,8 +258,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$issued = $this->issuer()->forUser(82);
 
-		$this->assertSame($expected, $issued->session);
-		$this->assertSame('tok-from-mapper', $issued->token);
+		$this->assertSame($expected, $issued);
 	}
 
 	// --- forShareLink() ---
@@ -242,7 +268,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateGuestToken')
-			->with(82, 'owner-uid', 'shareTok', null, 'Guest Name', $this->anything(), true, true, $this->anything())
+			->with(82, 'owner-uid', 'shareTok', null, 'Guest Name', $this->anything(), $this->ceilingIs('Read,Write,Rename'), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest Name', true, true);
@@ -253,7 +279,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateGuestToken')
-			->with(82, 'owner-uid', 'shareTok', 'bob', 'Bob', $this->anything(), false, false, $this->anything())
+			->with(82, 'owner-uid', 'shareTok', 'bob', 'Bob', $this->anything(), $this->ceilingIs('Read,Download,Print,Copy,Export'), $this->anything())
 			->willReturn(self::stored());
 
 		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', 'bob', 'Bob', false, false);
@@ -277,7 +303,7 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateGuestToken')
-			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'https://nc.example.com/')
 			->willReturn(self::stored());
 
 		$this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
@@ -315,7 +341,6 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$issued = $this->issuer()->forShareLink(82, 'owner-uid', 'shareTok', null, 'Guest', true, false);
 
-		$this->assertSame($expected, $issued->session);
-		$this->assertSame('tok-from-mapper', $issued->token);
+		$this->assertSame($expected, $issued);
 	}
 }

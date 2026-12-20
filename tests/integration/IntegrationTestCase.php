@@ -21,6 +21,8 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\IssuedToken;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -133,17 +135,14 @@ abstract class IntegrationTestCase extends TestCase {
 	}
 
 	protected function generateToken(File $file, bool $canWrite = true): IssuedToken {
-		$session = Server::get(WopiMapper::class)->generateFileToken(
+		return Server::get(WopiMapper::class)->generateFileToken(
 			fileId: $file->getId(),
 			ownerUid: static::TEST_USER,
 			editorUid: static::TEST_USER,
 			version: (string)$file->getMTime(),
-			canWrite: $canWrite,
-			hideDownload: false,
+			ceiling: $canWrite ? Rights::all() : Rights::all()->without(WopiRight::Write, WopiRight::Rename),
 			serverHost: self::baseUrl(),
 		);
-
-		return new IssuedToken($session, $session->getToken());
 	}
 
 	/**

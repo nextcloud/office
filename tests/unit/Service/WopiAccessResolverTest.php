@@ -13,6 +13,7 @@ use OCA\Office\Db\Wopi;
 use OCA\Office\Service\WopiAccess;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Tests\Unit\Support\RightsList;
+use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRight;
 use OCP\Constants;
@@ -109,10 +110,8 @@ final class WopiAccessResolverTest extends TestCase {
 		$wopi->setOwnerUid('alice');
 		$wopi->setEditorUid($editorUid);
 		$wopi->setShareToken($shareToken);
-		$wopi->setCanwrite($canWrite);
-		$wopi->setHideDownload($hideDownload);
 
-		return $wopi;
+		return StoredSession::issuedWith($wopi, $canWrite, $hideDownload);
 	}
 
 	/** @param list<Node> $nodes */

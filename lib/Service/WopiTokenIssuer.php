@@ -9,8 +9,9 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
-use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\BeforeNodeReadEvent;
 use OCP\Files\File;
@@ -61,15 +62,14 @@ class WopiTokenIssuer {
 		$serverHost = $this->urlGenerator->getAbsoluteURL('/');
 		$version = (string)$file->getMtime();
 
-		return $this->issued($this->wopiMapper->generateFileToken(
+		return $this->wopiMapper->generateFileToken(
 			fileId: $fileId,
 			ownerUid: $ownerUid,
 			editorUid: (string)$this->userId,
 			version: $version,
-			canWrite: $canWrite,
-			hideDownload: $hideDownload,
+			ceiling: self::ceiling($canWrite, $hideDownload),
 			serverHost: $serverHost,
-		));
+		);
 	}
 
 	/**
@@ -128,20 +128,30 @@ class WopiTokenIssuer {
 		$serverHost = $this->urlGenerator->getAbsoluteURL('/');
 		$version = (string)$file->getMtime();
 
-		return $this->issued($this->wopiMapper->generateGuestToken(
+		return $this->wopiMapper->generateGuestToken(
 			fileId: $fileId,
 			ownerUid: $ownerUid,
 			shareToken: $shareToken,
 			editorUid: $editorUid,
 			guestDisplayname: $guestName,
 			version: $version,
-			canWrite: $canWrite,
-			hideDownload: $hideDownload,
+			ceiling: self::ceiling($canWrite, $hideDownload),
 			serverHost: $serverHost,
-		));
+		);
 	}
 
-	private function issued(Wopi $session): IssuedToken {
-		return new IssuedToken($session, $session->getToken());
+	/**
+	 * The most a session may ever do, fixed when it opens: the access checked on each
+	 * request can take rights away from it but never add any.
+	 */
+	private static function ceiling(bool $canWrite, bool $hideDownload): Rights {
+		$ceiling = Rights::all();
+		if (!$canWrite) {
+			$ceiling = $ceiling->without(WopiRight::Write, WopiRight::Rename);
+		}
+		if ($hideDownload) {
+			$ceiling = $ceiling->without(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
+		}
+		return $ceiling;
 	}
 }

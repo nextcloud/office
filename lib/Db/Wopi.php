@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Db;
 
+use OCA\Office\Wopi\Rights;
 use OCP\AppFramework\Db\Entity;
 use OCP\DB\Types;
 
@@ -23,14 +24,18 @@ use OCP\DB\Types;
  * @method int getFileid()
  * @method void setVersion(string $version)
  * @method string getVersion()
- * @method void setCanwrite(bool $canwrite)
- * @method bool getCanwrite()
- * @method void setHideDownload(bool $hide)
- * @method bool getHideDownload()
  * @method void setServerHost(string $host)
  * @method string getServerHost()
- * @method void setToken(string $token)
- * @method string getToken()
+ * @method void setTokenHash(string $tokenHash)
+ * @method string getTokenHash()
+ * @method void setPrincipal(?string $principal)
+ * @method string|null getPrincipal()
+ * @method void setRightsCeiling(?string $rightsCeiling)
+ * @method string|null getRightsCeiling()
+ * @method void setConnectionId(string $connectionId)
+ * @method string getConnectionId()
+ * @method void setLinkPasswordFp(?string $linkPasswordFp)
+ * @method string|null getLinkPasswordFp()
  * @method void setExpiry(int $expiry)
  * @method int getExpiry()
  * @method void setShareToken(?string $shareToken)
@@ -39,6 +44,11 @@ use OCP\DB\Types;
 final class Wopi extends Entity {
 	public const int TOKEN_TYPE_USER = 0;
 	public const int TOKEN_TYPE_GUEST = 1;
+
+	/** Opened by a logged-in user on a file in their own folder. */
+	public const string PRINCIPAL_USER = 'user';
+	/** Opened through a share link; the share decides on every request. */
+	public const string PRINCIPAL_LINK = 'link';
 
 	/** @var string|null */
 	protected $ownerUid;
@@ -55,17 +65,23 @@ final class Wopi extends Entity {
 	/** @var string */
 	protected $version = '0';
 
-	/** @var bool */
-	protected $canwrite = false;
-
-	/** @var bool */
-	protected $hideDownload = false;
-
 	/** @var string */
 	protected $serverHost;
 
+	/** @var string lowercase hex SHA-256 of the access token */
+	protected $tokenHash;
+
+	/** @var string|null */
+	protected $principal;
+
+	/** @var string|null the rights the session was issued with, as Rights::names() wrote them */
+	protected $rightsCeiling;
+
 	/** @var string */
-	protected $token;
+	protected $connectionId = 'default';
+
+	/** @var string|null */
+	protected $linkPasswordFp;
 
 	/** @var int|null */
 	protected $expiry;
@@ -79,10 +95,12 @@ final class Wopi extends Entity {
 		$this->addType('guestDisplayname', Types::STRING);
 		$this->addType('fileid', Types::INTEGER);
 		$this->addType('version', Types::STRING);
-		$this->addType('canwrite', Types::BOOLEAN);
-		$this->addType('hideDownload', Types::BOOLEAN);
 		$this->addType('serverHost', Types::STRING);
-		$this->addType('token', Types::STRING);
+		$this->addType('tokenHash', Types::STRING);
+		$this->addType('principal', Types::STRING);
+		$this->addType('rightsCeiling', Types::STRING);
+		$this->addType('connectionId', Types::STRING);
+		$this->addType('linkPasswordFp', Types::STRING);
 		$this->addType('expiry', Types::INTEGER);
 		$this->addType('shareToken', Types::STRING);
 	}
@@ -100,6 +118,23 @@ final class Wopi extends Entity {
 	 */
 	public function isAnonymous(): bool {
 		return $this->editorUid === null;
+	}
+
+	/**
+	 * Whether the row says consistently who opened it: a link session names its share,
+	 * a user session doesn't. Anything else is refused.
+	 */
+	public function hasValidPrincipal(): bool {
+		return match ($this->principal) {
+			self::PRINCIPAL_USER => $this->shareToken === null,
+			self::PRINCIPAL_LINK => $this->shareToken !== null,
+			default => false,
+		};
+	}
+
+	/** The most the session may ever do, whatever today's permissions allow. */
+	public function ceiling(): Rights {
+		return Rights::fromNames($this->rightsCeiling);
 	}
 
 	public function isExpired(): bool {

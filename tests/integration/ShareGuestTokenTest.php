@@ -306,7 +306,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$qb->delete('share')->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$share->getId(), IQueryBuilder::PARAM_INT)));
 		$this->assertSame(1, $qb->executeStatement());
 
-		$this->assertSame($issued->token, Server::get(WopiMapper::class)->getWopiForToken($issued->token)->getToken(), 'the token is still there');
+		$this->assertSame(WopiMapper::hash($issued->token), Server::get(WopiMapper::class)->getWopiForToken($issued->token)->getTokenHash(), 'the token is still there');
 		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token))->getStatusCode());
 	}
 }

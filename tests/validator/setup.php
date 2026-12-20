@@ -13,6 +13,7 @@ declare(strict_types=1);
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Wopi\Rights;
 use OCP\Files\IRootFolder;
 use OCP\IAppConfig;
 use OCP\IUserManager;
@@ -44,14 +45,13 @@ if ($folder->nodeExists('validator.wopitest')) {
 }
 $file = $folder->newFile('validator.wopitest', '');
 
-$wopi = Server::get(WopiMapper::class)->generateFileToken(
+$issued = Server::get(WopiMapper::class)->generateFileToken(
 	fileId: $file->getId(),
 	ownerUid: $uid,
 	editorUid: $uid,
 	version: (string)$file->getMTime(),
-	canWrite: true,
-	hideDownload: false,
+	ceiling: Rights::all(),
 	serverHost: getenv('OFFICE_TEST_BASE_URL') ?: 'http://localhost',
 );
 
-echo $file->getId() . ' ' . $wopi->getToken() . "\n";
+echo $file->getId() . ' ' . $issued->token . "\n";

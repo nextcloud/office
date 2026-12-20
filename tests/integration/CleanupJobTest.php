@@ -103,7 +103,7 @@ class CleanupJobTest extends IntegrationTestCase {
 
 		$this->assertSame(0, $this->countWhereExpiryBefore('office_wopi', $start - 61));
 		$this->assertSame(0, $this->countWhereExpiryBefore('office_wopi_locks', $start - 1));
-		$this->assertSame($liveToken, Server::get(WopiMapper::class)->getWopiForToken($liveToken)->getToken());
+		$this->assertSame(WopiMapper::hash($liveToken), Server::get(WopiMapper::class)->getWopiForToken($liveToken)->getTokenHash());
 		$this->assertNotNull(Server::get(WopiLockMapper::class)->findByFileId(self::LOCK_FILE_IDS + 99));
 	}
 

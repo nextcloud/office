@@ -12,7 +12,6 @@ namespace OCA\Office\Service;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Wopi\Rights;
-use OCA\Office\Wopi\WopiRight;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
@@ -48,21 +47,6 @@ final class WopiSessionAccess {
 			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		}
 
-		return new WopiAccess($access->file, $access->rights->intersect($this->ceiling($wopi)), $access->editor);
-	}
-
-	/**
-	 * A token never allows more than it was issued with. Until tokens store their own ceiling,
-	 * the rights recorded at issue are the ceiling.
-	 */
-	private function ceiling(Wopi $wopi): Rights {
-		$ceiling = Rights::all();
-		if (!$wopi->getCanwrite()) {
-			$ceiling = $ceiling->without(WopiRight::Write, WopiRight::Rename);
-		}
-		if ($wopi->getHideDownload()) {
-			$ceiling = $ceiling->without(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
-		}
-		return $ceiling;
+		return new WopiAccess($access->file, $access->rights->intersect($wopi->ceiling()), $access->editor);
 	}
 }

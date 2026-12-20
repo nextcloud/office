@@ -27,6 +27,7 @@ use OCA\Office\Tests\Unit\Support\ArrivingBody;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
+use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
@@ -223,15 +224,12 @@ final class WopiControllerLockTest extends TestCase {
 	private function wopi(array $overrides = []): Wopi {
 		$wopi = new Wopi();
 		$wopi->setFileid($overrides['fileid'] ?? 82);
-		$wopi->setCanwrite($overrides['canwrite'] ?? true);
 		$wopi->setOwnerUid($overrides['ownerUid'] ?? 'admin');
 		$wopi->setEditorUid(array_key_exists('editorUid', $overrides) ? $overrides['editorUid'] : 'admin');
 		$wopi->setGuestDisplayname(array_key_exists('guestDisplayname', $overrides) ? $overrides['guestDisplayname'] : null);
 		$wopi->setServerHost($overrides['serverHost'] ?? 'http://nc.local/');
-		$wopi->setToken($overrides['token'] ?? 'tok123');
-		$wopi->setHideDownload($overrides['hideDownload'] ?? false);
 
-		return $wopi;
+		return StoredSession::issuedWith($wopi, $overrides['canwrite'] ?? true, $overrides['hideDownload'] ?? false, $overrides['token'] ?? 'tok123');
 	}
 
 	private function lock(string $lockId): WopiLock {
@@ -975,7 +973,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertTrue($data['IsAnonymousUser']);
 		$this->assertSame('Visitor', $data['UserFriendlyName']);
-		$this->assertStringStartsWith('Guest-', $data['UserId']);
+		$this->assertMatchesRegularExpression('/^Guest-[0-9a-f]{8}$/', $data['UserId']);
 	}
 
 	// --- executeOperation() dispatch guard ---

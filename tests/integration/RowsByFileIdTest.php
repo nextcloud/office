@@ -11,6 +11,8 @@ namespace OCA\Office\Tests\Integration;
 
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\Server;
@@ -76,11 +78,11 @@ final class RowsByFileIdTest extends TestCase {
 	}
 
 	private function token(int $fileId, ?int $expiry): void {
-		$wopi = Server::get(WopiMapper::class)->generateFileToken($fileId, 'rows-owner', 'rows-editor', '1', false, false, 'http://localhost');
+		$issued = Server::get(WopiMapper::class)->generateFileToken($fileId, 'rows-owner', 'rows-editor', '1', Rights::all()->without(WopiRight::Write, WopiRight::Rename), 'http://localhost');
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->update('office_wopi')
 			->set('expiry', $qb->createNamedParameter($expiry, $expiry === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_INT))
-			->where($qb->expr()->eq('id', $qb->createNamedParameter($wopi->getId(), IQueryBuilder::PARAM_INT)))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($issued->session->getId(), IQueryBuilder::PARAM_INT)))
 			->executeStatement();
 	}
 
