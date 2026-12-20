@@ -19,6 +19,7 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiFileName;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -32,7 +33,6 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\Files\File;
 use OCP\Files\IFilenameValidator;
-use OCP\Files\InvalidPathException;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
@@ -528,10 +528,7 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-RequestedName is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		// X-WOPI-RequestedName is UTF-7 encoded; decode to UTF-8. Invalid UTF-7 is refused, as
-		// decoding would turn it into '?' characters instead of failing.
-		$isUtf7 = mb_check_encoding($requestedName, 'UTF-7');
-		$newBaseName = (string)mb_convert_encoding($requestedName, 'UTF-8', 'UTF-7');
+		$newBaseName = (string)WopiFileName::decode($requestedName);
 
 		// Euro-Office cuts a name to FileNameMaxLength in UTF-16 code units, which in UTF-8 can be
 		// up to three times as many bytes. Keep the longest start that fits, on a character
@@ -539,7 +536,8 @@ class WopiController extends Controller {
 		$newBaseName = mb_strcut($newBaseName, 0, max(0, self::nameMaxLength($file->getName())), 'UTF-8');
 		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
-		if (!$isUtf7 || !$this->isAllowedName($newBaseName, $newName)) {
+		// A name that isn't valid UTF-7 decodes to null, refused here as an empty one.
+		if ($newBaseName === '' || !WopiFileName::isAllowed($this->filenameValidator, $newName)) {
 			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
 			$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
 			return $response;
@@ -591,18 +589,6 @@ class WopiController extends Controller {
 	 * The admin's file name rules (forbidden characters, names and extensions) apply to the
 	 * full name, extension included. They also cover path separators and control characters.
 	 */
-	private function isAllowedName(string $newBaseName, string $newName): bool {
-		if ($newBaseName === '') {
-			return false;
-		}
-		try {
-			$this->filenameValidator->validateFilename($newName);
-			return true;
-		} catch (InvalidPathException) {
-			return false;
-		}
-	}
-
 	private function lockOkResponse(): JSONResponse {
 		return new JSONResponse([]);
 	}
