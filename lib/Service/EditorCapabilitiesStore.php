@@ -49,10 +49,6 @@ final class EditorCapabilitiesStore {
 		return EditorCapabilities::fromArray($capabilities);
 	}
 
-	public function clear(): void {
-		$this->appConfig->deleteKey(Application::APP_ID, self::CONFIG);
-	}
-
 	private function editorUrl(): string {
 		return rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
 	}

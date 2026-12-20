@@ -65,11 +65,4 @@ final class EditorCapabilitiesStoreTest extends TestCase {
 	public function testKnowsNoCapabilitiesBeforeAnyAreStored(): void {
 		$this->assertNull($this->store->get());
 	}
-
-	public function testClearForgetsThem(): void {
-		$this->store->put('https://eo.example.com', new EditorCapabilities('9.3.8', true, true, false));
-		$this->store->clear();
-
-		$this->assertNull($this->store->get());
-	}
 }
