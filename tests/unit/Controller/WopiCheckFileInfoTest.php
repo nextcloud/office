@@ -91,6 +91,21 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$this->assertFalse($data['EnableOwnerTermination']);
 	}
 
+	/** @return array<string, array{string, int}> */
+	public static function namesAndTheLongestRename(): array {
+		// RenameFile keeps the extension; Nextcloud takes names up to 250 bytes.
+		return [
+			'a .docx' => ['report.docx', 245],
+			'no extension' => ['notes', 250],
+			'two dots' => ['archive.tar.gz', 247],
+		];
+	}
+
+	#[DataProvider('namesAndTheLongestRename')]
+	public function testAdvertisesTheLongestNameARenameCanAskFor(string $name, int $maxLength): void {
+		$this->assertSame($maxLength, $this->checkFileInfo(Rights::all(), $this->userToken(), $name)['FileNameMaxLength'] ?? null);
+	}
+
 	private function userToken(): Wopi {
 		$wopi = new Wopi();
 		$wopi->setFileid(82);
@@ -112,9 +127,9 @@ final class WopiCheckFileInfoTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private function checkFileInfo(Rights $rights, Wopi $token): array {
+	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx'): array {
 		$file = $this->createMock(File::class);
-		$file->method('getName')->willReturn('report.docx');
+		$file->method('getName')->willReturn($name);
 		$file->method('getMTime')->willReturn(1700000000);
 		$editor = $this->createMock(IUser::class);
 		$editor->method('getDisplayName')->willReturn('Alice');

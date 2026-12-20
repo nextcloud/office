@@ -44,6 +44,8 @@ use Psr\Log\LoggerInterface;
 
 class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
+	// Nextcloud's file name limit (oc_filecache), checked by IFilenameValidator.
+	private const int MAX_NAME_BYTES = 250;
 
 	private ?WopiRequestContext $context = null;
 
@@ -144,6 +146,7 @@ class WopiController extends Controller {
 			'HideUserList' => '',
 			'EnableOwnerTermination' => $canWrite && !$isShareSession,
 			'HasContentRange' => true,
+			'FileNameMaxLength' => self::nameMaxLength($file->getName()),
 			// ServerPrivateInfo is intentionally empty — credentials must never travel via CheckFileInfo.
 			'ServerPrivateInfo' => [],
 		]);
@@ -454,6 +457,15 @@ class WopiController extends Controller {
 		return $response;
 	}
 
+	/**
+	 * The longest name a rename can ask for, in bytes: RenameFile keeps the extension, and
+	 * Nextcloud takes file names up to 250 bytes.
+	 */
+	private static function nameMaxLength(string $currentName): int {
+		$extension = pathinfo($currentName, PATHINFO_EXTENSION);
+		return self::MAX_NAME_BYTES - ($extension !== '' ? strlen($extension) + 1 : 0);
+	}
+
 	private function handleRenameFile(int $fileId, File $file): Http\Response {
 		$requestedName = $this->request->getHeader('X-WOPI-RequestedName');
 		if ($requestedName === '') {
@@ -465,6 +477,10 @@ class WopiController extends Controller {
 		$isUtf7 = mb_check_encoding($requestedName, 'UTF-7');
 		$newBaseName = (string)mb_convert_encoding($requestedName, 'UTF-8', 'UTF-7');
 
+		// Euro-Office cuts a name to FileNameMaxLength in UTF-16 code units, which in UTF-8 can be
+		// up to three times as many bytes. Keep the longest start that fits, on a character
+		// boundary, and answer with the name that was kept.
+		$newBaseName = mb_strcut($newBaseName, 0, max(0, self::nameMaxLength($file->getName())), 'UTF-8');
 		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
 		if (!$isUtf7 || !$this->isAllowedName($newBaseName, $newName)) {
