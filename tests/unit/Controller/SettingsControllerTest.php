@@ -144,8 +144,7 @@ final class SettingsControllerTest extends TestCase {
 
 	#[DataProvider('editorUrlChanges')]
 	public function testSavingDeletesNoStoredCapabilities(string $stored, string $saved): void {
-		// They are stored with their editor's URL, so another editor's never read, and switching
-		// back to an editor finds its own again.
+		// They are stored with their editor's URL, so another editor's are never read.
 		$calls = [];
 
 		$this->controller($stored, $calls)->setAdmin($saved);
