@@ -388,9 +388,14 @@ final class WopiControllerLockTest extends TestCase {
 		return $stream;
 	}
 
-	/** @param array<string, string> $headers */
+	/**
+	 * A locked save of 'new content'. Its length is left out, as for a chunked upload: these
+	 * tests are about what is checked, not how the body arrives.
+	 *
+	 * @param array<string, string> $headers
+	 */
 	private function putFile(array $headers): Http\Response {
-		return $this->controller(['X-WOPI-Lock' => 'eo-lock'] + $headers)->putFile(82);
+		return $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'] + $headers, fn () => self::body('new content'))->putFile(82);
 	}
 
 	public function testPutFileRejectsStaleCollaboraTimestamp(): void {
@@ -542,7 +547,11 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('new content', $this->written);
 	}
 
-	/** @return array<string, array{array<string, string>, int|float|false}> */
+	/**
+	 * A non-empty body, with or without its length: an empty one without a length is refused below.
+	 *
+	 * @return array<string, array{array<string, string>, int|float|false}>
+	 */
 	public static function wholeBodies(): array {
 		return [
 			'as long as its Content-Length' => [['Content-Length' => '50'], -1],
@@ -564,6 +573,39 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_OK, $status);
 		$this->assertSame($body, $this->written);
+	}
+
+	/** @return array<string, array{int|float|false}> */
+	public static function freeSpaceReadings(): array {
+		return [
+			'unknown free space' => [-1],
+			'within the free space' => [50],
+			'free space unreadable' => [false],
+			'free space beyond the largest integer' => [(float)PHP_INT_MAX * 4],
+		];
+	}
+
+	/**
+	 * Without a Content-Length, PHP-FPM and php-cgi hand the script an empty body whatever the
+	 * editor sent, so an empty body can't be told from a lost one: it doesn't replace a document.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('freeSpaceReadings')]
+	public function testAnEmptyBodyWithoutContentLengthDoesNotEmptyADocument(int|float|false $freeSpace): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->freeSpace = $freeSpace;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock'], fn () => self::body(''))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_LENGTH_REQUIRED, $status);
+	}
+
+	public function testAnEmptyBodyDeclaredEmptyEmptiesTheDocument(): void {
+		$this->lockedFileForPut(expectWrite: true);
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '0'], fn () => self::body(''))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_OK, $status);
+		$this->assertSame('', $this->written);
 	}
 
 	/** @return array<string, array{string}> */
