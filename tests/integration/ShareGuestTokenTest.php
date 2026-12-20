@@ -225,8 +225,9 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 
 		Server::get(IManager::class)->deleteShare($share);
 
-		// The token goes with the share, though it was still within its TTL.
-		$this->assertSame(403, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		// The token goes with the share, though it was still within its TTL: the gate no longer
+		// knows it (401). A token that outlived its share would get 404 instead.
+		$this->assertSame(401, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
 		$this->expectException(UnknownTokenException::class);
 		Server::get(WopiMapper::class)->getWopiForToken($wopi->getToken());
 	}
