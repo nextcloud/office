@@ -29,6 +29,17 @@ final readonly class EditorCapabilities {
 	}
 
 	/**
+	 * An editor server that says it has no capabilities: one without the endpoint.
+	 */
+	public static function none(): self {
+		return new self(null, false, false, false);
+	}
+
+	public function isNone(): bool {
+		return $this->toArray() === self::none()->toArray();
+	}
+
+	/**
 	 * @throws \UnexpectedValueException if the answer is not a JSON object
 	 */
 	public static function fromJson(string $json): self {

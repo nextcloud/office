@@ -124,24 +124,38 @@ final class EditorCapabilitiesRefresherTest extends TestCase {
 	}
 
 	#[DataProvider('missingEndpoint')]
-	public function testAnEditorWithoutTheEndpointIsLoggedAtInfoLevel(int $status): void {
-		// Not every editor server answers /hosting/capabilities: that's no warning.
+	public function testAnEditorWithoutTheEndpointIsStoredAsHavingNoneAtInfoLevel(int $status): void {
+		// Not every editor server answers /hosting/capabilities: with nothing to lose, that's no warning.
 		$this->answer = static fn (): string => throw new \RuntimeException('Client error', $status);
 		$this->logger->expects($this->once())->method('log')->with(LogLevel::INFO);
+		$this->logger->expects($this->never())->method('warning');
 
 		$this->refresher->refresh();
+
+		$this->assertTrue($this->store->get()?->isNone());
+	}
+
+	#[DataProvider('missingEndpoint')]
+	public function testAnEditorThatStopsAnsweringLosesItsCapabilitiesWithAWarning(int $status): void {
+		$this->refresher->refresh();
+		$this->answer = static fn (): string => throw new \RuntimeException('Client error', $status);
+		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
+
+		$this->refresher->refresh();
+
+		$this->assertTrue($this->store->get()?->isNone());
 	}
 
 	public function testAnyOtherFailedFetchIsAWarning(): void {
 		$this->answer = static fn (): string => throw new \RuntimeException('Connection refused');
-		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
+		$this->logger->expects($this->once())->method('warning');
 
 		$this->refresher->refresh();
 	}
 
 	public function testAFailedStoreWriteDoesNotEscape(): void {
 		$this->storeFails = true;
-		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
+		$this->logger->expects($this->once())->method('warning');
 
 		$this->refresher->refresh();
 

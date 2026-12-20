@@ -34,9 +34,10 @@ final class EditorCapabilitiesRefresher {
 	}
 
 	/**
-	 * A failure is logged and keeps what is stored. Not every editor server answers
-	 * /hosting/capabilities, so a 404 or 405 is logged at info level; any other failure is a
-	 * fault worth a warning.
+	 * A 404 or 405 means the editor server has no capabilities now, which is stored as such: it
+	 * may never have had the endpoint, or (Euro-Office) its tenant setup failed. Losing stored
+	 * capabilities that way is worth a warning. Any other failure is a fault worth a warning and
+	 * keeps what is stored.
 	 */
 	public function refresh(): void {
 		$editorUrl = rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
@@ -45,14 +46,38 @@ final class EditorCapabilitiesRefresher {
 		}
 
 		try {
-			$capabilities = EditorCapabilities::fromJson(
-				$this->editorServerClient->fetch($editorUrl, '/hosting/capabilities', self::MAX_DOCUMENT_SIZE),
+			$capabilities = $this->fetch($editorUrl);
+			$previous = $this->store->get();
+			$this->store->put($editorUrl, $capabilities ?? EditorCapabilities::none());
+		} catch (\Throwable $e) {
+			$this->logger->warning('Could not fetch the editor capabilities: ' . $e->getMessage(), ['exception' => $e]);
+			return;
+		}
+
+		if ($capabilities === null) {
+			$lost = $previous !== null && !$previous->isNone();
+			$this->logger->log(
+				$lost ? LogLevel::WARNING : LogLevel::INFO,
+				$lost
+					? 'The editor server no longer answers /hosting/capabilities; the capabilities stored for it are dropped'
+					: 'The editor server does not answer /hosting/capabilities',
 			);
-			$this->store->put($editorUrl, $capabilities);
+		}
+	}
+
+	/**
+	 * @return ?EditorCapabilities null when the editor server has no capabilities endpoint
+	 */
+	private function fetch(string $editorUrl): ?EditorCapabilities {
+		try {
+			$answer = $this->editorServerClient->fetch($editorUrl, '/hosting/capabilities', self::MAX_DOCUMENT_SIZE);
 		} catch (\Throwable $e) {
 			// Nextcloud's HTTP client reports an error status as the exception code.
-			$level = in_array($e->getCode(), [404, 405], true) ? LogLevel::INFO : LogLevel::WARNING;
-			$this->logger->log($level, 'Could not fetch the editor capabilities: ' . $e->getMessage(), ['exception' => $e]);
+			if (in_array($e->getCode(), [404, 405], true)) {
+				return null;
+			}
+			throw $e;
 		}
+		return EditorCapabilities::fromJson($answer);
 	}
 }
