@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Controller;
 
+use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
@@ -46,6 +47,8 @@ class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
 	// Nextcloud's file name limit (oc_filecache), checked by IFilenameValidator.
 	private const int MAX_NAME_BYTES = 250;
+	// PostMessageOrigin for a session without an origin: a URL, so an editor's postMessage to it doesn't throw, whose origin is opaque and matches no page.
+	private const string NO_ORIGIN = 'about:invalid';
 
 	private ?WopiRequestContext $context = null;
 
@@ -124,7 +127,7 @@ class WopiController extends Controller {
 			'UserCanWrite' => $canWrite,
 			// PutRelativeFile (Save As) deferred to Phase 6.
 			'UserCanNotWriteRelative' => true,
-			'PostMessageOrigin' => self::origin($wopi->getServerHost()),
+			'PostMessageOrigin' => $this->postMessageOrigin($wopi),
 			'LastModifiedTime' => $this->toISO8601($file->getMTime()),
 			'SupportsUpdate' => true,
 			// WOPI locks live in office_wopi_locks, not in an NC lock provider, and PutFile requires one
@@ -658,25 +661,43 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * The origin of the address the token was issued for: scheme, host and port, as a browser
-	 * gives a message's origin. The token's address keeps the web root, and an editor that compares
-	 * origins as strings drops every message from the host page on an install under one. An address
-	 * without a scheme and host has no origin, and tokens are always issued with one; such a value
-	 * is sent as it is, so the editor refuses the host's messages, rather than left empty, which an
-	 * editor takes as any origin.
+	 * The origin of the address the token was issued for. Tokens are always issued with one; for a
+	 * session without, the editor gets a fixed value that is no origin, so it matches no message
+	 * against it: never an empty one, which an editor takes as any origin, nor the address itself.
 	 */
-	private static function origin(string $serverHost): string {
-		$parts = parse_url($serverHost);
-		if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
-			return $serverHost;
+	private function postMessageOrigin(Wopi $wopi): string {
+		$origin = self::origin($wopi->getServerHost());
+		if ($origin !== null) {
+			return $origin;
 		}
-		$scheme = strtolower($parts['scheme']);
+		// CheckFileInfo comes again and again in a session: once a day per session is enough.
+		if ($this->logThrottle->allows('wopi-no-origin-' . $wopi->getId(), 86400)) {
+			$this->logger->warning('The WOPI session for file {fileId} has no address origin to send as PostMessageOrigin; the editor will not take messages from the page', ['fileId' => $wopi->getFileid()]);
+		}
+		return self::NO_ORIGIN;
+	}
+
+	/**
+	 * Scheme, host and port, as a browser gives a message's origin. The token's address keeps the
+	 * web root, and an editor that compares origins as strings drops every message from the host
+	 * page on an install under one.
+	 */
+	private static function origin(string $serverHost): ?string {
+		$parts = parse_url($serverHost);
+		if (!is_array($parts)) {
+			return null;
+		}
+		$scheme = strtolower($parts['scheme'] ?? '');
+		$host = strtolower($parts['host'] ?? '');
+		if ($scheme === '' || $host === '') {
+			return null;
+		}
 		$port = $parts['port'] ?? null;
 		$defaultPort = ['http' => 80, 'https' => 443][$scheme] ?? null;
 		if ($port === $defaultPort) {
 			$port = null;
 		}
-		return $scheme . '://' . strtolower($parts['host']) . ($port !== null ? ':' . $port : '');
+		return $scheme . '://' . $host . ($port !== null ? ':' . $port : '');
 	}
 
 	private function toISO8601(int $timestamp): string {

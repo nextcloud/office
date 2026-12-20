@@ -26,6 +26,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\IAppConfig;
+use OCP\ICache;
 use OCP\ICacheFactory;
 use OCP\IRequest;
 use OCP\ITempManager;
@@ -136,19 +137,66 @@ final class WopiCheckFileInfoTest extends TestCase {
 
 	/** @return array<string, array{string}> */
 	public static function addressesWithoutAnOrigin(): array {
-		return ['no scheme' => ['localhost'], 'unparsable' => ['https://cloud.example:65536/']];
+		return [
+			'empty' => [''],
+			'no scheme' => ['localhost'],
+			'no scheme, with a port' => ['cloud.example:8080'],
+			'no host' => ['https:///nc/'],
+			'credentials, no host' => ['https://user@/'],
+			'unparsable, with credentials' => ['https://user:secret@cloud.example:65536/'],
+		];
 	}
 
 	/**
-	 * An editor takes an empty PostMessageOrigin as any origin. An address without an origin is
-	 * sent as it is, which an editor matches no message against.
+	 * An editor takes an empty PostMessageOrigin as any origin, and a value echoed from the
+	 * address could carry its credentials: one fixed value that is no origin goes instead.
 	 */
 	#[DataProvider('addressesWithoutAnOrigin')]
-	public function testSendsAnAddressWithoutAnOriginAsItIsRatherThanAnyOrigin(string $serverHost): void {
+	public function testSendsAFixedNonOriginForAnAddressWithoutOne(string $serverHost): void {
 		$token = $this->userToken();
 		$token->setServerHost($serverHost);
 
-		$this->assertSame($serverHost, $this->checkFileInfo(Rights::of(...WopiRight::cases()), $token)['PostMessageOrigin'] ?? null);
+		$origin = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $token)['PostMessageOrigin'] ?? null;
+
+		$this->assertSame('about:invalid', $origin);
+		$this->assertNotContains($origin, ['', '*', 'null']);
+	}
+
+	/** CheckFileInfo comes again and again in a session: the warning once is enough. */
+	public function testWarnsOnceForASessionWithoutAnOrigin(): void {
+		$token = $this->userToken();
+		$token->setId(7);
+		$token->setServerHost('localhost');
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->once())->method('warning')
+			->with($this->stringContains('PostMessageOrigin'), $this->callback(static fn (array $context): bool => !in_array('localhost', $context, true)));
+		$logThrottle = new LogThrottle($this->cacheFactory());
+
+		$this->checkFileInfo(Rights::of(...WopiRight::cases()), $token, logger: $logger, logThrottle: $logThrottle);
+		$this->checkFileInfo(Rights::of(...WopiRight::cases()), $token, logger: $logger, logThrottle: $logThrottle);
+	}
+
+	public function testWarnsOfNothingForASessionWithAnOrigin(): void {
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->never())->method('warning');
+
+		$this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken(), logger: $logger);
+	}
+
+	/** A local cache that keeps what it is given, as LogThrottle uses it. */
+	private function cacheFactory(): ICacheFactory {
+		$stored = [];
+		$cache = $this->createMock(ICache::class);
+		$cache->method('get')->willReturnCallback(static function (string $key) use (&$stored): mixed {
+			return $stored[$key] ?? null;
+		});
+		$cache->method('set')->willReturnCallback(static function (string $key, mixed $value) use (&$stored): bool {
+			$stored[$key] = $value;
+			return true;
+		});
+		$factory = $this->createMock(ICacheFactory::class);
+		$factory->method('createLocal')->willReturn($cache);
+		return $factory;
 	}
 
 	private function userToken(): Wopi {
@@ -169,7 +217,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx'): array {
+	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx', ?LoggerInterface $logger = null, ?LogThrottle $logThrottle = null): array {
 		$file = $this->createMock(File::class);
 		$file->method('getName')->willReturn($name);
 		$file->method('getMTime')->willReturn(1700000000);
@@ -178,7 +226,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$lockManager = $this->createMock(ILockManager::class);
 		$lockManager->method('getLocks')->willReturn([]);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), new LogThrottle($this->createMock(ICacheFactory::class)));
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)));
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();
