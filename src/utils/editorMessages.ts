@@ -11,6 +11,8 @@
 export type EditorEvent =
 	| { type: 'documentLoaded' }
 	| { type: 'close' }
+	/** The editor's answer to Get_User_State: seconds since the user last did something in it. */
+	| { type: 'userState', elapsedSeconds: number }
 
 export interface EditorMessage {
 	/** The message's `MessageId`, kept so a dropped message can be named in a log. */
@@ -49,9 +51,15 @@ function toEvent(id: string, values: Record<string, unknown>): EditorEvent | nul
 		return values.Status === 'Document_Loaded' ? { type: 'documentLoaded' } : null
 	case 'UI_Close':
 		return { type: 'close' }
+	case 'Get_User_State_Resp':
+		return isSeconds(values.Elapsed) ? { type: 'userState', elapsedSeconds: values.Elapsed } : null
 	default:
 		return null
 	}
+}
+
+function isSeconds(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

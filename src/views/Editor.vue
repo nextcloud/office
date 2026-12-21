@@ -2,9 +2,12 @@
 import { onMounted, ref } from 'vue'
 import { loadState } from '@nextcloud/initial-state'
 import { generateUrl } from '@nextcloud/router'
+import { useEditorActivity } from '../composables/useEditorActivity.ts'
 import { useEditorMessages } from '../composables/useEditorMessages.ts'
+import { needsEditorActivity } from '../utils/sessionActivity.ts'
+import type { EditorSession } from '../utils/sessionActivity.ts'
 
-interface EditorData {
+interface EditorData extends EditorSession {
 	editorUrl: string
 	accessTokenTtl: number
 	accessTokenHeader?: string | null
@@ -34,10 +37,11 @@ const editorAction = editorUrlObject.toString()
 // every WOPI URL.
 const accessHeader = `${data.accessTokenHeader}: ${accessToken}`
 
-const { onDocumentLoaded, onClose } = useEditorMessages({
+const messages = useEditorMessages({
 	editorUrl: data.editorUrl,
 	editorWindow: () => iframeRef.value?.contentWindow,
 })
+const { onDocumentLoaded, onClose } = messages
 
 onDocumentLoaded(() => {
 	document.title = data.fileName
@@ -52,6 +56,11 @@ onClose(() => {
 	} else {
 		window.location.href = generateUrl('/apps/office')
 	}
+})
+
+// Core can't see input inside the editor's frame, so the editor is asked
+useEditorActivity(messages, {
+	enabled: needsEditorActivity(data),
 })
 
 onMounted(() => {

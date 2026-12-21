@@ -1,14 +1,16 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getCurrentUser } from '@nextcloud/auth'
 import { loadState } from '@nextcloud/initial-state'
 import Editor from './Editor.vue'
 
+// The page reads only office's own state
 function setEditorData(data: Record<string, unknown>) {
 	vi.mocked(loadState).mockImplementation((app: string, key: string) => {
-		if (app !== 'office' || key !== 'editor') {
-			throw new Error(`Unexpected initial state ${app}/${key}`)
+		if (app === 'office' && key === 'editor') {
+			return data
 		}
-		return data
+		throw new Error(`Unexpected initial state ${app}/${key}`)
 	})
 }
 
@@ -131,9 +133,54 @@ describe('Editor', () => {
 
 			wrapper.unmount()
 		})
+
+		it('asks the editor frame for the user\'s state 10 s after load when the page\'s state says the user is logged in and auto_logout is on', () => {
+			vi.useFakeTimers()
+			setEditorData({
+				editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
+				fileName: 'test.docx',
+				loggedIn: true,
+				autoLogout: 'true',
+			})
+			// What the page itself sees on the real page: no user in its head
+			vi.mocked(getCurrentUser).mockReturnValue(null)
+			const wrapper = mount(Editor, { attachTo: document.body })
+			const frame = editorFrame(wrapper)
+			const postMessage = vi.spyOn(frame, 'postMessage').mockImplementation(() => {})
+
+			receive(loaded, 'http://eo', frame)
+			vi.advanceTimersByTime(10_000)
+
+			const ids = postMessage.mock.calls.map(([data]) => JSON.parse(data as string).MessageId)
+			expect(ids).toEqual(['Host_PostmessageReady', 'Get_User_State'])
+
+			wrapper.unmount()
+		})
+
+		it('does not ask for the user\'s state when the page\'s state says no user is logged in', () => {
+			vi.useFakeTimers()
+			setEditorData({
+				editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
+				fileName: 'test.docx',
+				loggedIn: false,
+				autoLogout: true,
+			})
+			const wrapper = mount(Editor, { attachTo: document.body })
+			const frame = editorFrame(wrapper)
+			const postMessage = vi.spyOn(frame, 'postMessage').mockImplementation(() => {})
+
+			receive(loaded, 'http://eo', frame)
+			vi.advanceTimersByTime(60_000)
+
+			const ids = postMessage.mock.calls.map(([data]) => JSON.parse(data as string).MessageId)
+			expect(ids).toEqual(['Host_PostmessageReady'])
+
+			wrapper.unmount()
+		})
 	})
 
 	afterEach(() => {
+		vi.useRealTimers()
 		vi.restoreAllMocks()
 	})
 })

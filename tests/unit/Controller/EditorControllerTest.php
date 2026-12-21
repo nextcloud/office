@@ -40,6 +40,8 @@ final class EditorControllerTest extends TestCase {
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
 	private bool $phone = false;
+	/** auto_logout as stored, or null for unset. */
+	private mixed $autoLogout = null;
 	/** @var array<string, string> */
 	private array $urlsrcs = [
 		'edit' => 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>',
@@ -88,7 +90,17 @@ final class EditorControllerTest extends TestCase {
 			$this->initialStateRecorder(),
 			'alice',
 			new EditorActionChooser($this->request()),
+			$this->systemConfig(),
 		);
+	}
+
+	/** System config whose auto_logout is $this->autoLogout as stored, or the caller's default when unset. */
+	private function systemConfig(): IConfig {
+		$config = $this->createMock(IConfig::class);
+		$config->method('getSystemValue')->willReturnCallback(
+			fn (string $key, mixed $default = ''): mixed => $key === 'auto_logout' ? ($this->autoLogout ?? $default) : $default,
+		);
+		return $config;
 	}
 
 	/** A request whose user agent is a phone's when $this->phone says so. */
@@ -126,6 +138,31 @@ final class EditorControllerTest extends TestCase {
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $page . 'wopisrc=x&access_token=tok123');
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82));
+	}
+
+	/**
+	 * The page renders without core's user layout, so it can't read the user or core's config
+	 * itself. auto_logout goes as stored, for the page to read the way core does.
+	 */
+	public function testTellsThePageTheUserIsLoggedInAndAutoLogoutAsStored(): void {
+		// occ config:system:set without --type stores a string
+		$this->autoLogout = 'true';
+		$this->discoveryService->method('buildEditorUrl')
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82));
+
+		$this->assertTrue($this->initialState['editor']['loggedIn']);
+		$this->assertSame('true', $this->initialState['editor']['autoLogout']);
+	}
+
+	public function testTellsThePageAutoLogoutIsOffWhenItIsUnset(): void {
+		$this->discoveryService->method('buildEditorUrl')
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82));
+
+		$this->assertFalse($this->initialState['editor']['autoLogout']);
 	}
 
 	public function testEditorPageAllowsTheEditorUrlOrigin(): void {

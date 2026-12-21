@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { Page } from '@playwright/test'
+
+import { runOcc } from '@nextcloud/e2e-test-server/docker'
 import { expect, test } from '../support/fixtures.ts'
 import { fileId, LOADED, lockExpiry, openFromFiles } from '../support/collabora.ts'
 
@@ -12,9 +15,13 @@ declare global {
 	}
 }
 
-test('sends Host_PostmessageReady before any other host message', async ({ page, upload }) => {
-	// Collabora ignores every host message until Host_PostmessageReady. Record, inside
-	// Collabora's frame, the MessageId of each message its parent (the host page) posts.
+/**
+ * Record, inside Collabora's frame, the MessageId of each message its parent (the host
+ * page) posts, in `window.hostMessages`.
+ *
+ * @param page The page, before it navigates to the editor
+ */
+async function recordHostMessages(page: Page): Promise<void> {
 	await page.addInitScript(() => {
 		if (window.parent === window) {
 			return
@@ -32,6 +39,11 @@ test('sends Host_PostmessageReady before any other host message', async ({ page,
 			}
 		})
 	})
+}
+
+test('sends Host_PostmessageReady before any other host message', async ({ page, upload }) => {
+	// Collabora ignores every host message until Host_PostmessageReady.
+	await recordHostMessages(page)
 	await upload('document.odt')
 	await openFromFiles(page, 'document.odt')
 
@@ -53,4 +65,28 @@ test('refreshes the WOPI lock while the document is open', async ({ page, upload
 	await expect.poll(() => lockExpiry(id), LOADED).not.toBeNull()
 	const locked = (await lockExpiry(id))!
 	await expect.poll(() => lockExpiry(id), { timeout: 30_000 }).toBeGreaterThan(locked)
+})
+
+test('asks Collabora for the user\'s state and stores its answer as activity when idle users are logged out', async ({ page, upload }) => {
+	test.slow()
+	// Without --type, as occ stores it by default: a string, which core counts as on.
+	await runOcc(['config:system:set', 'auto_logout', '--value=true'])
+	try {
+		await recordHostMessages(page)
+		await upload('document.odt')
+		await openFromFiles(page, 'document.odt')
+		const loadedAt = Date.now()
+
+		const editorFrame = page.frame({ name: 'office-editor-frame' })
+		expect(editorFrame).not.toBeNull()
+		// The page asks every 10 s once the document is loaded.
+		await expect.poll(async () => await editorFrame!.evaluate(() => window.hostMessages ?? []), { timeout: 20_000 })
+			.toContain('Get_User_State')
+		// Collabora answers with the time since the last input, here the load; Files may have
+		// stored an earlier lastActive before the editor opened.
+		await expect.poll(async () => Number(await page.evaluate(() => localStorage.getItem('lastActive'))), { timeout: 20_000 })
+			.toBeGreaterThan(loadedAt)
+	} finally {
+		await runOcc(['config:system:delete', 'auto_logout'])
+	}
 })

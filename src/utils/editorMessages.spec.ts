@@ -46,6 +46,32 @@ describe('parseEditorMessage', () => {
 		expect(parseEditorMessage(collabora('UI_Close'))).toEqual({ id: 'UI_Close', event: { type: 'close' } })
 	})
 
+	it('maps Collabora\'s Get_User_State_Resp to userState with the seconds since the user\'s last action', () => {
+		// Collabora sends fractional seconds (Control.IdleHandler.ts, getElapsedFromActivity)
+		const message = collabora('Get_User_State_Resp', { State: 'active', Elapsed: 4.25 })
+
+		expect(parseEditorMessage(message)).toEqual({ id: 'Get_User_State_Resp', event: { type: 'userState', elapsedSeconds: 4.25 } })
+	})
+
+	it('maps a Get_User_State_Resp with Euro-Office\'s extra Values to userState', () => {
+		const message = euroOffice('Get_User_State_Resp', { State: 'idle', Elapsed: 120 })
+
+		expect(parseEditorMessage(message)).toEqual({ id: 'Get_User_State_Resp', event: { type: 'userState', elapsedSeconds: 120 } })
+	})
+
+	it.each([
+		['no Elapsed', {}],
+		['Elapsed as a string', { Elapsed: '4' }],
+		['Elapsed null', { Elapsed: null }],
+		['a negative Elapsed', { Elapsed: -1 }],
+	])('gives no event for a Get_User_State_Resp with %s', (_label, values) => {
+		expect(parseEditorMessage(collabora('Get_User_State_Resp', values))).toEqual({ id: 'Get_User_State_Resp', event: null })
+	})
+
+	it('gives no event for an already-parsed Get_User_State_Resp with an infinite Elapsed', () => {
+		expect(parseEditorMessage({ MessageId: 'Get_User_State_Resp', Values: { Elapsed: Infinity } })).toEqual({ id: 'Get_User_State_Resp', event: null })
+	})
+
 	it('reads a message that arrives already parsed', () => {
 		const message = { MessageId: 'App_LoadingStatus', Values: { Status: 'Document_Loaded' } }
 
