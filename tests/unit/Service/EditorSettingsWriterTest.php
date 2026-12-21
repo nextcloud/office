@@ -89,6 +89,12 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
 	}
 
+	public function testStoresTheAllowlistWithOneSeparator(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false, "10.0.0.2;10.0.1.0/24 |\t::1");
+
+		$this->assertSame('10.0.0.2, 10.0.1.0/24, ::1', $this->config['wopi_allowlist']);
+	}
+
 	public function testNoAllowlistKeepsTheSavedOne(): void {
 		$this->writer()->save('https://eo.example.com', '', '', false);
 
@@ -105,6 +111,8 @@ final class EditorSettingsWriterTest extends TestCase {
 	public static function refused(): array {
 		return [
 			'an allowlist entry that is no address' => ['https://new-eo.example.com', '', '10.0.0.2 eo.example.com', 'eo.example.com'],
+			// The caller check would refuse every editor request.
+			'an allowlist of separators only' => ['https://new-eo.example.com', '', ' , ; ', 'wopi_allowlist has no IP addresses or ranges'],
 			'an editor URL that is not http' => ['file:///etc/passwd', '', '10.0.0.2', 'wopi_url must use the http or https scheme'],
 			'a callback URL with credentials' => ['https://new-eo.example.com', 'https://user:secret@nc.example.com', '10.0.0.2', 'callback_url must not contain credentials'],
 		];

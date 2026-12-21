@@ -49,9 +49,17 @@ final class EditorSettingsWriter {
 		}
 
 		// The caller check skips an entry it can't read, so a typo would narrow or empty the list.
-		$invalid = $allowlist === null ? [] : $this->allowlist->invalidEntries($allowlist);
-		if ($invalid !== []) {
-			throw new InvalidEditorSettingException('wopi_allowlist has entries that are not IP addresses or ranges: ' . implode(', ', $invalid));
+		$allowlistEntries = null;
+		if ($allowlist !== null) {
+			$allowlistEntries = $this->allowlist->entries($allowlist);
+			// Separators alone would be stored and refuse every caller.
+			if ($allowlistEntries === [] && trim($allowlist) !== '') {
+				throw new InvalidEditorSettingException('wopi_allowlist has no IP addresses or ranges; leave it empty to let any address call');
+			}
+			$invalid = $this->allowlist->invalidEntries($allowlist);
+			if ($invalid !== []) {
+				throw new InvalidEditorSettingException('wopi_allowlist has entries that are not IP addresses or ranges: ' . implode(', ', $invalid));
+			}
 		}
 
 		$wopiUrl = rtrim($wopiUrl, '/');
@@ -60,8 +68,8 @@ final class EditorSettingsWriter {
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disableCertificateVerification ? 'yes' : 'no');
-		if ($allowlist !== null) {
-			$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', trim($allowlist));
+		if ($allowlistEntries !== null) {
+			$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', implode(', ', $allowlistEntries));
 		}
 
 		// The discovery document and proof keys belong to the editor at wopi_url: forget the

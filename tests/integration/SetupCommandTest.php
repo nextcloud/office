@@ -145,6 +145,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	public static function refused(): array {
 		return [
 			'an allowlist entry that is no address' => [['--allowlist' => '192.0.2.10 office.example.com'], 'office.example.com'],
+			'an allowlist of separators only' => [['--allowlist' => ' , ; '], 'wopi_allowlist has no IP addresses or ranges'],
 			'an editor URL that is not http' => [['--allowlist' => '192.0.2.10', '--wopi-url' => 'file:///etc/passwd'], 'wopi_url must use the http or https scheme'],
 			'certificate verification neither yes nor no' => [['--allowlist' => '192.0.2.10', '--disable-certificate-verification' => 'maybe'], '--disable-certificate-verification must be "yes" or "no"'],
 			'an output format core does not have' => [['--allowlist' => '192.0.2.10', '--output' => 'xml'], '--output must be plain, json or json_pretty'],
