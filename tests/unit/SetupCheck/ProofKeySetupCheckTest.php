@@ -72,7 +72,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->discoveryWithKeys(true);
 		$this->fetchLog->recordSuccess('http://eo');
 		$this->now += 900;
-		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped, '');
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped);
 
 		$result = $this->check->run();
 
@@ -82,7 +82,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 
 	public function testPassesAgainOnceDiscoveryWithKeysIsRead(): void {
 		$this->discoveryWithKeys(true);
-		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped, '');
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped);
 		$this->now += 900;
 		$this->fetchLog->recordSuccess('http://eo');
 
@@ -91,7 +91,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 
 	public function testAnUnreachableEditorIsLeftToTheConnectionCheck(): void {
 		$this->discoveryWithKeys(true);
-		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, 'refused');
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('refused'));
 
 		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
 	}

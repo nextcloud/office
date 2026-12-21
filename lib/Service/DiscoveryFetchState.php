@@ -11,7 +11,9 @@ namespace OCA\Office\Service;
 
 /**
  * When discovery was last fetched from one editor server, and how the latest failed fetch
- * failed. Times are Unix timestamps; null for never.
+ * failed: its problem and, for one without a usable answer, the HTTP status or cURL error
+ * ("HTTP status 502", "cURL error 28") when there was one. Times are Unix timestamps; null for
+ * never.
  *
  * @psalm-api Read by the setup checks.
  */

@@ -31,18 +31,18 @@ final class DiscoveryFetchLogTest extends TestCase {
 	public function testKeepsTheLastSuccessAndTheLastFailureWithItsReason(): void {
 		$this->log->recordSuccess('http://eo');
 		$this->now += 900;
-		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, 'connection refused');
+		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('cURL error 7: Failed to connect', 0));
 
 		$state = $this->log->forEditor('http://eo');
 		$this->assertSame($this->now - 900, $state?->succeededAt);
 		$this->assertSame($this->now, $state->failedAt);
 		$this->assertSame(DiscoveryFetchProblem::Unreachable, $state->problem);
-		$this->assertSame('connection refused', $state->detail);
+		$this->assertSame('cURL error 7', $state->detail);
 		$this->assertTrue($state->isFailing());
 	}
 
 	public function testALaterSuccessEndsTheFailure(): void {
-		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery, 'not discovery');
+		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery);
 		$this->now += 900;
 		$this->log->recordSuccess('http://eo');
 
@@ -52,7 +52,7 @@ final class DiscoveryFetchLogTest extends TestCase {
 	public function testAFailureInTheSameSecondAsASuccessCountsAsFailing(): void {
 		// Two nodes, one reaching the editor and one not: the overview says so rather than hide it.
 		$this->log->recordSuccess('http://eo');
-		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, '');
+		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable);
 
 		$this->assertTrue($this->log->forEditor('http://eo')?->isFailing());
 	}
@@ -64,7 +64,7 @@ final class DiscoveryFetchLogTest extends TestCase {
 	}
 
 	public function testANewEditorStartsAFreshRecord(): void {
-		$this->log->recordFailure('http://old-eo', DiscoveryFetchProblem::Unreachable, 'old');
+		$this->log->recordFailure('http://old-eo', DiscoveryFetchProblem::Unreachable, new \Exception('Server error', 503));
 		$this->log->recordSuccess('http://eo');
 
 		$state = $this->log->forEditor('http://eo');
@@ -73,12 +73,25 @@ final class DiscoveryFetchLogTest extends TestCase {
 		$this->assertSame('', $state->detail);
 	}
 
-	public function testKeepsAtMost300BytesOfTheReasonWithoutSplittingACharacter(): void {
-		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery, str_repeat('a', 299) . 'é' . str_repeat('b', 500));
+	/** @return array<string, array{DiscoveryFetchProblem, \Throwable, DiscoveryFetchProblem, string}> */
+	public static function failures(): array {
+		return [
+			'an error status' => [DiscoveryFetchProblem::Unreachable, new \Exception('Client error: `GET http://eo/hosting/discovery` resulted in a `404 Not Found` response: <a href>', 404), DiscoveryFetchProblem::Unreachable, 'HTTP status 404'],
+			'a cURL error' => [DiscoveryFetchProblem::Unreachable, new \Exception('cURL error 6: Could not resolve host: eo'), DiscoveryFetchProblem::Unreachable, 'cURL error 6'],
+			'a cURL error quoted later in a message' => [DiscoveryFetchProblem::Unreachable, new \Exception('[x](http://evil) cURL error 6: y'), DiscoveryFetchProblem::Unreachable, ''],
+			'a code that is no HTTP status' => [DiscoveryFetchProblem::Unreachable, new \Exception('refused', 7), DiscoveryFetchProblem::Unreachable, ''],
+			'an answer over the limit' => [DiscoveryFetchProblem::Unreachable, new \LengthException('The answer is larger than 1048576 bytes'), DiscoveryFetchProblem::TooLarge, ''],
+			'not discovery' => [DiscoveryFetchProblem::NotDiscovery, new \UnexpectedValueException('The answer is not a WOPI discovery document but <html>', 500), DiscoveryFetchProblem::NotDiscovery, ''],
+		];
+	}
 
-		$detail = $this->log->forEditor('http://eo')?->detail;
-		$this->assertSame(str_repeat('a', 299), $detail);
-		$this->assertTrue(mb_check_encoding((string)$detail, 'UTF-8'));
+	#[\PHPUnit\Framework\Attributes\DataProvider('failures')]
+	public function testKeepsOnlyTheStatusOrCurlErrorOfAFailure(DiscoveryFetchProblem $problem, \Throwable $failure, DiscoveryFetchProblem $recorded, string $detail): void {
+		$this->log->recordFailure('http://eo', $problem, $failure);
+
+		$state = $this->log->forEditor('http://eo');
+		$this->assertSame($recorded, $state?->problem);
+		$this->assertSame($detail, $state->detail);
 	}
 
 	public function testStoresItLazily(): void {
@@ -94,7 +107,7 @@ final class DiscoveryFetchLogTest extends TestCase {
 		$log = new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class));
 
 		$log->recordSuccess('http://eo');
-		$log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, '');
+		$log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('x'));
 
 		$this->addToAssertionCount(1);
 	}

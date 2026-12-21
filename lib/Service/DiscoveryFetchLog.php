@@ -21,8 +21,6 @@ use OCP\IAppConfig;
 final class DiscoveryFetchLog {
 	// Lazy: written by the discovery fetch and read by the setup checks, never on a page.
 	private const string CONFIG = 'discovery_fetch';
-	// An exception message is enough to point at the problem; a whole HTML page is not kept.
-	private const int MAX_DETAIL_BYTES = 300;
 
 	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
 	public function __construct(
@@ -35,12 +33,32 @@ final class DiscoveryFetchLog {
 		$this->write($editorUrl, fn (array $record): array => ['succeeded_at' => $this->timeFactory->getTime()] + $record);
 	}
 
-	public function recordFailure(string $editorUrl, DiscoveryFetchProblem $problem, string $detail): void {
+	/**
+	 * @param ?\Throwable $failure what the fetch threw; only its HTTP status or cURL error number
+	 *                             is kept, since the admin overview renders the text as Markdown
+	 *                             and an exception message can quote the answer
+	 */
+	public function recordFailure(string $editorUrl, DiscoveryFetchProblem $problem, ?\Throwable $failure = null): void {
+		if ($failure instanceof \LengthException) {
+			$problem = DiscoveryFetchProblem::TooLarge;
+		}
 		$this->write($editorUrl, fn (array $record): array => [
 			'failed_at' => $this->timeFactory->getTime(),
 			'problem' => $problem->value,
-			'detail' => mb_strcut($detail, 0, self::MAX_DETAIL_BYTES, 'UTF-8'),
+			'detail' => $problem === DiscoveryFetchProblem::Unreachable && $failure !== null ? self::detailOf($failure) : '',
 		] + $record);
+	}
+
+	/**
+	 * "HTTP status 502" or "cURL error 28", or '' when the failure names neither.
+	 */
+	private static function detailOf(\Throwable $failure): string {
+		// Nextcloud's HTTP client reports an error status as the exception code.
+		$code = $failure->getCode();
+		if (is_int($code) && $code >= 400 && $code <= 599) {
+			return 'HTTP status ' . $code;
+		}
+		return preg_match('/^cURL error (\d{1,4}):/', $failure->getMessage(), $matches) === 1 ? 'cURL error ' . $matches[1] : '';
 	}
 
 	/**

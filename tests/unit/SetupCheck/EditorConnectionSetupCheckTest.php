@@ -65,34 +65,44 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		$this->storedDiscovery(true);
 		$this->fetchLog->recordSuccess('http://eo');
 		$this->now += 900;
-		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, 'cURL error 7: connection refused');
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('cURL error 7: Failed to connect to eo port 80'));
 
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
 		$this->assertSame(
-			'Nextcloud could not read the editor server\'s discovery from http://eo/hosting/discovery at @' . $this->now . ': there was no usable answer (cURL error 7: connection refused).'
-			. ' Office keeps using the copy read at @' . ($this->now - 900) . '. Run "occ office:check" to try again now.',
+			'Nextcloud could not read the editor server\'s discovery from http://eo/hosting/discovery at @' . $this->now . ': there was no usable answer (cURL error 7).'
+			. ' Office keeps using the copy read at @' . ($this->now - 900) . '. The Nextcloud log has the details. Run "occ office:check" to try again now.',
 			$result->getDescription(),
 		);
 	}
 
 	public function testFailsWhenTheAnswerWasNotDiscovery(): void {
 		$this->storedDiscovery(false);
-		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery, 'The answer is not a WOPI discovery document but <html>');
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery, new \UnexpectedValueException('The answer is not a WOPI discovery document but <html>'));
 
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
-		$this->assertStringContainsString('the answer was not WOPI discovery (The answer is not a WOPI discovery document but <html>)', (string)$result->getDescription());
+		$this->assertStringContainsString(': the answer was not WOPI discovery. Documents', (string)$result->getDescription());
 		$this->assertStringContainsString('Documents can\'t be opened until it is read.', (string)$result->getDescription());
+	}
+
+	public function testSaysWhenTheAnswerWasTooLarge(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \LengthException('too large'));
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertStringContainsString(': the answer was larger than a discovery document can be. ', (string)$result->getDescription());
 	}
 
 	public function testLeavesAnEditorThatDroppedItsProofKeysToTheProofKeyCheck(): void {
 		$this->storedDiscovery(true);
 		$this->fetchLog->recordSuccess('http://eo');
 		$this->now += 60;
-		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped, '');
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped);
 
 		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
 	}

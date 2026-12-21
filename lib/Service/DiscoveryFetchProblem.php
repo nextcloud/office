@@ -13,8 +13,10 @@ namespace OCA\Office\Service;
  * Why the last fetch of the editor server's discovery wasn't stored.
  */
 enum DiscoveryFetchProblem: string {
-	/** No answer, an error status, a refused redirect, or an answer over the size limit. */
+	/** No answer, an error status, or a refused redirect. */
 	case Unreachable = 'unreachable';
+	/** An answer over the size limit. */
+	case TooLarge = 'too-large';
 	/** An answer that isn't a WOPI discovery document, such as a proxy's login page. */
 	case NotDiscovery = 'not-discovery';
 	/** A discovery document without the proof keys the stored one has; the stored one is kept. */

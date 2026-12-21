@@ -783,7 +783,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$state = $this->fetchState();
 		$this->assertTrue($state?->isFailing());
 		$this->assertSame(DiscoveryFetchProblem::Unreachable, $state->problem);
-		$this->assertSame('connection refused', $state->detail);
+		$this->assertSame('', $state->detail, 'nothing of the message');
 		$this->assertSame($this->now, $state->failedAt);
 	}
 
@@ -830,6 +830,45 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->service->refresh();
 
 		$this->assertArrayNotHasKey('discovery_fetch', $this->config);
+	}
+
+	/** @return array<string, array{\Throwable, string}> */
+	public static function fetchFailures(): array {
+		return [
+			'an error status, with the answer quoted' => [new \Exception('Server error: `GET http://eo/hosting/discovery` resulted in a `502 Bad Gateway` response: [Fix it here](https://evil.example)', 502), 'HTTP status 502'],
+			'a connection error' => [new \Exception('cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for http://eo/hosting/discovery'), 'cURL error 28'],
+			'anything else' => [new \RuntimeException('**urgent** [log in](https://evil.example)'), ''],
+		];
+	}
+
+	/** The overview renders the reason as Markdown: nothing the editor's answer says goes into it. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('fetchFailures')]
+	public function testRefreshRecordsAReasonOfItsOwnNotTheAnswersText(\Throwable $failure, string $reason): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn([$failure]);
+
+		$this->service->refresh();
+
+		$this->assertSame($reason, $this->fetchState()?->detail);
+	}
+
+	public function testRefreshRecordsAnAnswerOverTheLimitAsTooLarge(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn([str_repeat('x', 1024 * 1024 + 1)]);
+
+		$this->service->refresh();
+
+		$this->assertSame(DiscoveryFetchProblem::TooLarge, $this->fetchState()?->problem);
+	}
+
+	public function testRefreshRecordsNoPartOfAnAnswerThatIsNotDiscovery(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn(['<a_href_evil_example/>']);
+
+		$this->service->refresh();
+
+		$this->assertSame(DiscoveryFetchProblem::NotDiscovery, $this->fetchState()?->problem);
+		$this->assertStringNotContainsString('evil', $this->fetchState()->detail);
 	}
 
 	public function testASuccessAfterAFailureIsNoLongerFailing(): void {

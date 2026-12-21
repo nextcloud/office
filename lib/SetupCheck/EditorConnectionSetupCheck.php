@@ -60,15 +60,21 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 		$failedAt = $state?->failedAt;
 		// An editor that dropped its proof keys answered; the proof key check reports that.
 		if ($state !== null && $failedAt !== null && $state->isFailing() && $state->problem !== DiscoveryFetchProblem::ProofKeysDropped) {
-			$why = $state->problem === DiscoveryFetchProblem::NotDiscovery
-				? $this->l10n->t('the answer was not WOPI discovery')
-				: $this->l10n->t('there was no usable answer');
+			$why = match ($state->problem) {
+				DiscoveryFetchProblem::NotDiscovery => $this->l10n->t('the answer was not WOPI discovery'),
+				DiscoveryFetchProblem::TooLarge => $this->l10n->t('the answer was larger than a discovery document can be'),
+				default => $state->detail !== ''
+					? $this->l10n->t('there was no usable answer (%s)', [$state->detail])
+					: $this->l10n->t('there was no usable answer'),
+			};
 			$fallback = $stored && $state->succeededAt !== null
 				? $this->l10n->t('Office keeps using the copy read at %s.', [$this->time($state->succeededAt)])
 				: $this->l10n->t('Documents can\'t be opened until it is read.');
 			return SetupResult::error(
-				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s (%4$s).', [$editorUrl . '/hosting/discovery', $this->time($failedAt), $why, $state->detail])
-				. ' ' . $fallback . ' ' . $this->l10n->t('Run "occ office:check" to try again now.'),
+				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s.', [$editorUrl . '/hosting/discovery', $this->time($failedAt), $why])
+				. ' ' . $fallback
+				. ' ' . $this->l10n->t('The Nextcloud log has the details.')
+				. ' ' . $this->l10n->t('Run "occ office:check" to try again now.'),
 			);
 		}
 
