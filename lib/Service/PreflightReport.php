@@ -22,6 +22,8 @@ final class PreflightReport {
 	 * @param list<string> $legacyApps enabled legacy apps, in the order the switch disables them
 	 * @param list<array{app: string, control: string, setting: string}> $blockingControls
 	 * @param bool $switchInProgress a run of the switch was killed part-way and left its record
+	 * @param array<string, int> $appLocks files each app to disable holds a Files lock on
+	 * @param array<string, int> $openFiles files with an unexpired session in each app that tracks them
 	 */
 	public function __construct(
 		public readonly bool $connectionConfigured,
@@ -29,6 +31,8 @@ final class PreflightReport {
 		public readonly array $legacyApps,
 		public readonly array $blockingControls,
 		public readonly bool $switchInProgress = false,
+		public readonly array $appLocks = [],
+		public readonly array $openFiles = [],
 	) {
 	}
 

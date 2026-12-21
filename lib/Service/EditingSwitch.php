@@ -31,15 +31,15 @@ final class EditingSwitch {
 		private IAppManager $appManager,
 		private IAppConfig $appConfig,
 		private IConfig $config,
+		private LegacyAppLockRelease $lockRelease,
 		private LoggerInterface $logger,
 	) {
 	}
 
 	/**
-	 * @return list<string> the legacy apps disabled
 	 * @throws SwitchRefusedException
 	 */
-	public function activate(): array {
+	public function activate(): SwitchResult {
 		$report = $this->preflight->run();
 		$apps = $report->legacyApps;
 
@@ -101,7 +101,18 @@ final class EditingSwitch {
 
 		$this->forgetPending();
 		$this->logger->warning('Switched editing to Nextcloud Office; disabled: {apps}', ['apps' => implode(', ', $disabled) ?: 'none']);
-		return $disabled;
+
+		// Only now: an undo enables the apps again, and their locks with them are theirs to keep.
+		$released = [];
+		$notReleased = [];
+		foreach ($disabled as $appId) {
+			$outcome = $this->lockRelease->release($appId);
+			$released[$appId] = $outcome['released'];
+			if ($outcome['not_released'] !== []) {
+				$notReleased[$appId] = $outcome['not_released'];
+			}
+		}
+		return new SwitchResult($disabled, $released, $notReleased);
 	}
 
 	/**

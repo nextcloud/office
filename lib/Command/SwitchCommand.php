@@ -110,13 +110,20 @@ final class SwitchCommand extends Command {
 		}
 
 		try {
-			$disabled = $this->switch->activate();
+			$result = $this->switch->activate();
 		} catch (SwitchRefusedException $e) {
 			return $this->refused($e, $errors);
 		}
 
-		foreach ($disabled as $appId) {
-			$output->writeln("Disabled $appId.");
+		foreach ($result->disabled as $appId) {
+			$released = $result->released[$appId] ?? 0;
+			$output->writeln($released === 0 ? "Disabled $appId." : "Disabled $appId and released its Files locks on $released files.");
+		}
+		foreach ($result->notReleased as $appId => $fileIds) {
+			$errors->writeln(sprintf(
+				'%s still holds a Files lock on files %s; release each with occ files:lock --unlock <file id>.',
+				$appId, implode(', ', $fileIds),
+			));
 		}
 		// Read again: an admin can enable an app while the switch runs.
 		if (!$this->availability->isActive()) {
@@ -142,6 +149,16 @@ final class SwitchCommand extends Command {
 		}
 
 		$output->writeln('Apps to disable: ' . implode(', ', $report->legacyApps));
+		foreach ($report->openFiles as $appId => $count) {
+			if ($count > 0) {
+				$output->writeln("$appId has an unexpired session on $count files: whoever has them open loses unsaved changes.");
+			}
+		}
+		foreach ($report->appLocks as $appId => $count) {
+			if ($count > 0) {
+				$output->writeln("$appId holds a Files lock on $count files; the switch releases them.");
+			}
+		}
 		foreach ($report->blockingControls as $control) {
 			$errors->writeln(sprintf(
 				'%s enforces %s (%s), which Nextcloud Office doesn\'t support yet.',

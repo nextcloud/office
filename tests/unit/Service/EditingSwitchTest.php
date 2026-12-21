@@ -9,12 +9,18 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Db\LegacyAppHolds;
 use OCA\Office\Exception\SwitchRefusedException;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditingSwitch;
+use OCA\Office\Service\LegacyAppLockRelease;
 use OCA\Office\Service\SwitchPreflight;
 use OCP\App\IAppManager;
+use OCP\Files\File;
+use OCP\Files\IRootFolder;
+use OCP\Files\Lock\ILockManager;
+use OCP\Files\Lock\LockContext;
 use OCP\IAppConfig;
 use OCP\IConfig;
 use PHPUnit\Framework\TestCase;
@@ -33,6 +39,8 @@ final class EditingSwitchTest extends TestCase {
 	private bool $failToRecord = false;
 	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
 	private array $storedEnabled = [];
+	/** @var array<string, list<int>> the files each app holds a Files app lock on */
+	private array $appLocks = [];
 
 	protected function setUp(): void {
 		$this->config = ['office' => ['wopi_url' => 'https://editor.example']];
@@ -85,8 +93,27 @@ final class EditingSwitchTest extends TestCase {
 			return $this->editorReachable;
 		});
 
+		$holds = $this->createStub(LegacyAppHolds::class);
+		$holds->method('appLockedFileIds')->willReturnCallback(fn (string $appId): array => $this->appLocks[$appId] ?? []);
+		$rootFolder = $this->createStub(IRootFolder::class);
+		$rootFolder->method('getFirstNodeById')->willReturnCallback(function (int $id): File {
+			$file = $this->createStub(File::class);
+			$file->method('getId')->willReturn($id);
+			return $file;
+		});
+		$lockManager = $this->createStub(ILockManager::class);
+		$lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$lockManager->method('unlock')->willReturnCallback(function (LockContext $lock): void {
+			$this->calls[] = 'unlock ' . $lock->getOwner() . ' #' . $lock->getNode()->getId();
+		});
+
 		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
-		return new EditingSwitch(new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class)), $discovery, $appManager, $appConfig, $config, new NullLogger());
+		return new EditingSwitch(
+			new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class), $holds),
+			$discovery, $appManager, $appConfig, $config,
+			new LegacyAppLockRelease($holds, $rootFolder, $lockManager, new NullLogger()),
+			new NullLogger(),
+		);
 	}
 
 	private function storedEnabled(string $app, string $default): string {
@@ -111,7 +138,7 @@ final class EditingSwitchTest extends TestCase {
 	public function testRecordsTheSwitchThenDisablesTheLegacyAppsInAFixedOrder(): void {
 		$this->enabled = ['officeonline', 'eurooffice', 'richdocuments'];
 
-		$disabled = $this->switch()->activate();
+		$disabled = $this->switch()->activate()->disabled;
 
 		$this->assertSame(['richdocuments', 'eurooffice', 'officeonline'], $disabled);
 		// Flag first: editing stays off while any of them is enabled, so a process killed
@@ -126,7 +153,7 @@ final class EditingSwitchTest extends TestCase {
 	}
 
 	public function testActivatesWithNothingToDisable(): void {
-		$this->assertSame([], $this->switch()->activate());
+		$this->assertSame([], $this->switch()->activate()->disabled);
 		$this->assertSame([
 			'discovery',
 			'set office/switch_pending={"activated":false,"apps":[]}',
@@ -278,7 +305,7 @@ final class EditingSwitchTest extends TestCase {
 		$this->config['office']['editing_activated'] = 'yes';
 		$this->enabled = ['eurooffice'];
 
-		$disabled = $this->switch()->activate();
+		$disabled = $this->switch()->activate()->disabled;
 
 		$this->assertSame(['richdocuments', 'eurooffice'], $disabled);
 		$this->assertContains('delete office/switch_pending', $this->calls);
@@ -290,5 +317,41 @@ final class EditingSwitchTest extends TestCase {
 
 		$this->assertSame(SwitchRefusedException::ACTIVATE_FAILED, $this->refusal()->reason);
 		$this->assertSame(['discovery'], $this->calls);
+	}
+
+	public function testReleasesTheDisabledAppsFilesLocksOnceTheSwitchIsDone(): void {
+		$this->enabled = ['richdocuments', 'eurooffice'];
+		$this->appLocks = ['richdocuments' => [5, 6], 'eurooffice' => [7], 'onlyoffice' => [8]];
+
+		$result = $this->switch()->activate();
+
+		$this->assertSame(['richdocuments' => 2, 'eurooffice' => 1], $result->released);
+		$this->assertSame([
+			'disable richdocuments', 'disable eurooffice',
+			'delete office/switch_pending',
+			'unlock richdocuments #5', 'unlock richdocuments #6', 'unlock eurooffice #7',
+		], array_slice($this->calls, -6));
+	}
+
+	public function testAFailedSwitchReleasesNoLock(): void {
+		$this->enabled = ['richdocuments', 'eurooffice'];
+		$this->appLocks = ['richdocuments' => [5]];
+		$this->failToDisable = 'eurooffice';
+
+		$this->refusal();
+
+		$this->assertSame([], array_values(array_filter($this->calls, static fn (string $call): bool => str_starts_with($call, 'unlock'))));
+	}
+
+	public function testReleasesTheLocksOfAnAppAnInterruptedRunDisabled(): void {
+		$this->config['office']['switch_pending'] = '{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}';
+		$this->config['office']['editing_activated'] = 'yes';
+		$this->enabled = ['eurooffice'];
+		$this->appLocks = ['richdocuments' => [5]];
+
+		$result = $this->switch()->activate();
+
+		$this->assertSame(['richdocuments' => 1, 'eurooffice' => 0], $result->released);
+		$this->assertContains('unlock richdocuments #5', $this->calls);
 	}
 }

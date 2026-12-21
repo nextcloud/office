@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Db\LegacyAppHolds;
 use OCP\IAppConfig;
 use OCP\IConfig;
 
@@ -59,6 +60,7 @@ final class SwitchPreflight {
 		private EditingAvailability $availability,
 		private IAppConfig $appConfig,
 		private IConfig $config,
+		private LegacyAppHolds $holds,
 	) {
 	}
 
@@ -66,7 +68,9 @@ final class SwitchPreflight {
 		$apps = $this->availability->enabledLegacyApps();
 
 		$controls = [];
+		$appLocks = [];
 		foreach ($apps as $appId) {
+			$appLocks[$appId] = count($this->holds->appLockedFileIds($appId));
 			foreach (self::CONTROLS[$appId] as [$namespace, $key, $kind, $control]) {
 				if ($this->inUse($namespace, $key, $kind)) {
 					$controls[] = ['app' => $appId, 'control' => $control, 'setting' => "$namespace/$key"];
@@ -83,6 +87,9 @@ final class SwitchPreflight {
 			legacyApps: $apps,
 			blockingControls: $controls,
 			switchInProgress: $this->appConfig->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true) !== '',
+			appLocks: $appLocks,
+			// Only richdocuments keeps its sessions where they can be counted.
+			openFiles: in_array('richdocuments', $apps, true) ? ['richdocuments' => $this->holds->filesOpenInRichdocuments()] : [],
 		);
 	}
 

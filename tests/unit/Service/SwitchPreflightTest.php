@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Db\LegacyAppHolds;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\PreflightReport;
 use OCA\Office\Service\SwitchPreflight;
@@ -23,8 +24,9 @@ final class SwitchPreflightTest extends TestCase {
 	 * @param list<string> $enabledApps
 	 * @param array<string, array<string, mixed>> $config app config by namespace
 	 * @param array<string, mixed> $system config.php
+	 * @param array<string, list<int>> $appLocks the files each app holds a Files app lock on
 	 */
-	private function preflight(array $enabledApps, array $config = [], array $system = []): PreflightReport {
+	private function preflight(array $enabledApps, array $config = [], array $system = [], array $appLocks = [], int $openInRichdocuments = 0): PreflightReport {
 		$config['office'] = ($config['office'] ?? []) + ['wopi_url' => 'https://editor.example'];
 		$appManager = $this->createStub(IAppManager::class);
 		$appManager->method('isEnabledForAnyone')->willReturnCallback(
@@ -42,7 +44,10 @@ final class SwitchPreflightTest extends TestCase {
 			static fn (string $key, mixed $default = ''): mixed => array_key_exists($key, $system) ? $system[$key] : $default,
 		);
 		$availability = new EditingAvailability($appManager, $appConfig, $systemConfig);
-		return (new SwitchPreflight($availability, $appConfig, $systemConfig))->run();
+		$holds = $this->createStub(LegacyAppHolds::class);
+		$holds->method('appLockedFileIds')->willReturnCallback(static fn (string $appId): array => $appLocks[$appId] ?? []);
+		$holds->method('filesOpenInRichdocuments')->willReturn($openInRichdocuments);
+		return (new SwitchPreflight($availability, $appConfig, $systemConfig, $holds))->run();
 	}
 
 	public function testNothingToDisableWithoutALegacyApp(): void {
@@ -239,6 +244,17 @@ final class SwitchPreflightTest extends TestCase {
 	#[DataProvider('noDownloadBlock')]
 	public function testNoDownloadBlock(array $enabled, array $system): void {
 		$this->assertSame([], $this->preflight($enabled, [], $system)->blockingControls);
+	}
+
+	public function testCountsTheFilesEachAppToDisableHoldsAFilesLockOn(): void {
+		$report = $this->preflight(['richdocuments', 'eurooffice'], appLocks: ['richdocuments' => [1, 2], 'onlyoffice' => [3]]);
+
+		$this->assertSame(['richdocuments' => 2, 'eurooffice' => 0], $report->appLocks);
+	}
+
+	public function testCountsTheFilesOpenInRichdocumentsWhileItIsEnabled(): void {
+		$this->assertSame(['richdocuments' => 3], $this->preflight(['richdocuments'], openInRichdocuments: 3)->openFiles);
+		$this->assertSame([], $this->preflight(['eurooffice'], openInRichdocuments: 3)->openFiles);
 	}
 
 	public function testEveryLegacyAppHasAnEntryInTheControlsMap(): void {
