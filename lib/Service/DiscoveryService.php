@@ -74,6 +74,7 @@ class DiscoveryService {
 		private LoggerInterface $logger,
 		private ITimeFactory $timeFactory,
 		private WindowClaims $windowClaims,
+		private DiscoveryFetchLog $fetchLog,
 	) {
 	}
 
@@ -105,8 +106,10 @@ class DiscoveryService {
 			return false;
 		}
 
+		$problem = DiscoveryFetchProblem::Unreachable;
 		try {
 			$xml = $this->fetch($url);
+			$problem = DiscoveryFetchProblem::NotDiscovery;
 			// Only WOPI discovery replaces the stored document, not e.g. a proxy's login page.
 			$parsed = $this->parse($xml);
 			if ($parsed->getName() !== 'wopi-discovery') {
@@ -122,6 +125,7 @@ class DiscoveryService {
 			// the background job would otherwise log an error every 15 minutes during an outage.
 			$level = $this->get() === null ? LogLevel::ERROR : LogLevel::WARNING;
 			$this->logger->log($level, 'Failed to fetch WOPI discovery: ' . $e->getMessage(), ['exception' => $e]);
+			$this->fetchLog->recordFailure($url, $problem, $e->getMessage());
 			return false;
 		}
 
@@ -130,6 +134,7 @@ class DiscoveryService {
 		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
 			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Office admin settings, or run occ office:setup --accept-unsigned-discovery, to accept it.');
 			$this->refusedUnsigned = true;
+			$this->fetchLog->recordFailure($url, DiscoveryFetchProblem::ProofKeysDropped, '');
 			return false;
 		}
 
@@ -144,6 +149,7 @@ class DiscoveryService {
 			// The keys of the new document are in force right away.
 			$this->storeProofKeysFrom($xml);
 		}
+		$this->fetchLog->recordSuccess($url);
 		return true;
 	}
 

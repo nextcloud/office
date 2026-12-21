@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Service;
+
+use OCA\Office\AppInfo\Application;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IAppConfig;
+
+/**
+ * When discovery was last fetched from the configured editor server and, for a failed fetch,
+ * why: what the setup checks report, without fetching anything themselves. Kept with the editor
+ * URL it is about, so a previous editor's record reads as none.
+ */
+final class DiscoveryFetchLog {
+	// Lazy: written by the discovery fetch and read by the setup checks, never on a page.
+	private const string CONFIG = 'discovery_fetch';
+	// An exception message is enough to point at the problem; a whole HTML page is not kept.
+	private const int MAX_DETAIL_BYTES = 300;
+
+	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
+	public function __construct(
+		private IAppConfig $appConfig,
+		private ITimeFactory $timeFactory,
+	) {
+	}
+
+	public function recordSuccess(string $editorUrl): void {
+		$this->write($editorUrl, fn (array $record): array => ['succeeded_at' => $this->timeFactory->getTime()] + $record);
+	}
+
+	public function recordFailure(string $editorUrl, DiscoveryFetchProblem $problem, string $detail): void {
+		$this->write($editorUrl, fn (array $record): array => [
+			'failed_at' => $this->timeFactory->getTime(),
+			'problem' => $problem->value,
+			'detail' => mb_strcut($detail, 0, self::MAX_DETAIL_BYTES, 'UTF-8'),
+		] + $record);
+	}
+
+	/**
+	 * The record for $editorUrl, or null when nothing was fetched from it since this was kept.
+	 *
+	 * @psalm-api Read by the setup checks.
+	 */
+	public function forEditor(string $editorUrl): ?DiscoveryFetchState {
+		$record = $this->appConfig->getValueArray(Application::APP_ID, self::CONFIG, lazy: true);
+		if (($record['url'] ?? null) !== $editorUrl) {
+			return null;
+		}
+		return new DiscoveryFetchState(
+			isset($record['succeeded_at']) && is_int($record['succeeded_at']) ? $record['succeeded_at'] : null,
+			isset($record['failed_at']) && is_int($record['failed_at']) ? $record['failed_at'] : null,
+			isset($record['problem']) && is_string($record['problem']) ? DiscoveryFetchProblem::tryFrom($record['problem']) : null,
+			isset($record['detail']) && is_string($record['detail']) ? $record['detail'] : '',
+		);
+	}
+
+	/**
+	 * @param \Closure(array): array $update the record for $editorUrl, changed
+	 */
+	private function write(string $editorUrl, \Closure $update): void {
+		try {
+			$record = $this->appConfig->getValueArray(Application::APP_ID, self::CONFIG, lazy: true);
+			if (($record['url'] ?? null) !== $editorUrl) {
+				$record = [];
+			}
+			$this->appConfig->setValueArray(Application::APP_ID, self::CONFIG, ['url' => $editorUrl] + $update($record), lazy: true);
+		} catch (\Throwable) {
+			// The fetch's own outcome stands; only the setup check loses its detail.
+		}
+	}
+}
