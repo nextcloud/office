@@ -23,6 +23,8 @@ final class PerUserEncryptionKeysTest extends TestCase {
 	public static function encryptionModes(): array {
 		return [
 			'no encryption' => [false, true, SetupResult::SUCCESS],
+			// Encryption turned off after it ran with per-user keys: the app's setting stays behind.
+			'no encryption, per-user keys before' => [false, false, SetupResult::SUCCESS],
 			'encryption with the master key' => [true, true, SetupResult::SUCCESS],
 			'encryption with per-user keys' => [true, false, SetupResult::WARNING],
 		];
