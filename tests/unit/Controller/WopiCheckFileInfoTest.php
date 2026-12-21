@@ -15,6 +15,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
+use OCA\Office\Service\Sleeper;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
@@ -286,6 +287,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),
 			$this->createMock(IFilenameValidator::class),
+			$this->createMock(Sleeper::class),
 		);
 	}
 }

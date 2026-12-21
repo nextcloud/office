@@ -44,8 +44,7 @@ final class RelativeFileCreator {
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
 		private IFilenameValidator $filenameValidator,
-		/** Between tries for a held folder; tests pass 0. */
-		private int $lockRetryMicroseconds = self::LOCK_RETRY_MICROSECONDS,
+		private Sleeper $sleeper,
 	) {
 	}
 
@@ -158,7 +157,7 @@ final class RelativeFileCreator {
 				if ($attempt >= self::LOCK_ATTEMPTS) {
 					throw $e;
 				}
-				usleep($this->lockRetryMicroseconds);
+				$this->sleeper->sleep(self::LOCK_RETRY_MICROSECONDS);
 			}
 		}
 	}

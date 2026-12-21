@@ -22,6 +22,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
+use OCA\Office\Service\Sleeper;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
@@ -81,6 +82,9 @@ final class WopiControllerLockTest extends TestCase {
 	private ?\Throwable $createThrows = null;
 	/** @var list<string> Names nodeExists() reports that are gone by the time get() asks. */
 	private array $vanishing = [];
+	/** @var list<int> The waits between tries for a held folder, in microseconds. */
+	private array $sleeps = [];
+	private Sleeper&MockObject $sleeper;
 	/** New files can be created with content but not written or deleted after: a share with Create and no Edit or Delete. */
 	private bool $newFilesCreateOnly = false;
 	private ?\Throwable $freeNameThrows = null;
@@ -186,7 +190,11 @@ final class WopiControllerLockTest extends TestCase {
 				throw new FileNameTooLongException();
 			}
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator, lockRetryMicroseconds: 0);
+		$this->sleeper = $this->createMock(Sleeper::class);
+		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
+			$this->sleeps[] = $microseconds;
+		});
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator, $this->sleeper);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -1939,6 +1947,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame(['held', 'released:Copy.docx'], $events);
+		$this->assertSame([250_000], $this->sleeps, 'one wait before the second try');
 	}
 
 	/** Creating a file with its content needs only Create on the folder: a share without Edit or Delete still takes the copy. */
@@ -1971,6 +1980,8 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame([], $this->created);
+		$this->assertSame(array_fill(0, 119, 250_000), $this->sleeps, 'a 250 ms wait between tries');
+		$this->assertSame(29_750_000, array_sum($this->sleeps));
 	}
 
 	/** @return array<string, array{array<string, string>, string, int}> */
