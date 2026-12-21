@@ -313,4 +313,16 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$this->assertSame(WopiMapper::hash($issued->token()), Server::get(WopiMapper::class)->getWopiForToken($issued->token())->getTokenHash(), 'the token is still there');
 		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 	}
+
+	public function testCheckFileInfoGivesALinkVisitorNoFileLocation(): void {
+		$file = $this->createTestFile('share-no-location.docx');
+		$share = $this->createLinkShare($file, Constants::PERMISSION_READ);
+
+		$response = static::$http->get('/index.php/apps/office/open/share/' . $share->getToken() . '?guestName=Probe', ['allow_redirects' => false]);
+		$body = json_decode((string)$this->checkFileInfoFromEditorUrl($this->editorUrlFrom($response))->getBody(), true);
+
+		$this->assertArrayNotHasKey('BreadcrumbFolderUrl', $body);
+		$this->assertArrayNotHasKey('BreadcrumbFolderName', $body);
+		$this->assertSame(245, $body['FileNameMaxLength'] ?? null);
+	}
 }

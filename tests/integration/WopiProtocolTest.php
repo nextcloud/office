@@ -371,6 +371,60 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertSame($kept . '.docx', static::$userFolder->getById($file->getId())[0]->getName());
 	}
 
+	public function testCheckFileInfoLinksToAFilesPageForTheFilesFolderThatAnswersWithoutARedirect(): void {
+		if (static::$userFolder->nodeExists('cfi-location')) {
+			static::$userFolder->get('cfi-location')->delete();
+		}
+		$file = static::$userFolder->newFolder('cfi-location')->newFile('located.docx', "content\n");
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $this->generateToken($file)->token()))->getBody(), true);
+		$this->assertSame('cfi-location', $body['BreadcrumbFolderName'] ?? null);
+		$this->assertIsString($body['BreadcrumbFolderUrl'] ?? null);
+
+		$link = parse_url($body['BreadcrumbFolderUrl']);
+		parse_str($link['query'] ?? '', $query);
+		$this->assertStringEndsWith('/apps/files/files/' . $file->getId(), $link['path'] ?? '');
+		$this->assertSame('/cfi-location', $query['dir'] ?? null);
+		$this->assertSame('false', $query['openfile'] ?? null, 'the file is shown in its folder, not opened again');
+
+		// What the editor's "Open file location" opens, as the user: the Files page itself.
+		$response = static::$http->get(($link['path'] ?? '') . '?' . ($link['query'] ?? ''), [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+			'allow_redirects' => false,
+		]);
+		$this->assertSame(200, $response->getStatusCode());
+	}
+
+	/**
+	 * The editor server may reach Nextcloud by another address than the user's browser
+	 * (callback_url): the link is on the address the token was issued for.
+	 */
+	public function testCheckFileInfoLinksOnTheAddressTheTokenWasIssuedForNotTheOneTheEditorCalled(): void {
+		$file = $this->createTestFile('other-host.docx');
+		$token = Server::get(WopiMapper::class)->generateFileToken(
+			fileId: $file->getId(),
+			ownerUid: static::TEST_USER,
+			editorUid: static::TEST_USER,
+			version: (string)$file->getMTime(),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+			serverHost: 'https://browser-facing.example/',
+		);
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $token->token()))->getBody(), true);
+
+		$this->assertStringStartsWith('https://browser-facing.example/', $body['BreadcrumbFolderUrl'] ?? '');
+		$this->assertStringContainsString('/apps/files/files/' . $file->getId() . '?', $body['BreadcrumbFolderUrl'] ?? '');
+	}
+
+	public function testCheckFileInfoNamesNoFolderForAFileInTheHomeFolder(): void {
+		$file = $this->createTestFile('at-home.docx');
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $this->generateToken($file)->token()))->getBody(), true);
+
+		$this->assertArrayHasKey('BreadcrumbFolderUrl', $body);
+		$this->assertArrayNotHasKey('BreadcrumbFolderName', $body);
+	}
+
 	private function renameTo(string $filesUrl, string $name, string $lockId): \Psr\Http\Message\ResponseInterface {
 		return static::$http->post($filesUrl, [
 			// X-WOPI-RequestedName is UTF-7, as Euro-Office sends it.

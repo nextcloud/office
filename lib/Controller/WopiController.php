@@ -15,6 +15,7 @@ use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
@@ -62,6 +63,7 @@ class WopiController extends Controller {
 		private WopiSessionAccess $sessionAccess,
 		private ITempManager $tempManager,
 		private LogThrottle $logThrottle,
+		private WopiFileLocation $fileLocation,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -150,6 +152,7 @@ class WopiController extends Controller {
 			'EnableOwnerTermination' => $canWrite && !$isShareSession,
 			'HasContentRange' => true,
 			'FileNameMaxLength' => self::nameMaxLength($file->getName()),
+			...$this->fileLocation->breadcrumb($wopi, $file),
 			// ServerPrivateInfo is intentionally empty — credentials must never travel via CheckFileInfo.
 			'ServerPrivateInfo' => [],
 		]);
