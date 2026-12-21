@@ -117,13 +117,14 @@ final class SaveFailureMiddlewareTest extends TestCase {
 		$this->assertNull($this->log->last());
 	}
 
-	public function testRecordsAPutRelativeFileRefusal(): void {
+	/** Office answers PutRelativeFile 501 for now; a signed one for a file that is gone gets 404 first. */
+	public function testRecordsASignedPutRelativeFileForAFileThatIsGone(): void {
 		$this->tokenLookedUpAs(new Wopi());
 		$this->headers['X-WOPI-Override'] = 'PUT_RELATIVE';
 
-		$this->answer('executeOperation', 403);
+		$this->answer('executeOperation', 404);
 
-		$this->assertEquals(new SaveFailure(SaveFailure::PUT_RELATIVE_FILE, 403, self::NOW), $this->log->last());
+		$this->assertEquals(new SaveFailure(SaveFailure::PUT_RELATIVE_FILE, 404, self::NOW), $this->log->last());
 	}
 
 	public function testDoesNotRecordAnOperationOfficeDoesNotOffer(): void {
