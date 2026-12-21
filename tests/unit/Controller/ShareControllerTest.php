@@ -90,7 +90,8 @@ final class ShareControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrcs')->willReturnCallback(
+		// One discovery read per open serves the support check and the choice of action.
+		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(
 			fn (): array => $this->urlsrc === null ? [] : [
 				'edit' => $this->urlsrc,
 				'view' => str_replace('/edit?', '/view?', $this->urlsrc),
@@ -298,6 +299,14 @@ final class ShareControllerTest extends TestCase {
 		$this->urlsrc = null;
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	/** A type the editor has no action for is refused before a session is issued. */
+	public function testAFileTypeTheEditorDoesNotOpenIs415(): void {
+		$this->urlsrc = null;
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+
+		$this->assertSame(Http::STATUS_UNSUPPORTED_MEDIA_TYPE, $this->controller->openShare('shareTok')->getStatus());
 	}
 
 	public function testUnreachableEditorServerIs503NotUnsupportedType(): void {

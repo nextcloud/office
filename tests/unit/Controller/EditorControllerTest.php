@@ -40,6 +40,13 @@ final class EditorControllerTest extends TestCase {
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
 	private bool $phone = false;
+	/** @var array<string, string> */
+	private array $urlsrcs = [
+		'edit' => 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+		'view' => 'http://eo-internal/hosting/wopi/word/view?<rs=DC_LLCC&>',
+		'mobileEdit' => 'http://eo-internal/hosting/wopi/word/edit?mobile=1&<rs=DC_LLCC&>',
+		'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&<rs=DC_LLCC&>',
+	];
 	private EditorController $controller;
 	private Wopi $session;
 
@@ -66,12 +73,8 @@ final class EditorControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrcs')->willReturn([
-			'edit' => 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>',
-			'view' => 'http://eo-internal/hosting/wopi/word/view?<rs=DC_LLCC&>',
-			'mobileEdit' => 'http://eo-internal/hosting/wopi/word/edit?mobile=1&<rs=DC_LLCC&>',
-			'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&<rs=DC_LLCC&>',
-		]);
+		// One discovery read per open serves the support check and the choice of action.
+		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(fn (): array => $this->urlsrcs);
 
 		$this->controller = new EditorController(
 			'office',
@@ -170,5 +173,25 @@ final class EditorControllerTest extends TestCase {
 		$response = $this->controller->open(82);
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $response->getStatus());
+	}
+
+	/** @return array<string, array{array<string, string>}> */
+	public static function actionsTheEditorDoesNotOpenAFileWith(): array {
+		return [
+			'none' => [[]],
+			'mobile only' => [['mobileEdit' => 'http://eo-internal/hosting/wopi/word/edit?mobile=1&', 'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&']],
+		];
+	}
+
+	/**
+	 * A type the editor has no edit or view action for is refused before a session is issued.
+	 *
+	 * @param array<string, string> $urlsrcs
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('actionsTheEditorDoesNotOpenAFileWith')]
+	public function testAFileTypeTheEditorDoesNotOpenIs415(array $urlsrcs): void {
+		$this->urlsrcs = $urlsrcs;
+
+		$this->assertSame(Http::STATUS_UNSUPPORTED_MEDIA_TYPE, $this->controller->open(82)->getStatus());
 	}
 }
