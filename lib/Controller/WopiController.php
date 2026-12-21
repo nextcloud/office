@@ -176,6 +176,10 @@ class WopiController extends Controller {
 
 	/** $file's bytes, or the range the request asks for. */
 	private function fileContents(File $file): Http\Response {
+		if ($this->exceedsExpectedSize($file)) {
+			return new JSONResponse(['message' => 'The file is larger than the editor expects'], Http::STATUS_PRECONDITION_FAILED);
+		}
+
 		if ($file->getSize() === 0) {
 			$empty = new Http\Response();
 			$empty->addHeader('Content-Type', 'application/octet-stream');
@@ -194,6 +198,32 @@ class WopiController extends Controller {
 		$response = new StreamResponse($resource);
 		$response->addHeader('Content-Type', 'application/octet-stream');
 		return $response;
+	}
+
+	/**
+	 * Whether $file is larger than the editor's X-WOPI-MaxExpectedSize. MS-WOPI bounds "the expected
+	 * size of the file being requested" and says nothing of Range, so the whole file is compared for
+	 * a Range request too.
+	 *
+	 * Without the header there is no check: MS-WOPI's 2 GiB default for a missing one would refuse
+	 * large files to editors that don't send it. The value must be digits only, as putFile reads
+	 * Content-Length, leading zeros counting as the number they spell; where putFile answers 400,
+	 * anything else here, a number past the largest integer included, is ignored. A repeated header
+	 * arrives joined ("100, 100") and is ignored too. A size the file cache doesn't know (-1), or a
+	 * stale one, fails open: the editor enforces its own limit on what it receives.
+	 */
+	private function exceedsExpectedSize(File $file): bool {
+		$header = $this->request->getHeader('X-WOPI-MaxExpectedSize');
+		if (!ctype_digit($header)) {
+			return false;
+		}
+		$expected = (int)$header;
+		// Just past the largest integer the cast saturates; far past it, it gives 0, which would refuse
+		// every file. A number the cast doesn't spell back is ignored.
+		if ((string)$expected !== (ltrim($header, '0') ?: '0')) {
+			return false;
+		}
+		return $file->getSize() > $expected;
 	}
 
 	/**

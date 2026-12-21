@@ -71,6 +71,31 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertSame('application/octet-stream', $response->getHeaderLine('Content-Type'));
 	}
 
+	/** @return array<string, array{?string, int}> */
+	public static function maxExpectedSizes(): array {
+		return [
+			'an expected size below the file\'s' => ['99', 412],
+			'the file\'s size' => ['100', 200],
+			'none' => [null, 200],
+		];
+	}
+
+	/** An editor's X-WOPI-MaxExpectedSize below the file's size is refused with 412 instead of the file. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('maxExpectedSizes')]
+	public function testGetFileRefusesAFileLargerThanTheEditorExpects(?string $maxExpectedSize, int $status): void {
+		$file = $this->createTestFile('getfile-max-expected-size.docx', str_repeat('x', 100));
+		$issued = $this->generateToken($file);
+
+		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $issued->token()), [
+			'headers' => $maxExpectedSize === null ? [] : ['X-WOPI-MaxExpectedSize' => $maxExpectedSize],
+		]);
+
+		$this->assertSame($status, $response->getStatusCode());
+		if ($status === 200) {
+			$this->assertSame(str_repeat('x', 100), (string)$response->getBody());
+		}
+	}
+
 	public function testGetFileRangeReturnsPartialContent(): void {
 		$content = str_repeat('0123456789', 20); // 200 bytes
 		$file = $this->createTestFile('getfile-range.docx', $content);
