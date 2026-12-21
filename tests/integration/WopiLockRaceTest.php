@@ -15,6 +15,7 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
@@ -26,6 +27,8 @@ use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\IFilenameValidator;
+use OCP\Files\IRootFolder;
+use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\IDBConnection;
 use OCP\IRequest;
@@ -117,6 +120,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->assertSame(Http::STATUS_OK, $responseA->getStatus(), $refresh);
 		$this->assertSame(Http::STATUS_OK, $responseB->getStatus(), 'UNLOCK');
 		$this->assertNull($this->lockOfRecord($fileId), 'the unlock came last, so no lock is left');
+		$this->assertSame(0, $this->officeLocksInFiles($fileId), 'nor in Files');
 	}
 
 	private function newFile(): int {
@@ -158,10 +162,11 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			default => null,
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
+		$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
 		$controller = new WopiController(
 			'office',
 			$request,
-			new WopiLockMapper($connection, Server::get(ITimeFactory::class)),
+			$locks,
 			Server::get(ILockManager::class),
 			Server::get(LoggerInterface::class),
 			Server::get(IFilenameValidator::class),
@@ -172,6 +177,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(RelativeFileCreator::class),
 			Server::get(EncryptionKeyLoader::class),
 			Server::get(FolderLock::class),
+			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class)),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
@@ -200,6 +206,20 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	}
 
 	/** The stored lock ID, expired or not, or null without a row. */
+	/** Read from files_lock's table: its lock service caches per process, and this one ran both requests. */
+	private function officeLocksInFiles(int $fileId): int {
+		if (!Server::get(ILockManager::class)->isLockProviderAvailable()) {
+			return 0;
+		}
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->select($qb->func()->count('*'))
+			->from('files_lock')
+			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('type', $qb->createNamedParameter(ILock::TYPE_APP, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter('office')));
+		return (int)$qb->executeQuery()->fetchOne();
+	}
+
 	private function lockOfRecord(int $fileId): ?string {
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->select('lock_id')

@@ -11,6 +11,7 @@ namespace OCA\Office\Listener;
 
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
+use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\SessionFilesInFolder;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
@@ -41,6 +42,7 @@ final class NodeDeletedListener implements IEventListener {
 		private WopiMapper $wopiMapper,
 		private WopiLockMapper $wopiLockMapper,
 		private SessionFilesInFolder $sessionFilesInFolder,
+		private FilesLockMirror $filesLock,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -83,11 +85,35 @@ final class NodeDeletedListener implements IEventListener {
 		$fileIds = [$fileId, ...($this->underFolder[$fileId] ?? [])];
 		unset($this->underFolder[$fileId]);
 
+		// The files whose lock in Files to release, found before their lock rows are dropped.
+		try {
+			$locked = $this->wopiLockMapper->lockedAmong($fileIds);
+		} catch (\Throwable $e) {
+			// Then release them all: once the rows are gone, nothing would release them later.
+			$this->logger->error('Could not find the locks of deleted file {fileId}.', ['fileId' => $fileId, 'exception' => $e]);
+			$locked = $fileIds;
+		}
+
+		// The locks stop counting first, so that a release that fails, or never happens, leaves an
+		// expired row for ReleaseExpiredLocksJob to retry.
+		try {
+			$this->wopiLockMapper->expireByFileIds($locked);
+		} catch (\Throwable $e) {
+			$this->logger->error('Could not expire the locks of deleted file {fileId}.', ['fileId' => $fileId, 'exception' => $e]);
+		}
+		// The document itself can't be deleted while it is locked in Files, but a folder holding it
+		// can: release the lock, or the document would come back from the trash still locked.
+		$unreleased = $this->filesLock->releaseDeleted($locked);
+
 		// The file is already gone: a failure here must not fail the request that deleted it, and
 		// one table failing must not keep the other's rows.
-		foreach (['tokens' => $this->wopiMapper, 'locks' => $this->wopiLockMapper] as $rows => $mapper) {
+		$drop = ['tokens' => [$this->wopiMapper, $fileIds], 'locks' => [$this->wopiLockMapper, array_values(array_diff($fileIds, $unreleased))]];
+		foreach ($drop as $rows => [$mapper, $ids]) {
+			if ($ids === []) {
+				continue;
+			}
 			try {
-				$mapper->deleteByFileIds($fileIds);
+				$mapper->deleteByFileIds($ids);
 			} catch (\Throwable $e) {
 				$this->logger->error('Could not drop the {rows} of deleted file {fileId}.', ['rows' => $rows, 'fileId' => $fileId, 'exception' => $e]);
 			}

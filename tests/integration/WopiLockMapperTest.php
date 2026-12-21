@@ -105,26 +105,30 @@ final class WopiLockMapperTest extends TestCase {
 	public function testUnlockReleasesTheHeldLock(): void {
 		$this->setRow('a', time() + 600);
 
-		$this->assertNull($this->locks->unlock(self::FILE_ID, 'a'));
+		$this->locks->unlock(self::FILE_ID, 'a');
+
 		$this->assertNull($this->locks->findByFileId(self::FILE_ID));
 	}
 
 	public function testUnlockWithAnotherIdIsRefused(): void {
 		$this->setRow('a', time() + 600);
 
-		$this->assertSame('a', $this->locks->unlock(self::FILE_ID, 'b'));
+		$this->locks->unlock(self::FILE_ID, 'b');
+
 		$this->assertNotNull($this->locks->findByFileId(self::FILE_ID));
 	}
 
 	public function testUnlockOfAnExpiredLockIsRefused(): void {
 		$this->setRow('a', time() - 1);
 
-		$this->assertSame('', $this->locks->unlock(self::FILE_ID, 'a'));
+		$this->locks->unlock(self::FILE_ID, 'a');
+
+		$this->assertNotNull($this->locks->findByFileId(self::FILE_ID), 'an expired row is the job\'s');
 	}
 
 	public function testCleanupLeavesALockTakenOverAfterItWasListed(): void {
 		$this->setRow('a', time() - 1);
-		$expired = $this->locks->getExpiredLockIds();
+		$expired = array_keys($this->locks->getExpiredLocks());
 		$this->assertNotSame([], $expired);
 
 		$this->assertNull($this->locks->lock(self::FILE_ID, 'b'));
@@ -136,9 +140,56 @@ final class WopiLockMapperTest extends TestCase {
 	public function testCleanupDeletesAListedLockThatIsStillExpired(): void {
 		$this->setRow('a', time() - 1);
 
-		$this->locks->deleteExpiredByIds($this->locks->getExpiredLockIds());
+		$this->locks->deleteExpiredByIds(array_keys($this->locks->getExpiredLocks()));
 
 		$this->assertNull($this->locks->findByFileId(self::FILE_ID));
+	}
+
+	public function testExpireEndsTheHeldLockButKeepsItsRow(): void {
+		$this->setRow('a', time() + 600);
+
+		$this->assertNull($this->locks->expire(self::FILE_ID, 'a'));
+		$this->assertTrue($this->locks->findByFileId(self::FILE_ID)?->isExpired());
+	}
+
+	public function testExpireWithAnotherIdIsRefusedAndNamesTheHolder(): void {
+		$this->setRow('a', time() + 600);
+
+		$this->assertSame('a', $this->locks->expire(self::FILE_ID, 'b'));
+		$this->assertFalse($this->locks->findByFileId(self::FILE_ID)?->isExpired());
+	}
+
+	public function testExpireByFileIdsEndsWhoeverHoldsTheLock(): void {
+		$this->setRow('a', time() + 600);
+
+		$this->locks->expireByFileIds([self::FILE_ID]);
+
+		$this->assertTrue($this->locks->findByFileId(self::FILE_ID)?->isExpired());
+	}
+
+	public function testDeleteExpiredByFileIdLeavesALockTakenOverSince(): void {
+		$this->setRow('a', time() + 600);
+		$this->locks->expire(self::FILE_ID, 'a');
+		$this->assertNull($this->locks->lock(self::FILE_ID, 'b'));
+
+		$this->locks->deleteExpiredByFileId(self::FILE_ID);
+
+		$this->assertSame('b', $this->locks->findByFileId(self::FILE_ID)?->getLockId());
+	}
+
+	public function testDeleteExpiredByFileIdDeletesAnExpiredLock(): void {
+		$this->setRow('a', time() - 1);
+
+		$this->locks->deleteExpiredByFileId(self::FILE_ID);
+
+		$this->assertNull($this->locks->findByFileId(self::FILE_ID));
+	}
+
+	public function testExpiredLocksCanBeLimitedToThoseExpiredLongAgo(): void {
+		$this->setRow('a', time() - 100);
+
+		$this->assertContains(self::FILE_ID, $this->locks->getExpiredLocks(expiredBefore: time() - 50));
+		$this->assertNotContains(self::FILE_ID, $this->locks->getExpiredLocks(expiredBefore: time() - 200));
 	}
 
 	private function setRow(string $lockId, int $expiry): void {

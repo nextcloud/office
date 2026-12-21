@@ -21,6 +21,7 @@ use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\EncryptionMode;
+use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\LogThrottle;
@@ -34,6 +35,7 @@ use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\ArrivingBody;
 use OCA\Office\Tests\Unit\Support\EditingState;
+use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
@@ -50,7 +52,10 @@ use OCP\Files\InvalidCharacterInPathException;
 use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\ISetupManager;
+use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
+use OCP\Files\Lock\LockContext;
+use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\ReservedWordException;
@@ -75,6 +80,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class WopiControllerLockTest extends TestCase {
+	use FilesLockTable;
+
 	private IRootFolder&MockObject $rootFolder;
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiLockMapper&MockObject $wopiLockMapper;
@@ -236,7 +243,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper));
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock());
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -458,7 +465,7 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param \Closure(): (resource|false) $openBody
 	 */
 	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
-		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $openBody) extends WopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), $openBody) extends WopiController {
 			/** @param \Closure(): (resource|false) $openBody */
 			public function __construct(
 				string $appName,
@@ -474,9 +481,10 @@ final class WopiControllerLockTest extends TestCase {
 				RelativeFileCreator $relativeFiles,
 				EncryptionKeyLoader $encryptionKeyLoader,
 				FolderLock $folderLock,
+				FilesLockMirror $filesLock,
 				private \Closure $openBody,
 			) {
-				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles, $encryptionKeyLoader, $folderLock);
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles, $encryptionKeyLoader, $folderLock, $filesLock);
 			}
 
 			#[\Override]
@@ -677,7 +685,7 @@ final class WopiControllerLockTest extends TestCase {
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
 		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper)) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock()) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://memory', 'w+b');
@@ -693,7 +701,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper)) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock()) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -1221,7 +1229,7 @@ final class WopiControllerLockTest extends TestCase {
 	public function testReadOnlyTokenCanReadButNotReleaseTheLock(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['canwrite' => false]));
 		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('abc'));
-		$this->wopiLockMapper->expects($this->never())->method('unlock');
+		$this->wopiLockMapper->expects($this->never())->method('expire');
 
 		$getLock = $this->controller(['X-WOPI-Override' => 'GET_LOCK'])->executeOperation(82);
 		$unlock = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'abc'])->executeOperation(82);
@@ -1282,6 +1290,8 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testLockFreshReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		// Not this session's lock yet.
+		$this->wopiLockMapper->method('refresh')->willReturn('');
 		$this->wopiLockMapper->expects($this->once())->method('lock')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1']);
@@ -1292,6 +1302,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testLockDifferentIdReturns409WithBothHeaders(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('refresh')->willReturn('lock-1');
 		$this->wopiLockMapper->method('lock')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-2']);
@@ -1347,11 +1358,241 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
 	}
 
+	// --- Files lock ---
+
+	public function testALockAlsoLocksTheFileInFiles(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->liveLock());
+		// Not this session's lock yet.
+		$this->wopiLockMapper->method('refresh')->willReturn('');
+		$this->wopiLockMapper->method('lock')->willReturn(null);
+		$this->lockManager->expects($this->once())->method('lock')->with($this->callback($this->officeLockOnTheFile()));
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testALockIsRefusedAndLeavesNoWopiLockWhenFilesHasAnotherLock(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		// Not this session's lock yet.
+		$this->wopiLockMapper->method('refresh')->willReturn('');
+		$this->wopiLockMapper->method('lock')->willReturn(null);
+		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($this->userLock('bob')));
+		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'lock-1');
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
+		$this->assertNotEmpty($this->header($response, 'X-WOPI-LockFailureReason'));
+	}
+
+	public function testALockOnAFileTheEditorLockedInFilesThemselvesIsGranted(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->liveLock());
+		// Not this session's lock yet.
+		$this->wopiLockMapper->method('refresh')->willReturn('');
+		$this->wopiLockMapper->method('lock')->willReturn(null);
+		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($this->userLock('admin')));
+		$this->wopiLockMapper->expects($this->never())->method('unlock');
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testALockResentWithTheSessionsOwnIdKeepsItWhenFilesHasAnotherLock(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('refresh')->with(82, 'lock-1')->willReturn(null);
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->liveLock());
+		$this->wopiLockMapper->expects($this->never())->method('lock');
+		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($this->userLock('bob')));
+		$this->wopiLockMapper->expects($this->never())->method('unlock');
+		$this->logger->expects($this->once())->method('warning');
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testALockFilesCannotTakeIsGrantedAndLogged(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->liveLock());
+		// Not this session's lock yet.
+		$this->wopiLockMapper->method('refresh')->willReturn('');
+		$this->wopiLockMapper->method('lock')->willReturn(null);
+		$this->lockManager->method('lock')->willThrowException(new \RuntimeException('File can only be locked with update permissions.'));
+		$this->wopiLockMapper->expects($this->never())->method('unlock');
+		$this->logger->expects($this->once())->method('warning');
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testAWopiLockConflictLeavesFilesAlone(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('refresh')->willReturn('lock-1');
+		$this->wopiLockMapper->method('lock')->willReturn('lock-1');
+		$this->lockManager->expects($this->never())->method('lock');
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-2'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
+	/** @return array<string, array{array<string, string>, string}> */
+	public static function keptLocks(): array {
+		return [
+			'REFRESH_LOCK' => [['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-1'], 'refresh'],
+			'UnlockAndRelock' => [['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-2', 'X-WOPI-OldLock' => 'lock-1'], 'relock'],
+			'LOCK with the held ID' => [['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'], 'refresh'],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('keptLocks')]
+	public function testAKeptLockKeepsTheFileLockedInFiles(array $headers, string $mapperMethod): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method($mapperMethod)->willReturn(null);
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->liveLock());
+		$this->lockManager->expects($this->never())->method('unlock');
+		$this->lockManager->expects($this->once())->method('lock')->with($this->callback($this->officeLockOnTheFile()));
+
+		$response = $this->controller($headers)->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testAKeptLockLockedInFilesByAnotherUserIsKeptAndLogged(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('refresh')->willReturn(null);
+		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($this->userLock('bob')));
+		$this->wopiLockMapper->expects($this->never())->method('unlock');
+		$this->logger->expects($this->once())->method('warning');
+
+		$response = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testUnlockReleasesTheFileInFiles(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('expire')->willReturn(null);
+		// UNLOCK has expired the row before releasing, so the release finds it expired: no lock to keep.
+		$ended = $this->liveLock();
+		$ended->setExpiry(time() - 1);
+		$this->wopiLockMapper->method('findByFileId')->willReturn($ended);
+		$released = [];
+		$this->modelFilesLocks($this->lockManager, function (LockContext $context) use (&$released): void {
+			$released[] = ($this->officeLockOnTheFile())($context);
+		});
+		$this->lockManager->expects($this->never())->method('lock');
+
+		$response = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame([true], $released);
+	}
+
+	public function testUnlockKeepsTheFileLockedInFilesForALockTakenMeanwhile(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('expire')->willReturn(null);
+		$taken = new WopiLock();
+		$taken->setFileid(82);
+		$taken->setLockId('lock-2');
+		$taken->setExpiry(time() + 600);
+		$this->wopiLockMapper->method('findByFileId')->willReturn($taken);
+		$events = [];
+		$this->modelFilesLocks($this->lockManager, function () use (&$events): void {
+			$events[] = 'unlock';
+		});
+		$this->lockManager->method('lock')->willReturnCallback(function () use (&$events): ILock {
+			$events[] = 'lock';
+			return $this->createMock(ILock::class);
+		});
+
+		$this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(['unlock', 'lock'], $events);
+	}
+
+	public function testUnlockRemovesTheRowOnceTheFileIsReleasedInFiles(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('expire')->willReturn(null);
+		$this->wopiLockMapper->expects($this->once())->method('deleteExpiredByFileId')->with(82);
+
+		$this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+	}
+
+	public function testUnlockSucceedsWhenOnlyRemovingTheEndedRowFails(): void {
+		// The job removes the row later; a 500 would make the editor retry, and the retry find no lock.
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('expire')->willReturn(null);
+		$this->wopiLockMapper->method('deleteExpiredByFileId')->willThrowException(new \RuntimeException('database gone'));
+		$this->logger->expects($this->once())->method('warning');
+
+		$response = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testUnlockKeepsTheExpiredRowWhenTheFilesLockCanNotBeReleased(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('expire')->willReturn(null);
+		$this->lockManager->method('getLocks')->willReturn([$this->filesLockOfThisApp()]);
+		$this->lockManager->method('unlock')->willThrowException(new \RuntimeException('database gone'));
+		$this->wopiLockMapper->expects($this->never())->method('deleteExpiredByFileId');
+
+		$response = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testAMismatchedUnlockLeavesFilesAlone(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('expire')->willReturn('lock-2');
+		$this->lockManager->expects($this->never())->method('unlock');
+
+		$response = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
+	public function testWithoutALockProviderFilesIsLeftAlone(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(false);
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		// Not this session's lock yet.
+		$this->wopiLockMapper->method('refresh')->willReturn('');
+		$this->wopiLockMapper->method('lock')->willReturn(null);
+		$this->wopiLockMapper->method('expire')->willReturn(null);
+		$this->lockManager->expects($this->never())->method('lock');
+		$this->lockManager->expects($this->never())->method('unlock');
+
+		$this->assertSame(Http::STATUS_OK, $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82)->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82)->getStatus());
+	}
+
 	// --- UNLOCK ---
 
 	public function testUnlockOkReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'lock-1')->willReturn(null);
+		$this->wopiLockMapper->expects($this->once())->method('expire')->with(82, 'lock-1')->willReturn(null);
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1']);
 		$response = $controller->executeOperation(82);
@@ -1370,7 +1611,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockWrongIdReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('unlock')->with(82, 'lock-2')->willReturn('lock-1');
+		$this->wopiLockMapper->method('expire')->with(82, 'lock-2')->willReturn('lock-1');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-2']);
 		$response = $controller->executeOperation(82);
@@ -1381,7 +1622,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnlockWithNoExistingLockReturns409(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('unlock')->willReturn('');
+		$this->wopiLockMapper->method('expire')->willReturn('');
 
 		$controller = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1']);
 		$response = $controller->executeOperation(82);
@@ -1725,6 +1966,40 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
+	private function filesLock(): FilesLockMirror {
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger);
+	}
+
+	/** files_lock is enabled, and the token's file is the one it finds by id. */
+	private function withFilesLock(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$this->rootFolder->method('getFirstNodeById')->willReturnCallback(fn (int $id): ?File => $id === 82 ? $this->userFolderNodes[0] : null);
+	}
+
+	/** The session's lock row, still live. */
+	private function liveLock(): WopiLock {
+		$lock = new WopiLock();
+		$lock->setFileid(82);
+		$lock->setLockId('lock-1');
+		$lock->setExpiry(time() + 600);
+		return $lock;
+	}
+
+	/** A Files lock a user took on the file. */
+	private function userLock(string $uid): ILock {
+		$lock = $this->createMock(ILock::class);
+		$lock->method('getType')->willReturn(ILock::TYPE_USER);
+		$lock->method('getOwner')->willReturn($uid);
+		return $lock;
+	}
+
+	/** @return callable(LockContext): bool */
+	private function officeLockOnTheFile(): callable {
+		return fn (LockContext $context): bool => $context->getType() === ILock::TYPE_APP
+			&& $context->getOwner() === 'office'
+			&& $context->getNode() === $this->userFolderNodes[0];
+	}
+
 	private function fileLocation(): WopiFileLocation {
 		$rootFolder = $this->createMock(IRootFolder::class);
 		$rootFolder->method('getUserFolder')->willReturn($this->createMock(Folder::class));

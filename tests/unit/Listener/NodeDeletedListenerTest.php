@@ -12,23 +12,33 @@ namespace OCA\Office\Tests\Unit\Listener;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Listener\NodeDeletedListener;
+use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\SessionFilesInFolder;
+use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCP\EventDispatcher\Event;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
+use OCP\Files\File;
 use OCP\Files\FileInfo;
+use OCP\Files\IRootFolder;
+use OCP\Files\Lock\ILockManager;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
+use OCP\PreConditionNotMetException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class NodeDeletedListenerTest extends TestCase {
+	use FilesLockTable;
+
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiLockMapper&MockObject $wopiLockMapper;
 	private SessionFilesInFolder&MockObject $sessionFilesInFolder;
 	private LoggerInterface&MockObject $logger;
 	private NodeDeletedListener $listener;
+	private ILockManager&MockObject $lockManager;
+	private IRootFolder&MockObject $rootFolder;
 	/** @var list<array{string, int[]}> */
 	private array $deleted = [];
 
@@ -43,7 +53,9 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->wopiLockMapper->method('deleteByFileIds')->willReturnCallback(function (array $ids): void {
 			$this->deleted[] = ['locks', $ids];
 		});
-		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, $this->logger);
+		$this->lockManager = $this->createMock(ILockManager::class);
+		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger), $this->logger);
 	}
 
 	private function node(int $id, string $type = FileInfo::TYPE_FILE): Node&MockObject {
@@ -51,6 +63,79 @@ final class NodeDeletedListenerTest extends TestCase {
 		$node->method('getId')->willReturn($id);
 		$node->method('getType')->willReturn($type);
 		return $node;
+	}
+
+	public function testOnlyDeletedFilesWithALockAreReleasedInFilesAndNeverRetaken(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$this->sessionFilesInFolder->method('find')->willReturn([11, 12]);
+		$this->wopiLockMapper->method('lockedAmong')->with([10, 11, 12])->willReturn([12]);
+		$file = $this->createMock(File::class);
+		$file->method('getId')->willReturn(12);
+		$this->rootFolder->expects($this->once())->method('getFirstNodeById')->with(12)->willReturn($file);
+		$this->modelFilesLocks($this->lockManager);
+		$this->wopiLockMapper->expects($this->never())->method('findByFileId');
+		$this->lockManager->expects($this->never())->method('lock');
+		$folder = $this->node(10, FileInfo::TYPE_FOLDER);
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($folder));
+		$this->listener->handle(new NodeDeletedEvent($folder));
+	}
+
+	public function testALockThatCanNotBeReleasedKeepsItsRowExpiredForTheJob(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$this->lockManager->method('getLocks')->willReturn([$this->filesLockOfThisApp()]);
+		$this->sessionFilesInFolder->method('find')->willReturn([11, 12]);
+		$this->wopiLockMapper->method('lockedAmong')->willReturn([11, 12]);
+		$this->rootFolder->method('getFirstNodeById')->willReturn($this->createMock(File::class));
+		$events = [];
+		$this->wopiLockMapper->method('expireByFileIds')->willReturnCallback(function (array $ids) use (&$events): void {
+			$events[] = ['expire', $ids];
+		});
+		// File 11's release fails; file 12's succeeds, and then it has no lock left.
+		$unlocks = 0;
+		$this->lockManager->method('unlock')->willReturnCallback(function () use (&$events, &$unlocks): void {
+			$events[] = ['unlock'];
+			match (++$unlocks) {
+				1 => throw new \RuntimeException('database gone'),
+				2 => null,
+				default => throw new PreConditionNotMetException('no lock left'),
+			};
+		});
+		$folder = $this->node(10, FileInfo::TYPE_FOLDER);
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($folder));
+		$this->listener->handle(new NodeDeletedEvent($folder));
+
+		$this->assertSame(['expire', [11, 12]], $events[0], 'expired before any release');
+		$this->assertSame([['tokens', [10, 11, 12]], ['locks', [10, 12]]], $this->deleted);
+	}
+
+	public function testEveryDeletedFileIsReleasedWhenItsLocksCanNotBeFound(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$this->sessionFilesInFolder->method('find')->willReturn([11]);
+		$this->wopiLockMapper->method('lockedAmong')->willThrowException(new \RuntimeException('database gone'));
+		$this->modelFilesLocks($this->lockManager);
+		$looked = [];
+		$this->rootFolder->method('getFirstNodeById')->willReturnCallback(function (int $id) use (&$looked): null {
+			$looked[] = $id;
+			return null;
+		});
+		$folder = $this->node(10, FileInfo::TYPE_FOLDER);
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($folder));
+		$this->listener->handle(new NodeDeletedEvent($folder));
+
+		$this->assertSame([10, 11], $looked);
+	}
+
+	public function testADeleteWithoutLocksLooksNothingUpInFiles(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$this->wopiLockMapper->method('lockedAmong')->willReturn([]);
+		$this->rootFolder->expects($this->never())->method('getFirstNodeById');
+		$file = $this->node(10);
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($file));
+		$this->listener->handle(new NodeDeletedEvent($file));
 	}
 
 	public function testADeletedFileLosesItsTokensAndLock(): void {
@@ -107,7 +192,7 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		// An \Error, not an \Exception: the delete has happened and nothing may fail it now.
 		$this->wopiMapper->method('deleteByFileIds')->willThrowException(new \TypeError('bad row'));
-		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, $this->logger);
+		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger), $this->logger);
 		$this->logger->expects($this->once())->method('error')
 			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['rows'] === 'tokens' && $context['fileId'] === 42 && $context['exception'] instanceof \TypeError));
 

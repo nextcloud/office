@@ -1,0 +1,147 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * A WOPI lock shows in Files as files_lock's app lock owned by office: other writers get 423 while
+ * a session holds it. Needs files_lock enabled.
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OCA\Office\BackgroundJob\ReleaseExpiredLocksJob;
+use OCP\App\Events\AppDisableEvent;
+use OCP\App\IAppManager;
+use OCP\BackgroundJob\IJobList;
+use OCP\EventDispatcher\IEventDispatcher;
+use OCP\IDBConnection;
+use OCP\Server;
+
+final class FilesLockMirrorTest extends ScenarioTestCase {
+	protected function setUp(): void {
+		parent::setUp();
+		$this->assertTrue(Server::get(IAppManager::class)->isEnabledForAnyone('files_lock'), 'files_lock is enabled');
+	}
+
+	public function testAWopiLockKeepsOtherWritersOutUntilUnlock(): void {
+		$editor = $this->openAsRecipient('mirror-unlock.odt');
+
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$this->assertStatus(423, $this->ownerWrites('mirror-unlock.odt'), 'owner writes over WebDAV while the session holds the lock');
+		$this->assertStatus(200, $editor->putFile('saved by the editor', lockFirst: false), 'PutFile under the lock');
+		$this->assertStatus(200, $editor->unlock(), 'UNLOCK');
+		$this->assertStatus(204, $this->ownerWrites('mirror-unlock.odt'), 'owner writes over WebDAV after UNLOCK');
+	}
+
+	public function testALockInFilesByAnotherUserRefusesTheWopiLock(): void {
+		$editor = $this->openAsRecipient('mirror-taken.odt');
+		$fileId = $this->davFileId($this->u1, '/mirror-taken.odt');
+		$this->ocsLock($this->u1, (int)$fileId);
+
+		$locked = $editor->lock();
+
+		$this->assertStatus(409, $locked, 'LOCK while the owner holds a Files lock');
+		$this->assertSame('', $locked->getHeaderLine('X-WOPI-Lock'));
+		$this->assertSame('', $editor->getLock()->getHeaderLine('X-WOPI-Lock'), 'no WOPI lock is left behind');
+	}
+
+	public function testTheEditorsOwnLockInFilesKeepsThemEditing(): void {
+		$editor = $this->openAsRecipient('mirror-own.odt');
+		$this->ocsLock($this->u2, (int)$editor->fileId());
+
+		$this->assertCheckFileInfo($editor, ['UserCanWrite' => '1']);
+		$this->assertStatus(200, $editor->lock(), 'LOCK while the editor holds a Files lock of their own');
+		$this->assertStatus(200, $editor->putFile('saved under my own lock', lockFirst: false), 'PutFile');
+		$this->assertStatus(200, $editor->unlock(), 'UNLOCK');
+		$this->assertStatus(423, $this->ownerWrites('mirror-own.odt'), 'the editor\'s own Files lock is still there');
+	}
+
+	public function testAnExpiredWopiLockIsReleasedInFiles(): void {
+		$editor = $this->openAsRecipient('mirror-expired.odt');
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$this->assertStatus(423, $this->ownerWrites('mirror-expired.odt'), 'owner writes while the lock is live');
+		$this->expireWopiLock((int)$editor->fileId());
+
+		$job = Server::get(ReleaseExpiredLocksJob::class);
+		$job->start(Server::get(IJobList::class));
+
+		$this->assertStatus(204, $this->ownerWrites('mirror-expired.odt'), 'owner writes once the job has run');
+	}
+
+	public function testDisablingOfficeReleasesItsLocksInFiles(): void {
+		$editor = $this->openAsRecipient('mirror-disable.odt');
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$this->assertStatus(423, $this->ownerWrites('mirror-disable.odt'), 'owner writes while office is enabled');
+
+		// The event core dispatches when an app is disabled; disabling office itself would stop the suite.
+		Server::get(IEventDispatcher::class)->dispatchTyped(new AppDisableEvent('office'));
+
+		$this->assertStatus(204, $this->ownerWrites('mirror-disable.odt'), 'owner writes once office is disabled');
+		$this->assertNotSame('', $editor->getLock()->getHeaderLine('X-WOPI-Lock'), 'office keeps its own lock row');
+	}
+
+	public function testTheOpenDocumentItselfCanNotBeDeleted(): void {
+		$editor = $this->openAsRecipient('mirror-delete.odt');
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+
+		$deleted = static::$http->delete('/remote.php/dav/files/' . $this->u1 . '/mirror-delete.odt', ['auth' => [$this->u1, self::PASSWORD]]);
+
+		$this->assertStatus(423, $deleted, 'owner deletes the document while it is open');
+	}
+
+	public function testDeletingTheFolderOfAnOpenDocumentLeavesNoLockInFiles(): void {
+		$this->newFolder($this->u1, '/mirror-folder');
+		$file = $this->upload($this->u1, 'template.odt', '/mirror-folder/doc.odt');
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$this->assertSame(1, $this->filesLocks($file->getId()), 'locked in Files while open');
+
+		$deleted = static::$http->delete('/remote.php/dav/files/' . $this->u1 . '/mirror-folder', ['auth' => [$this->u1, self::PASSWORD]]);
+
+		$this->assertStatus(204, $deleted, 'owner deletes the folder');
+		$this->assertSame(0, $this->filesLocks($file->getId()), 'no lock in Files on the deleted document');
+	}
+
+	private function filesLocks(int $fileId): int {
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->select($qb->func()->count('*'))
+			->from('files_lock')
+			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId)));
+		return (int)$qb->executeQuery()->fetchOne();
+	}
+
+	/** u1's file, shared with u2 under another name, and opened by u2 for editing. */
+	private function openAsRecipient(string $name): WopiSession {
+		$file = $this->upload($this->u1, 'template.odt', '/' . $name);
+		$this->share($this->u1, ['path' => '/' . $name, 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
+		$moved = static::$http->request('MOVE', '/remote.php/dav/files/' . $this->u2 . '/' . $name, [
+			'auth' => [$this->u2, self::PASSWORD],
+			'headers' => ['Destination' => self::baseUrl() . '/remote.php/dav/files/' . $this->u2 . '/from-u1-' . $name],
+		]);
+		$this->assertStatus(201, $moved, 'recipient renames the share');
+		return $this->open($this->u2, $file, EditorProfile::euroOffice());
+	}
+
+	private function ownerWrites(string $name): \Psr\Http\Message\ResponseInterface {
+		return static::$http->put('/remote.php/dav/files/' . $this->u1 . '/' . $name, ['auth' => [$this->u1, self::PASSWORD], 'body' => 'written by the owner']);
+	}
+
+	private function ocsLock(string $uid, int $fileId): void {
+		$response = static::$http->request('PUT', '/ocs/v2.php/apps/files_lock/lock/' . $fileId, [
+			'auth' => [$uid, self::PASSWORD],
+			'headers' => ['OCS-APIRequest' => 'true', 'Accept' => 'application/json'],
+		]);
+		$this->assertStatus(200, $response, 'Files lock by ' . $uid);
+	}
+
+	private function expireWopiLock(int $fileId): void {
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->update('office_wopi_locks')
+			->set('expiry', $qb->createNamedParameter(time() - 60))
+			->where($qb->expr()->eq('fileid', $qb->createNamedParameter($fileId)))
+			->executeStatement();
+	}
+}

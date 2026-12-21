@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace OCA\Office\BackgroundJob;
 
-use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
@@ -23,7 +22,6 @@ final class CleanupJob extends TimedJob {
 	public function __construct(
 		ITimeFactory $time,
 		private WopiMapper $wopiMapper,
-		private WopiLockMapper $wopiLockMapper,
 		private int $batchSize = self::BATCH_SIZE,
 		private int $timeBudget = self::TIME_BUDGET,
 	) {
@@ -37,12 +35,7 @@ final class CleanupJob extends TimedJob {
 	protected function run(mixed $argument): void {
 		$deadline = $this->time->getTime() + $this->timeBudget;
 
-		// Locks first: there are at most as many as files being edited, so they can't starve tokens.
-		$this->deleteUntilDone(
-			fn (int $limit): array => $this->wopiLockMapper->getExpiredLockIds($limit),
-			fn (array $ids) => $this->wopiLockMapper->deleteExpiredByIds($ids),
-			$deadline,
-		);
+		// Expired locks are removed by ReleaseExpiredLocksJob, which also releases them in Files.
 		$this->deleteUntilDone(
 			fn (int $limit): array => $this->wopiMapper->getExpiredTokenIds($limit),
 			fn (array $ids) => $this->wopiMapper->deleteByIds($ids),

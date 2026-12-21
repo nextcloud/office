@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace OCA\Office\Controller;
 
-use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\FreeNameNotAllowedException;
@@ -19,6 +18,7 @@ use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\FreeName;
 use OCA\Office\Service\LogThrottle;
@@ -76,6 +76,7 @@ class WopiController extends Controller {
 		private RelativeFileCreator $relativeFiles,
 		private EncryptionKeyLoader $encryptionKeyLoader,
 		private FolderLock $folderLock,
+		private FilesLockMirror $filesLock,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -100,9 +101,10 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
 	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export, WopiRight::WriteRelative])]
 	public function checkFileInfo(): JSONResponse {
-		// Every right-shaped key comes from the rights the endpoints check. A Files lock held by
-		// another user or another app is the one thing on top: it takes UserCanWrite away, so the
-		// editor opens read-only rather than failing every save on that lock.
+		// Every right-shaped key comes from the rights the endpoints check. A Files lock that stops
+		// the editor's saves (another user's, or another app's) is the one thing on top: it takes
+		// UserCanWrite away, by the same rule as LOCK (FilesLockMirror::stopsSaves), so the editor
+		// opens read-only rather than failing every save on that lock.
 		$context = $this->context();
 		$rights = $context->rights;
 		$wopi = $context->token;
@@ -119,13 +121,7 @@ class WopiController extends Controller {
 		try {
 			$locks = $this->lockManager->getLocks($wopi->getFileid());
 			foreach ($locks as $lock) {
-				$heldElsewhere = match ($lock->getType()) {
-					\OCP\Files\Lock\ILock::TYPE_USER => $lock->getOwner() !== $wopi->getEditorUid(),
-					// A legacy app's lock, for one: its saves still hold it.
-					\OCP\Files\Lock\ILock::TYPE_APP => $lock->getOwner() !== Application::APP_ID,
-					default => false,
-				};
-				if ($heldElsewhere) {
+				if (FilesLockMirror::stopsSaves($lock, $wopi->getEditorUid())) {
 					$canWrite = false;
 					break;
 				}
@@ -493,9 +489,9 @@ class WopiController extends Controller {
 
 		// No default arm: the gate answers unsupported overrides, and every WopiOverride case is handled here.
 		return match ($override) {
-			WopiOverride::Lock => $this->handleLock($fileId, $lockId),
+			WopiOverride::Lock => $this->handleLock($fileId, $context->file, $lockId),
 			WopiOverride::Unlock => $this->handleUnlock($fileId, $lockId),
-			WopiOverride::RefreshLock => $this->handleRefreshLock($fileId, $lockId),
+			WopiOverride::RefreshLock => $this->handleRefreshLock($fileId, $context->file, $lockId),
 			WopiOverride::GetLock => $this->handleGetLock($fileId),
 			WopiOverride::RenameFile => $this->handleRenameFile($fileId, $context->file),
 			WopiOverride::PutRelative => $this->handlePutRelative($fileId, $context->file),
@@ -561,7 +557,11 @@ class WopiController extends Controller {
 		}
 	}
 
-	private function handleLock(int $fileId, string $lockId): Http\Response {
+	/**
+	 * A granted lock also locks the file in Files (FilesLockMirror). A file another user or app
+	 * has locked there is refused: its saves would fail on that lock.
+	 */
+	private function handleLock(int $fileId, File $file, string $lockId): Http\Response {
 		if ($lockId === '') {
 			return new JSONResponse(['error' => 'X-WOPI-Lock is required'], Http::STATUS_BAD_REQUEST);
 		}
@@ -570,11 +570,29 @@ class WopiController extends Controller {
 		if ($oldLockId !== '') {
 			// UnlockAndRelock
 			$holder = $this->wopiLockMapper->relock($fileId, $oldLockId, $lockId);
-			return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'Lock mismatch on UnlockAndRelock');
+			if ($holder !== null) {
+				return $this->lockConflict($holder, 'Lock mismatch on UnlockAndRelock');
+			}
+			$this->holdInFiles($file);
+			return $this->lockOkResponse();
 		}
 
+		// An editor that refreshes its lock with LOCK (Collabora does) already holds it: kept as on
+		// REFRESH_LOCK, as refusing it now would drop a session that is editing. One statement both
+		// checks and extends it, so an UNLOCK can't come in between.
+		if ($this->wopiLockMapper->refresh($fileId, $lockId) === null) {
+			$this->holdInFiles($file);
+			return $this->lockOkResponse();
+		}
 		$holder = $this->wopiLockMapper->lock($fileId, $lockId);
-		return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'File is locked by another client');
+		if ($holder !== null) {
+			return $this->lockConflict($holder, 'File is locked by another client');
+		}
+		if (!$this->filesLock->hold($file, $this->context()->token->getEditorUid())) {
+			$this->wopiLockMapper->unlock($fileId, $lockId);
+			return $this->lockConflict('', 'File is locked in Files by another user or app');
+		}
+		return $this->lockOkResponse();
 	}
 
 	private function handleUnlock(int $fileId, string $lockId): Http\Response {
@@ -582,17 +600,46 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-Lock is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$holder = $this->wopiLockMapper->unlock($fileId, $lockId);
-		return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'Lock mismatch');
+		// Expired rather than deleted, until the lock is released in Files: a release that fails is
+		// retried by ReleaseExpiredLocksJob, as the row is still there.
+		$holder = $this->wopiLockMapper->expire($fileId, $lockId);
+		if ($holder !== null) {
+			return $this->lockConflict($holder, 'Lock mismatch');
+		}
+		if ($this->filesLock->release($fileId)) {
+			try {
+				$this->wopiLockMapper->deleteExpiredByFileId($fileId);
+			} catch (\Throwable $e) {
+				// The lock has ended either way, and ReleaseExpiredLocksJob removes the row.
+				$this->logger->warning('Could not remove the ended lock on file {fileId}', ['fileId' => $fileId, 'exception' => $e]);
+			}
+		}
+		return $this->lockOkResponse();
 	}
 
-	private function handleRefreshLock(int $fileId, string $lockId): Http\Response {
+	private function handleRefreshLock(int $fileId, File $file, string $lockId): Http\Response {
 		if ($lockId === '') {
 			return new JSONResponse(['error' => 'X-WOPI-Lock is required'], Http::STATUS_BAD_REQUEST);
 		}
 
 		$holder = $this->wopiLockMapper->refresh($fileId, $lockId);
-		return $holder === null ? $this->lockOkResponse() : $this->lockConflict($holder, 'Lock mismatch on RefreshLock');
+		if ($holder !== null) {
+			return $this->lockConflict($holder, 'Lock mismatch on RefreshLock');
+		}
+		// Also takes the lock in Files if it went missing, such as when files_lock was enabled mid-session.
+		$this->holdInFiles($file);
+		return $this->lockOkResponse();
+	}
+
+	/**
+	 * For a session that keeps its lock. Should another user or app have locked the file in Files
+	 * meanwhile, the session keeps it all the same: its saves fail on that lock, which is how the
+	 * editor learns of it.
+	 */
+	private function holdInFiles(File $file): void {
+		if (!$this->filesLock->hold($file, $this->context()->token->getEditorUid())) {
+			$this->logger->warning('File {fileId} is locked in Files by another user or app while an editing session holds its WOPI lock', ['fileId' => $file->getId()]);
+		}
 	}
 
 	private function handleGetLock(int $fileId): Http\Response {
