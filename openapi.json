@@ -20,6 +20,54 @@
             }
         },
         "schemas": {
+            "Capabilities": {
+                "anyOf": [
+                    {
+                        "type": "object"
+                    },
+                    {
+                        "type": "object",
+                        "required": [
+                            "office"
+                        ],
+                        "properties": {
+                            "office": {
+                                "type": "object",
+                                "required": [
+                                    "version",
+                                    "mimetypes",
+                                    "mimetypesNoDefaultOpen",
+                                    "direct_editing",
+                                    "templates"
+                                ],
+                                "properties": {
+                                    "version": {
+                                        "type": "string"
+                                    },
+                                    "mimetypes": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "mimetypesNoDefaultOpen": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "direct_editing": {
+                                        "type": "boolean"
+                                    },
+                                    "templates": {
+                                        "type": "boolean"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
             "OCSMeta": {
                 "type": "object",
                 "required": [

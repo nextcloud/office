@@ -60,6 +60,13 @@ final class NewDocumentTypes {
 	}
 
 	/**
+	 * Whether editableCreators() would offer anything, without reading the icons.
+	 */
+	public function offersAny(): bool {
+		return array_intersect(array_keys(self::TYPES), $this->discoveryService->getEditableExtensions()) !== [];
+	}
+
+	/**
 	 * A creator for each kind whose extension the editor's discovery has an edit action
 	 * for; none while no editor is configured or discovery can't be read.
 	 *
