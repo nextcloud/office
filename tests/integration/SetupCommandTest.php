@@ -15,9 +15,12 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SetupCommand;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorSettingsWriter;
+use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 
 final class SetupCommandTest extends IntegrationTestCase {
@@ -60,6 +63,13 @@ final class SetupCommandTest extends IntegrationTestCase {
 	private function severities(): array {
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		return array_column($report['checks'], 'severity', 'id');
+	}
+
+	/** A command that must log $message once: the report sends the admin to the log for it. */
+	private function expectLoggedError(string $message): void {
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->once())->method('error')->with($message, $this->arrayHasKey('exception'));
+		$this->tester = new CommandTester(new SetupCommand($this->appConfig, Server::get(EditorSettingsWriter::class), Server::get(OfficeSetupChecks::class), $logger));
 	}
 
 	private function setting(string $key): string {
@@ -147,6 +157,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	 * exits 2, not 1, which scripts read as saved with a warning.
 	 */
 	public function testAFailedSaveIsReportedAndExitsTwo(): void {
+		$this->expectLoggedError('occ office:setup could not save the editor settings');
 		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
 		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
 
@@ -159,6 +170,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 	/** A plain rerun reads every stored setting, so a stored one of another type fails there. */
 	public function testAStoredSettingOfAnotherTypeIsReportedOnAPlainRerun(): void {
+		$this->expectLoggedError('occ office:setup could not read the stored editor settings');
 		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
 		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
 
@@ -175,6 +187,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	 * were saved: they are in force, and the old editor's discovery may be gone.
 	 */
 	public function testAFailureAfterSavingSaysTheSettingsWereSaved(): void {
+		$this->expectLoggedError('occ office:setup saved the editor settings, then failed');
 		$this->appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
 		$this->appConfig->setValueInt(Application::APP_ID, 'supported_mimes', 1);
 		try {
