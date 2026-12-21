@@ -15,6 +15,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCP\IAppConfig;
 use OCP\SetupCheck\SetupResult;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
@@ -49,6 +50,7 @@ final class SetupCommand extends Command {
 		private IAppConfig $appConfig,
 		private EditorSettingsWriter $settingsWriter,
 		private DiscoveryService $discoveryService,
+		private LoggerInterface $logger,
 	) {
 		parent::__construct();
 	}
@@ -104,6 +106,12 @@ final class SetupCommand extends Command {
 			);
 		} catch (InvalidEditorSettingException $e) {
 			$this->write($format, $output, ['saved' => false, 'error' => $e->getMessage() . '. Nothing was saved.']);
+			return self::EXIT_ERROR;
+		} catch (\Throwable $e) {
+			// Exit 2, not the 1 Symfony gives an uncaught exception, which scripts read as saved
+			// with a warning; a failure part-way can have saved the settings before it.
+			$this->logger->error('occ office:setup could not save the editor settings', ['exception' => $e]);
+			$this->write($format, $output, ['saved' => false, 'error' => 'Saving the settings failed: ' . $e->getMessage() . '. Some may have been saved; the Nextcloud log has the details.']);
 			return self::EXIT_ERROR;
 		}
 

@@ -131,6 +131,21 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertSame(0, $this->runSetup(['--allowlist' => '192.0.2.10']), $this->tester->getDisplay());
 	}
 
+	/**
+	 * Anything else that stops the save, here a setting stored with another type, is reported and
+	 * exits 2, not 1, which scripts read as saved with a warning.
+	 */
+	public function testAFailedSaveIsReportedAndExitsTwo(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
+		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
+
+		$this->assertSame(2, $this->runSetup(['--public-wopi-url' => 'https://office.example.com', '--output' => 'json']), $this->tester->getDisplay());
+
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertFalse($report['saved']);
+		$this->assertStringContainsString('Saving the settings failed', $report['error']);
+	}
+
 	public function testAnOptionNotGivenKeepsItsSetting(): void {
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', 'http://nextcloud.internal');
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', 'https://office.example.com');
