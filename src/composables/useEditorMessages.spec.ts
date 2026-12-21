@@ -149,7 +149,7 @@ describe('useEditorMessages', () => {
 			expect(sent().map(([id]) => id)).toEqual(['Host_PostmessageReady', 'Get_User_State'])
 		})
 
-		it('sends it again when a reloaded editor reports its document loaded again', () => {
+		it('sends it again each time the editor reports its document loaded', () => {
 			const { scope, receive, sent } = setup()
 			stop = () => scope.stop()
 

@@ -67,8 +67,10 @@ export function useEditorMessages(options: UseEditorMessagesOptions) {
 	})
 
 	/**
-	 * Sends a message to the editor; before the handshake it is dropped, as
-	 * Collabora would ignore it.
+	 * Sends a message to the editor; before the first handshake it is dropped,
+	 * as Collabora would ignore it. The gate isn't closed again if the frame
+	 * reloads, so a message sent between the reload and the next
+	 * Document_Loaded reaches an editor that isn't ready.
 	 *
 	 * @param id the message's `MessageId`
 	 * @param values the message's `Values`
