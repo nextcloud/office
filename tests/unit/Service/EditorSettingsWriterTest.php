@@ -146,6 +146,18 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->assertSame([], $this->fetches);
 	}
 
+	/** The public URL goes through the same checks as the others. */
+	public function testAPublicUrlThatIsNotUtf8SavesNothing(): void {
+		try {
+			$this->writer()->save('https://new-eo.example.com', "https://office.example.com/\xff", '', false);
+			$this->fail('expected the public URL to be refused');
+		} catch (InvalidEditorSettingException $e) {
+			$this->assertStringContainsString('public_wopi_url is not valid UTF-8', $e->getMessage());
+		}
+
+		$this->assertSame(self::STORED, $this->config);
+	}
+
 	public function testReportsAnEditorThatDoesNotAnswerAfterSaving(): void {
 		$this->assertFalse($this->writer(editorAnswers: false)->save('https://new-eo.example.com', '', '', false, '10.0.0.2'));
 
