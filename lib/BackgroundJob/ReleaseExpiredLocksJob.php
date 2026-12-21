@@ -9,10 +9,12 @@ declare(strict_types=1);
 
 namespace OCA\Office\BackgroundJob;
 
+use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\FilesLockMirror;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
+use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -21,13 +23,18 @@ use Psr\Log\LoggerInterface;
  */
 final class ReleaseExpiredLocksJob extends TimedJob {
 	private const int BATCH_SIZE = 100;
-	/** How long after a lock expired the job keeps trying to release it in Files. */
-	private const int GIVE_UP_AFTER = 24 * 60 * 60;
+	/** A lock not released this long after it expired is stuck: retried once a day, not every run. */
+	private const int STUCK_AFTER = 24 * 60 * 60;
+	/** When stuck locks were last retried. */
+	private const string STUCK_RETRIED_AT_CONFIG = 'stuck_locks_retried_at';
+	/** File IDs named in the stuck-lock error; the rest are counted. */
+	private const int LOGGED_FILES = 100;
 
 	public function __construct(
 		ITimeFactory $time,
 		private WopiLockMapper $locks,
 		private FilesLockMirror $filesLock,
+		private IAppConfig $appConfig,
 		private LoggerInterface $logger,
 		private int $batchSize = self::BATCH_SIZE,
 	) {
@@ -37,38 +44,58 @@ final class ReleaseExpiredLocksJob extends TimedJob {
 
 	#[\Override]
 	protected function run(mixed $argument): void {
-		// A row is removed only once its Files lock is released; one that couldn't be is kept for
-		// the next run. Paging by row ID gets past those. There are at most as many expired locks
-		// as files being edited, so each run takes them all.
+		$now = $this->time->getTime();
+		$stuckBefore = $now - self::STUCK_AFTER;
+		$this->releaseExpired(expiredBefore: null, expiredSince: $stuckBefore);
+
+		// A lock stuck that long has failed every release since (its storage gone, say). Its row
+		// stays, so that it is released once the cause clears, but it is retried only once a day.
+		$lastRetry = $this->appConfig->getValueInt(Application::APP_ID, self::STUCK_RETRIED_AT_CONFIG, lazy: true);
+		if ($lastRetry > $stuckBefore && $lastRetry <= $now) {
+			return;
+		}
+		// A last retry ahead of the clock (the clock went back) counts as now's.
+		$reportedBefore = min($lastRetry, $now) - self::STUCK_AFTER;
+
+		// Stuck before the last retry: already reported.
+		$this->releaseExpired(expiredBefore: $reportedBefore, expiredSince: null);
+		// Stuck since: reported once, here.
+		$newlyStuck = $this->releaseExpired(expiredBefore: $stuckBefore, expiredSince: $reportedBefore);
+		if ($newlyStuck !== []) {
+			$this->logger->error('Could not release the Files lock on {count} files for a day, among them {fileIds}; retrying once a day. To remove one by hand: occ files:lock --unlock <file_id>', [
+				// As text: the server puts a context value into the message as it is.
+				'fileIds' => implode(', ', array_slice($newlyStuck, 0, self::LOGGED_FILES)),
+				'count' => count($newlyStuck),
+			]);
+		}
+		// Only once both passes are done: a run that fails part way is run again, not skipped.
+		$this->appConfig->setValueInt(Application::APP_ID, self::STUCK_RETRIED_AT_CONFIG, $now, lazy: true);
+	}
+
+	/**
+	 * Releases the expired locks in the given window, then removes their rows. A row is removed
+	 * only once its Files lock is released; one that couldn't be is kept for the next try. Paging
+	 * by row ID gets past those. There are at most as many expired locks as files being edited, so
+	 * each call takes them all.
+	 *
+	 * @return list<int> the files whose lock could not be released
+	 */
+	private function releaseExpired(?int $expiredBefore, ?int $expiredSince): array {
+		$unreleased = [];
 		$after = 0;
 		do {
-			$expired = $this->locks->getExpiredLocks($after, $this->batchSize);
+			$expired = $this->locks->getExpiredLocks($after, $this->batchSize, $expiredBefore, $expiredSince);
 			$released = [];
 			foreach ($expired as $id => $fileId) {
 				if ($this->filesLock->release($fileId)) {
 					$released[] = $id;
+				} else {
+					$unreleased[] = $fileId;
 				}
 				$after = $id;
 			}
 			$this->locks->deleteExpiredByIds($released);
 		} while (count($expired) === $this->batchSize);
-
-		$this->giveUpOnLongExpiredLocks();
-	}
-
-	/**
-	 * What is still there a day after it expired has failed every release since (its storage
-	 * gone, say): stop retrying, and say which files may stay locked in Files.
-	 */
-	private function giveUpOnLongExpiredLocks(): void {
-		$before = $this->time->getTime() - self::GIVE_UP_AFTER;
-		do {
-			$stale = $this->locks->getExpiredLocks(0, $this->batchSize, $before);
-			if ($stale === []) {
-				return;
-			}
-			$this->logger->error('Gave up releasing the Files lock on files {fileIds}: it may need removing in Files.', ['fileIds' => array_values($stale)]);
-			$this->locks->deleteExpiredByIds(array_keys($stale));
-		} while (count($stale) === $this->batchSize);
+		return $unreleased;
 	}
 }

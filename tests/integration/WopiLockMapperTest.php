@@ -192,6 +192,13 @@ final class WopiLockMapperTest extends TestCase {
 		$this->assertNotContains(self::FILE_ID, $this->locks->getExpiredLocks(expiredBefore: time() - 200));
 	}
 
+	public function testExpiredLocksCanBeLimitedToThoseExpiredSinceATime(): void {
+		$this->setRow('a', time() - 100);
+
+		$this->assertContains(self::FILE_ID, $this->locks->getExpiredLocks(expiredSince: time() - 200));
+		$this->assertNotContains(self::FILE_ID, $this->locks->getExpiredLocks(expiredSince: time() - 50));
+	}
+
 	private function setRow(string $lockId, int $expiry): void {
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->insert('office_wopi_locks')

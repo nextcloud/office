@@ -194,9 +194,10 @@ class WopiLockMapper extends QBMapper {
 	 * Expired lock rows, for the job that removes them, a page at a time in row ID order.
 	 *
 	 * @param int|null $expiredBefore only rows that expired before this time; null for now
+	 * @param int|null $expiredSince only rows that expired at or after this time
 	 * @return array<int, int> file IDs by row ID, for rows after $afterId
 	 */
-	public function getExpiredLocks(int $afterId = 0, int $limit = 500, ?int $expiredBefore = null): array {
+	public function getExpiredLocks(int $afterId = 0, int $limit = 500, ?int $expiredBefore = null, ?int $expiredSince = null): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('id', 'fileid')
 			->from('office_wopi_locks')
@@ -204,6 +205,9 @@ class WopiLockMapper extends QBMapper {
 			->andWhere($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
 			->orderBy('id')
 			->setMaxResults($limit);
+		if ($expiredSince !== null) {
+			$qb->andWhere($qb->expr()->gte('expiry', $qb->createNamedParameter($expiredSince, IQueryBuilder::PARAM_INT)));
+		}
 
 		return $this->fileIdsById($qb);
 	}

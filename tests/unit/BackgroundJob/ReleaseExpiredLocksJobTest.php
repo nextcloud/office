@@ -19,6 +19,7 @@ use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
+use OCP\IAppConfig;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -26,29 +27,74 @@ use Psr\Log\LoggerInterface;
 final class ReleaseExpiredLocksJobTest extends TestCase {
 	use FilesLockTable;
 
+	private const int DAY = 86400;
+
 	private WopiLockMapper&MockObject $locks;
 	private ILockManager&MockObject $lockManager;
-	private const int NOW = 1_800_000_000;
-
 	private LoggerInterface&MockObject $logger;
+	/** The job's clock; starts at the real one, which WopiLock::isExpired() reads. */
+	private int $now;
+	/** @var array<int, array{int, int}> lock rows by row ID: file ID, expiry */
+	private array $rows = [];
+	/** @var array<string, int> */
+	private array $appConfig = [];
+	/** @var list<int> files whose release fails */
+	private array $failing = [];
 	/** @var list<string> */
 	private array $events = [];
+	private bool $queryFailsOnce = false;
 
 	protected function setUp(): void {
+		$this->now = time();
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->locks = $this->createMock(WopiLockMapper::class);
 		$this->lockManager = $this->createMock(ILockManager::class);
 		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
 		$this->modelFilesLocks($this->lockManager, function (LockContext $context): void {
 			$fileId = $context->getNode()->getId();
+			if (in_array($fileId, $this->failing, true)) {
+				$this->events[] = 'failed ' . $fileId;
+				throw new \RuntimeException('storage not available');
+			}
 			$this->events[] = 'unlock ' . $fileId;
 		});
-		// Deleting no rows is no event: the mapper returns straight away.
+
+		// The lock table, as the mapper's queries see it.
+		$this->locks = $this->createMock(WopiLockMapper::class);
+		$this->locks->method('getExpiredLocks')->willReturnCallback(function (int $after, int $limit, ?int $expiredBefore = null, ?int $expiredSince = null): array {
+			if ($expiredSince !== null && $expiredBefore !== null && $this->queryFailsOnce) {
+				// The daily pass's second query, once.
+				$this->queryFailsOnce = false;
+				throw new \RuntimeException('database gone');
+			}
+			$found = [];
+			foreach ($this->rows as $id => [$fileId, $expiry]) {
+				if ($id > $after && $expiry < ($expiredBefore ?? $this->now) && ($expiredSince === null || $expiry >= $expiredSince)) {
+					$found[$id] = $fileId;
+				}
+			}
+			ksort($found);
+			return array_slice($found, 0, $limit, true);
+		});
 		$this->locks->method('deleteExpiredByIds')->willReturnCallback(function (array $ids): void {
-			if ($ids !== []) {
-				$this->events[] = 'delete ' . implode(',', $ids);
+			if ($ids === []) {
+				return;
+			}
+			$this->events[] = 'delete ' . implode(',', $ids);
+			foreach ($ids as $id) {
+				unset($this->rows[$id]);
 			}
 		});
+		$this->locks->method('findByFileId')->willReturnCallback(function (int $fileId): ?WopiLock {
+			foreach ($this->rows as [$rowFileId, $expiry]) {
+				if ($rowFileId === $fileId) {
+					$lock = new WopiLock();
+					$lock->setExpiry($expiry);
+					return $lock;
+				}
+			}
+			return null;
+		});
+		$this->lockManager->expects($this->never())->method('lock');
 	}
 
 	private function runJob(int $batchSize = 100): void {
@@ -60,17 +106,26 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		});
 		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->createMock(LoggerInterface::class));
 		$time = $this->createMock(ITimeFactory::class);
-		$time->method('getTime')->willReturn(self::NOW);
-		$job = new ReleaseExpiredLocksJob($time, $this->locks, $filesLock, $this->logger, $batchSize);
+		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
+		$appConfig = $this->createMock(IAppConfig::class);
+		// Lazy: only this job reads them, so they needn't load with every request's app config.
+		$appConfig->method('getValueInt')->willReturnCallback(function (string $app, string $key, int $default = 0, bool $lazy = false): int {
+			$this->assertTrue($lazy, $key . ' is read as lazy');
+			return $this->appConfig[$key] ?? $default;
+		});
+		$appConfig->method('setValueInt')->willReturnCallback(function (string $app, string $key, int $value, bool $lazy = false): bool {
+			$this->assertTrue($lazy, $key . ' is written as lazy');
+			$this->appConfig[$key] = $value;
+			return true;
+		});
+		$job = new ReleaseExpiredLocksJob($time, $this->locks, $filesLock, $appConfig, $this->logger, $batchSize);
 		(new \ReflectionMethod($job, 'run'))->invoke($job, null);
+		// Every lock removed in Files is a fresh one for the next run.
+		$this->filesUnlocked = [];
 	}
 
 	public function testReleasesExpiredLocksInFilesThenRemovesThem(): void {
-		$expired = new WopiLock();
-		$expired->setExpiry(time() - 1);
-		$this->locks->method('findByFileId')->willReturn($expired);
-		$this->lockManager->expects($this->never())->method('lock');
-		$this->locks->method('getExpiredLocks')->willReturnCallback(fn (int $after, int $limit, ?int $expiredBefore = null): array => $expiredBefore === null ? [7 => 70, 8 => 80] : []);
+		$this->rows = [7 => [70, $this->now - 10], 8 => [80, $this->now - 10], 9 => [90, $this->now + 600]];
 
 		$this->runJob();
 
@@ -78,56 +133,113 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 	}
 
 	public function testTakesBatchesInRowOrderUntilNoneAreLeft(): void {
-		$pages = [0 => [7 => 70, 8 => 80], 8 => [9 => 90, 10 => 100], 10 => [11 => 110]];
-		$this->locks->expects($this->exactly(4))->method('getExpiredLocks')
-			->willReturnCallback(fn (int $after, int $limit, ?int $expiredBefore = null): array => $expiredBefore === null ? $pages[$after] : []);
+		foreach ([7, 8, 9, 10, 11] as $id) {
+			$this->rows[$id] = [$id * 10, $this->now - 10];
+		}
 
 		$this->runJob(batchSize: 2);
 
 		$this->assertSame(['unlock 70', 'unlock 80', 'delete 7,8', 'unlock 90', 'unlock 100', 'delete 9,10', 'unlock 110', 'delete 11'], $this->events);
 	}
 
-	public function testKeepsALockItCouldNotReleaseForTheNextRun(): void {
-		$this->lockManager = $this->createMock(ILockManager::class);
-		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
-		$this->modelFilesLocks($this->lockManager, function (LockContext $context): void {
-			$fileId = $context->getNode()->getId();
-			if ($fileId === 70) {
-				throw new \RuntimeException('storage not available');
-			}
-			$this->events[] = 'unlock ' . $fileId;
-		});
+	public function testKeepsALockItCouldNotReleaseAndRetriesItNextRunWithoutAnError(): void {
 		// A full page of locks it can't release must not make the run start over.
-		$this->locks->expects($this->exactly(3))->method('getExpiredLocks')
-			->willReturnCallback(fn (int $after, int $limit, ?int $expiredBefore = null): array => $after === 0 && $expiredBefore === null ? [7 => 70, 8 => 80] : []);
+		$this->rows = [7 => [70, $this->now - 10], 8 => [80, $this->now - 10]];
+		$this->failing = [70];
+		$this->logger->expects($this->never())->method('error');
 
 		$this->runJob(batchSize: 2);
+		$this->now += 300;
+		$this->runJob(batchSize: 2);
 
-		$this->assertSame(['unlock 80', 'delete 8'], $this->events);
+		$this->assertSame(['failed 70', 'unlock 80', 'delete 8', 'failed 70'], $this->events);
+		$this->assertArrayHasKey(7, $this->rows);
 	}
 
-	public function testGivesUpOnALockThatStillCanNotBeReleasedADayAfterItExpired(): void {
-		$this->lockManager = $this->createMock(ILockManager::class);
-		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
-		$this->modelFilesLocks($this->lockManager, function (): void {
-			throw new \RuntimeException('storage not available');
+	public function testAStuckLockIsLoggedOnceThenRetriedQuietlyOnceADayUntilItGoes(): void {
+		$this->rows = [7 => [70, $this->now - self::DAY - 100]];
+		$this->failing = [70];
+		$logged = [];
+		$this->logger->method('error')->willReturnCallback(function (string $message, array $context) use (&$logged): void {
+			$logged[] = [$message, $context['fileIds']];
 		});
-		$this->locks->method('getExpiredLocks')->willReturnCallback(
-			fn (int $after, int $limit, ?int $expiredBefore = null): array => match ($expiredBefore) {
-				null => $after === 0 ? [6 => 60, 7 => 70] : [],
-				self::NOW - 86400 => $after === 0 ? [7 => 70] : [],
-			},
-		);
-		$this->logger->expects($this->once())->method('error')
-			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['fileIds'] === [70]));
+
+		$this->runJob();
+		$this->now += 300;
+		$this->runJob();
+		$this->now += self::DAY;
+		$this->runJob();
+		$this->failing = [];
+		$this->now += self::DAY;
+		$this->runJob();
+
+		$this->assertSame(['failed 70', 'failed 70', 'unlock 70', 'delete 7'], $this->events, 'once a day, not every run');
+		$this->assertCount(1, $logged, 'logged once');
+		$this->assertSame('70', $logged[0][1], 'as text: the server puts context values into the message as they are');
+		$this->assertStringContainsString('occ files:lock --unlock', $logged[0][0]);
+		$this->assertSame([], $this->rows);
+	}
+
+	public function testALockThatBecomesStuckBetweenDailyRetriesIsLoggedAtTheNextOne(): void {
+		$this->rows = [7 => [70, $this->now - self::DAY - 100]];
+		$this->failing = [70, 80];
+		$logged = [];
+		$this->logger->method('error')->willReturnCallback(function (string $message, array $context) use (&$logged): void {
+			$logged[] = $context['fileIds'];
+		});
+
+		$this->runJob();
+		$this->rows[8] = [80, $this->now - 10];
+		$this->now += self::DAY;
+		$this->runJob();
+
+		$this->assertSame(['70', '80'], $logged);
+	}
+
+	public function testADailyRetryThatFailsPartWayIsRunAgainNextRun(): void {
+		$this->rows = [7 => [70, $this->now - self::DAY - 100]];
+		$this->failing = [70];
+		$this->queryFailsOnce = true;
+		$logged = 0;
+		$this->logger->method('error')->willReturnCallback(function () use (&$logged): void {
+			$logged++;
+		});
+
+		try {
+			$this->runJob();
+			$this->fail('the query failure reaches the job runner');
+		} catch (\RuntimeException) {
+		}
+		$this->now += 300;
+		$this->runJob();
+
+		$this->assertSame(1, $logged, 'the stuck lock is still reported');
+	}
+
+	public function testAClockThatWentBackDoesNotStopTheDailyRetry(): void {
+		$this->rows = [7 => [70, $this->now - self::DAY - 100]];
+		$this->appConfig['stuck_locks_retried_at'] = $this->now + 2 * self::DAY;
 
 		$this->runJob();
 
-		$this->assertSame(['delete 7'], $this->events);
+		$this->assertSame(['unlock 70', 'delete 7'], $this->events);
+	}
+
+	public function testTheStuckLockLogNamesAHundredFilesAndCountsTheRest(): void {
+		foreach (range(1, 150) as $id) {
+			$this->rows[$id] = [$id * 10, $this->now - self::DAY - 100];
+			$this->failing[] = $id * 10;
+		}
+		$this->logger->expects($this->once())->method('error')->with(
+			$this->anything(),
+			$this->callback(static fn (array $context): bool => count(explode(', ', $context['fileIds'])) === 100 && $context['count'] === 150),
+		);
+
+		$this->runJob();
 	}
 
 	public function testRunsEveryFiveMinutes(): void {
-		$job = new ReleaseExpiredLocksJob($this->createMock(ITimeFactory::class), $this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger), $this->logger);
+		$job = new ReleaseExpiredLocksJob($this->createMock(ITimeFactory::class), $this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger), $this->createMock(IAppConfig::class), $this->logger);
 
 		$this->assertSame(300, $job->getInterval());
 	}

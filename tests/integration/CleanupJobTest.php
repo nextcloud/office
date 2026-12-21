@@ -23,6 +23,7 @@ use OCA\Office\Service\FilesLockMirror;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Server;
 use Psr\Log\LoggerInterface;
@@ -150,6 +151,7 @@ class CleanupJobTest extends IntegrationTestCase {
 			Server::get(ITimeFactory::class),
 			Server::get(WopiLockMapper::class),
 			Server::get(FilesLockMirror::class),
+			Server::get(IAppConfig::class),
 			Server::get(LoggerInterface::class),
 			batchSize: 2,
 		);
