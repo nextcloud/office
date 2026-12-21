@@ -26,7 +26,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  * then check the editor server. For scripted and all-in-one setups: the exit code says whether
  * anything needs attention.
  *
- * @psalm-type Check = array{name: string, severity: string, description: string}
+ * @psalm-type Check = array{name: string, severity: string, reason: string, description: string}
  */
 final class SetupCommand extends Command {
 	public const int EXIT_OK = 0;
@@ -134,16 +134,16 @@ final class SetupCommand extends Command {
 		$name = 'Office editor server';
 		$wopiUrl = $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
 		if ($wopiUrl === '') {
-			return [['name' => $name, 'severity' => SetupResult::INFO, 'description' => 'No editor server is set: give --wopi-url.']];
+			return [['name' => $name, 'severity' => SetupResult::INFO, 'reason' => 'no_editor', 'description' => 'No editor server is set: give --wopi-url.']];
 		}
 		$discovery = "$wopiUrl/hosting/discovery";
 		if ($reached) {
-			return [['name' => $name, 'severity' => SetupResult::SUCCESS, 'description' => "Discovery read from $discovery."]];
+			return [['name' => $name, 'severity' => SetupResult::SUCCESS, 'reason' => 'discovery_read', 'description' => "Discovery read from $discovery."]];
 		}
 		if ($this->discoveryService->lastRefreshRefusedUnsigned()) {
-			return [['name' => $name, 'severity' => SetupResult::ERROR, 'description' => "Settings saved, but the discovery at $discovery has no proof keys any more, so the stored one is kept. Rerun with --accept-unsigned-discovery to accept it, which switches off the check that WOPI requests come from the editor server."]];
+			return [['name' => $name, 'severity' => SetupResult::ERROR, 'reason' => 'proof_keys_dropped', 'description' => "Settings saved, but the discovery at $discovery has no proof keys any more, so the stored one is kept. Rerun with --accept-unsigned-discovery to accept it, which switches off the check that WOPI requests come from the editor server."]];
 		}
-		return [['name' => $name, 'severity' => SetupResult::ERROR, 'description' => "Settings saved, but discovery could not be read from $discovery. The Nextcloud log has the details."]];
+		return [['name' => $name, 'severity' => SetupResult::ERROR, 'reason' => 'discovery_unreachable', 'description' => "Settings saved, but discovery could not be read from $discovery. The Nextcloud log has the details."]];
 	}
 
 	/**

@@ -82,6 +82,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		$this->assertFalse($report['configured']);
 		$this->assertSame('info', $report['checks'][0]['severity']);
+		$this->assertSame('no_editor', $report['checks'][0]['reason']);
 	}
 
 	public function testReportsAsJson(): void {
@@ -101,6 +102,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertSame([[
 			'name' => 'Office editor server',
 			'severity' => 'success',
+			'reason' => 'discovery_read',
 			'description' => 'Discovery read from ' . static::$editor->url . '/hosting/discovery.',
 		]], $report['checks']);
 	}
@@ -114,8 +116,9 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertNotNull($discovery->getProofKeys(), 'the stub editor signs');
 		static::$editor->signDiscovery(false);
 
-		$this->assertSame(2, $this->runSetup(['--wopi-url' => static::$editor->url]), $this->tester->getDisplay());
+		$this->assertSame(2, $this->runSetup(['--wopi-url' => static::$editor->url, '--output' => 'json']), $this->tester->getDisplay());
 
+		$this->assertSame('proof_keys_dropped', json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR)['checks'][0]['reason']);
 		$this->assertStringContainsString('has no proof keys any more', $this->tester->getDisplay());
 		$this->assertStringContainsString('--accept-unsigned-discovery', $this->tester->getDisplay());
 		$this->assertNotNull($discovery->getProofKeys(), 'the stored keys are kept');
