@@ -39,6 +39,7 @@ final class EditorSettingsWriterTest extends TestCase {
 	private array $config = self::STORED;
 	/** @var list<string> */
 	private array $fetches = [];
+	private int $resets = 0;
 
 	private function writer(bool $editorAnswers = true): EditorSettingsWriter {
 		$appConfig = $this->createMock(IAppConfig::class);
@@ -48,6 +49,9 @@ final class EditorSettingsWriterTest extends TestCase {
 			return true;
 		});
 		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('resetCache')->willReturnCallback(function (): void {
+			$this->resets++;
+		});
 		$discovery->method('refresh')->willReturnCallback(function (bool $force = false, bool $acceptUnsigned = false) use ($editorAnswers): bool {
 			$this->fetches[] = 'discovery' . ($acceptUnsigned ? ':unsigned' : '');
 			return $editorAnswers;
@@ -159,6 +163,19 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->writer()->save('https://eo.example.com', '', '', false, acceptUnsigned: true);
 
 		$this->assertSame(['discovery', 'capabilities', 'discovery:unsigned', 'capabilities', 'discovery:unsigned', 'capabilities'], $this->fetches);
+	}
+
+	/**
+	 * A URL stored with a trailing slash, as some setups write it by hand, names the same editor:
+	 * a rerun must neither forget its proof keys nor accept a discovery without them.
+	 */
+	public function testAStoredUrlWithATrailingSlashIsTheSameEditor(): void {
+		$this->config['wopi_url'] = 'https://eo.example.com/';
+
+		$this->writer()->save('https://eo.example.com/', '', '', false);
+
+		$this->assertSame(0, $this->resets);
+		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
 	}
 
 	public function testNoEditorFetchesNothing(): void {

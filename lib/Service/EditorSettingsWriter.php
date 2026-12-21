@@ -63,7 +63,8 @@ final class EditorSettingsWriter {
 		}
 
 		$wopiUrl = rtrim($wopiUrl, '/');
-		$editorChanged = $wopiUrl !== $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
+		// The stored URL may have been set by hand with a trailing slash; it names the same editor.
+		$editorChanged = $wopiUrl !== rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));
