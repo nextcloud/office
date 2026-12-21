@@ -355,6 +355,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertFalse($this->service->refresh(force: true, acceptUnsigned: true));
 		$this->assertSame(self::SIGNING, $this->service->get());
+		$this->assertSame(DiscoveryFetchProblem::NotDiscovery, $this->fetchState()?->problem, 'recorded for the setup checks');
 	}
 
 	public function testADocumentWithProofKeysIsNotReplacedByOneWithout(): void {
