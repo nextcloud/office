@@ -76,14 +76,14 @@ final class Application extends App implements IBootstrap {
 		// The same checks for occ office:check, which runs only office's.
 		$context->registerService(OfficeSetupChecks::class, static function (ContainerInterface $c): OfficeSetupChecks {
 			$checks = [];
-			foreach (OfficeSetupChecks::CLASSES as $class) {
+			foreach (OfficeSetupChecks::CLASSES as $id => $class) {
 				$check = $c->get($class);
 				if (!$check instanceof ISetupCheck) {
 					throw new \LogicException($class . ' is not a setup check');
 				}
-				$checks[] = $check;
+				$checks[$id] = $check;
 			}
-			return new OfficeSetupChecks($c->get(IAppConfig::class), $c->get(DiscoveryService::class), $c->get(EditorCapabilitiesRefresher::class), ...$checks);
+			return new OfficeSetupChecks($c->get(IAppConfig::class), $c->get(DiscoveryService::class), $c->get(EditorCapabilitiesRefresher::class), $checks);
 		});
 	}
 

@@ -11,7 +11,6 @@ namespace OCA\Office\Command;
 
 use OCA\Office\SetupCheck\OfficeCheckReport;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
-use OCP\SetupCheck\SetupResult;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
@@ -60,20 +59,11 @@ final class CheckCommand extends Command {
 
 		$report = $this->checks->checkNow();
 		if ($format === 'plain') {
-			if (!$report->configured) {
-				$output->writeln('⚠ No editor server is set up: set one in the Office admin settings.');
-			}
-			// Results quote configured values; they are printed as text, not as console markup.
-			foreach ($report->toArray()['checks'] as ['name' => $name, 'severity' => $severity, 'description' => $description]) {
-				$output->writeln(match ($severity) {
-					SetupResult::SUCCESS => '✓',
-					SetupResult::WARNING => '⚠',
-					SetupResult::ERROR => '✗',
-					default => 'ℹ',
-				} . ' ' . OutputFormatter::escape($name . ($description !== '' ? ': ' . $description : '')));
+			foreach ($report->lines('No editor server is set up: set one in the Office admin settings.') as $line) {
+				$output->writeln(OutputFormatter::escape($line));
 			}
 		} else {
-			$output->writeln(json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | ($format === 'json_pretty' ? JSON_PRETTY_PRINT : 0)), OutputInterface::OUTPUT_RAW);
+			$output->writeln(JsonReport::encode($report->toArray(), $format === 'json_pretty'), OutputInterface::OUTPUT_RAW);
 		}
 		return $report->exitCode();
 	}

@@ -53,7 +53,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		return $this->tester->execute($options);
 	}
 
-	/** @return array{configured: bool, checks: list<array{name: string, severity: string, description: string}>} */
+	/** @return array{configured: bool, checks: list<array{id: string, name: string, severity: string, description: string}>} */
 	private function json(): array {
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		$this->assertIsArray($report);
@@ -132,7 +132,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 
 		$report = $this->json();
 		$this->assertFalse($report['configured']);
-		$this->assertSame(['name' => 'Office editor server', 'severity' => 'success', 'description' => ''], $report['checks'][0], 'as on the admin overview');
+		$this->assertSame(['id' => 'editor_server', 'name' => 'Office editor server', 'severity' => 'success', 'description' => ''], $report['checks'][0], 'as on the admin overview');
 	}
 
 	public function testReportsEveryCheckAsJson(): void {
@@ -140,6 +140,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 
 		$report = $this->json();
 		$this->assertTrue($report['configured']);
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure'], array_column($report['checks'], 'id'));
 		$this->assertSame(['Office editor server', 'Office editor server calls to Nextcloud', 'Office editor server proof keys', 'Saves from the Office editor server'], array_column($report['checks'], 'name'));
 		$this->assertSame(['success'], array_values(array_unique(array_column($report['checks'], 'severity'))));
 		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);

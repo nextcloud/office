@@ -12,10 +12,11 @@ namespace OCA\Office\SetupCheck;
 use OCP\SetupCheck\SetupResult;
 
 /**
- * office's check results as the occ commands report them: an exit code for scripts and an array
- * for their JSON output.
+ * office's check results as the occ commands report them: an exit code and an array for their
+ * JSON output, for scripts, and lines of text for people. One policy for office:check and
+ * office:setup.
  *
- * @psalm-type Check = array{name: string, severity: string, description: string}
+ * @psalm-type Check = array{id: string, name: string, severity: string, description: string}
  */
 final readonly class OfficeCheckReport {
 	public const int EXIT_OK = 0;
@@ -23,8 +24,10 @@ final readonly class OfficeCheckReport {
 	public const int EXIT_ERROR = 2;
 
 	/**
+	 * Scripts read a check's id: its name is translated.
+	 *
 	 * @param bool $configured whether an editor server is set
-	 * @param list<array{name: string, result: SetupResult}> $results
+	 * @param list<array{id: string, name: string, result: SetupResult}> $results
 	 */
 	public function __construct(
 		public bool $configured,
@@ -53,10 +56,32 @@ final readonly class OfficeCheckReport {
 		return [
 			'configured' => $this->configured,
 			'checks' => array_map(static fn (array $entry): array => [
+				'id' => $entry['id'],
 				'name' => $entry['name'],
 				'severity' => $entry['result']->getSeverity(),
 				'description' => $entry['result']->getDescription() ?? '',
 			], $this->results),
 		];
+	}
+
+	/**
+	 * One line per check, marked by its severity, after a warning when no editor server is set.
+	 * Results quote configured values: the caller prints the lines as text, not console markup.
+	 *
+	 * @param string $noEditor what to do when no editor server is set, which differs by command
+	 * @return list<string>
+	 */
+	public function lines(string $noEditor): array {
+		$lines = $this->configured ? [] : ['⚠ ' . $noEditor];
+		foreach ($this->results as ['name' => $name, 'result' => $result]) {
+			$description = $result->getDescription() ?? '';
+			$lines[] = match ($result->getSeverity()) {
+				SetupResult::SUCCESS => '✓',
+				SetupResult::WARNING => '⚠',
+				SetupResult::ERROR => '✗',
+				default => 'ℹ',
+			} . ' ' . $name . ($description !== '' ? ': ' . $description : '');
+		}
+		return $lines;
 	}
 }

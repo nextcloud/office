@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
 final class OfficeCheckReportTest extends TestCase {
 	/** @param list<SetupResult> $outcomes */
 	private static function report(bool $configured, array $outcomes): OfficeCheckReport {
-		return new OfficeCheckReport($configured, array_map(static fn (SetupResult $result): array => ['name' => 'c', 'result' => $result], $outcomes));
+		return new OfficeCheckReport($configured, array_map(static fn (SetupResult $result): array => ['id' => 'c', 'name' => 'c', 'result' => $result], $outcomes));
 	}
 
 	/** @return array<string, array{bool, list<SetupResult>, int}> */
@@ -45,18 +45,36 @@ final class OfficeCheckReportTest extends TestCase {
 		$this->assertSame([0, 1, 2], [OfficeCheckReport::EXIT_OK, OfficeCheckReport::EXIT_WARNING, OfficeCheckReport::EXIT_ERROR]);
 	}
 
-	public function testToArrayGivesEachChecksNameSeverityAndDescription(): void {
+	public function testToArrayGivesEachChecksIdNameSeverityAndDescription(): void {
 		$report = new OfficeCheckReport(false, [
-			['name' => 'Office editor server', 'result' => SetupResult::info('No editor server is set up.')],
-			['name' => 'Office editor server proof keys', 'result' => SetupResult::success()],
+			['id' => 'editor_server', 'name' => 'Office editor server', 'result' => SetupResult::info('No editor server is set up.')],
+			['id' => 'proof_keys', 'name' => 'Office editor server proof keys', 'result' => SetupResult::success()],
 		]);
 
 		$this->assertSame([
 			'configured' => false,
 			'checks' => [
-				['name' => 'Office editor server', 'severity' => 'info', 'description' => 'No editor server is set up.'],
-				['name' => 'Office editor server proof keys', 'severity' => 'success', 'description' => ''],
+				['id' => 'editor_server', 'name' => 'Office editor server', 'severity' => 'info', 'description' => 'No editor server is set up.'],
+				['id' => 'proof_keys', 'name' => 'Office editor server proof keys', 'severity' => 'success', 'description' => ''],
 			],
 		], $report->toArray());
+	}
+
+	public function testLinesMarkEachCheckBySeverity(): void {
+		$report = new OfficeCheckReport(true, [
+			['id' => 'a', 'name' => 'A', 'result' => SetupResult::success('fine')],
+			['id' => 'b', 'name' => 'B', 'result' => SetupResult::info('note')],
+			['id' => 'c', 'name' => 'C', 'result' => SetupResult::warning('look')],
+			['id' => 'd', 'name' => 'D', 'result' => SetupResult::error('broken')],
+			['id' => 'e', 'name' => 'E', 'result' => SetupResult::success()],
+		]);
+
+		$this->assertSame(['✓ A: fine', 'ℹ B: note', '⚠ C: look', '✗ D: broken', '✓ E'], $report->lines('No editor server.'));
+	}
+
+	public function testLinesStartWithTheHintWhenNoEditorServerIsSet(): void {
+		$report = new OfficeCheckReport(false, [['id' => 'a', 'name' => 'A', 'result' => SetupResult::success()]]);
+
+		$this->assertSame(['⚠ No editor server: give --wopi-url.', '✓ A'], $report->lines('No editor server: give --wopi-url.'));
 	}
 }

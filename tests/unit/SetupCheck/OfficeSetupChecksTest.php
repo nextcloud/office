@@ -59,7 +59,8 @@ final class OfficeSetupChecksTest extends TestCase {
 	}
 
 	/** The runner with the real capabilities refresher, over an HTTP client that notes what it fetched. */
-	private function checks(ISetupCheck ...$checks): OfficeSetupChecks {
+	/** @param array<string, ISetupCheck> $checks by id */
+	private function checks(array $checks = []): OfficeSetupChecks {
 		$appConfig = $this->fakeAppConfig();
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willReturnCallback(function (string $uri): IResponse {
@@ -75,7 +76,7 @@ final class OfficeSetupChecksTest extends TestCase {
 		$clientService->method('newClient')->willReturn($client);
 		$logger = $this->createMock(LoggerInterface::class);
 		$refresher = new EditorCapabilitiesRefresher(new EditorServerClient($clientService, $appConfig, $logger), new EditorCapabilitiesStore($appConfig), $appConfig, $logger);
-		return new OfficeSetupChecks($appConfig, $this->discovery, $refresher, ...$checks);
+		return new OfficeSetupChecks($appConfig, $this->discovery, $refresher, $checks);
 	}
 
 	private function discoveryAnswers(bool $answers): void {
@@ -85,16 +86,17 @@ final class OfficeSetupChecksTest extends TestCase {
 		});
 	}
 
-	public function testRunsEveryCheckInOrderWithItsName(): void {
-		$report = $this->checks(self::check('first', SetupResult::success('fine')), self::check('second', SetupResult::warning('look')))->run();
+	public function testRunsEveryCheckInOrderWithItsIdAndName(): void {
+		$report = $this->checks(['one' => self::check('first', SetupResult::success('fine')), 'two' => self::check('second', SetupResult::warning('look'))])->run();
 
+		$this->assertSame(['one', 'two'], array_column($report->results, 'id'));
 		$this->assertSame(['first', 'second'], array_column($report->results, 'name'));
 		$this->assertSame(['success', 'warning'], array_map(static fn (array $entry): string => $entry['result']->getSeverity(), $report->results));
 		$this->assertSame('look', $report->results[1]['result']->getDescription());
 	}
 
 	public function testACheckThatThrowsFailsAndTheOthersStillRun(): void {
-		$report = $this->checks(self::check('broken', new \RuntimeException('database gone')), self::check('next', SetupResult::success()))->run();
+		$report = $this->checks(['broken' => self::check('broken', new \RuntimeException('database gone')), 'next' => self::check('next', SetupResult::success())])->run();
 
 		$this->assertSame(SetupResult::ERROR, $report->results[0]['result']->getSeverity());
 		$this->assertSame('The check failed: database gone', $report->results[0]['result']->getDescription());
@@ -104,7 +106,7 @@ final class OfficeSetupChecksTest extends TestCase {
 	public function testRunReadsNothingFromTheEditorServer(): void {
 		$this->discovery->expects($this->never())->method('refresh');
 
-		$this->checks(self::check('c', SetupResult::success()))->run();
+		$this->checks(['c' => self::check('c', SetupResult::success())])->run();
 
 		$this->assertSame([], $this->fetched);
 	}
@@ -132,7 +134,7 @@ final class OfficeSetupChecksTest extends TestCase {
 		};
 		$check->fetched = fn (): array => $this->fetched;
 
-		$this->checks($check)->checkNow();
+		$this->checks(['c' => $check])->checkNow();
 
 		$this->assertSame(['discovery:forced', 'capabilities'], $check->fetchedBefore, 'signed discovery only, as the background job reads it');
 	}
@@ -140,7 +142,7 @@ final class OfficeSetupChecksTest extends TestCase {
 	public function testCheckNowSkipsTheCapabilitiesOfAnEditorThatDoesNotAnswer(): void {
 		$this->discoveryAnswers(false);
 
-		$this->checks(self::check('c', SetupResult::success()))->checkNow();
+		$this->checks(['c' => self::check('c', SetupResult::success())])->checkNow();
 
 		$this->assertSame(['discovery:forced'], $this->fetched);
 	}
@@ -149,7 +151,7 @@ final class OfficeSetupChecksTest extends TestCase {
 		$this->appConfigValues['wopi_url'] = '';
 		$this->discovery->expects($this->never())->method('refresh');
 
-		$report = $this->checks(self::check('c', SetupResult::info('none')))->checkNow();
+		$report = $this->checks(['c' => self::check('c', SetupResult::info('none'))])->checkNow();
 
 		$this->assertSame([], $this->fetched);
 		$this->assertFalse($report->configured);
@@ -162,8 +164,9 @@ final class OfficeSetupChecksTest extends TestCase {
 		$this->assertFalse($this->checks()->run()->configured, 'a slash alone is no editor server');
 	}
 
-	public function testListsOfficesFourChecksAllInTheOfficeCategory(): void {
-		$this->assertCount(4, OfficeSetupChecks::CLASSES);
+	/** Scripts read the ids: the names are translated. */
+	public function testListsOfficesFourChecksByAStableId(): void {
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure'], array_keys(OfficeSetupChecks::CLASSES));
 		foreach (OfficeSetupChecks::CLASSES as $class) {
 			$this->assertTrue(is_subclass_of($class, ISetupCheck::class), $class);
 		}

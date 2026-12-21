@@ -21,24 +21,26 @@ use OCP\SetupCheck\SetupResult;
  * same classes through Nextcloud; this runs only office's, not every check in its category.
  */
 final class OfficeSetupChecks {
-	/** Registered with Nextcloud in this order, and run in it here. */
+	/**
+	 * Registered with Nextcloud in this order, and run in it here. The keys are the ids the occ
+	 * commands report each check by: scripts depend on them.
+	 */
 	public const array CLASSES = [
-		EditorConnectionSetupCheck::class,
-		EditorCallbackSetupCheck::class,
-		ProofKeySetupCheck::class,
-		SaveFailureSetupCheck::class,
+		'editor_server' => EditorConnectionSetupCheck::class,
+		'editor_callback' => EditorCallbackSetupCheck::class,
+		'proof_keys' => ProofKeySetupCheck::class,
+		'save_failure' => SaveFailureSetupCheck::class,
 	];
 
-	/** @var list<ISetupCheck> */
-	private array $checks;
-
+	/**
+	 * @param array<string, ISetupCheck> $checks by id, in the order to run them
+	 */
 	public function __construct(
 		private IAppConfig $appConfig,
 		private DiscoveryService $discovery,
 		private EditorCapabilitiesRefresher $capabilitiesRefresher,
-		ISetupCheck ...$checks,
+		private array $checks,
 	) {
-		$this->checks = array_values($checks);
 	}
 
 	/**
@@ -60,14 +62,14 @@ final class OfficeSetupChecks {
 	 */
 	public function run(): OfficeCheckReport {
 		$results = [];
-		foreach ($this->checks as $check) {
+		foreach ($this->checks as $id => $check) {
 			try {
 				$result = $check->run();
 			} catch (\Throwable $e) {
 				// A check that throws fails, as on the admin overview.
 				$result = SetupResult::error('The check failed: ' . $e->getMessage());
 			}
-			$results[] = ['name' => $check->getName(), 'result' => $result];
+			$results[] = ['id' => $id, 'name' => $check->getName(), 'result' => $result];
 		}
 		return new OfficeCheckReport($this->isConfigured(), $results);
 	}
