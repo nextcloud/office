@@ -64,14 +64,28 @@ class EditingAvailabilityTest extends IntegrationTestCase {
 		$this->assertTrue($this->availability()->isActive());
 	}
 
-	public function testALegacyAppEnabledForOneGroupTurnsEditingOff(): void {
+	public function testTheStandInsRefuseAGroupRestrictionAsTheRealAppsDo(): void {
+		// The four legacy apps declare prevent_group_restriction; so do their stand-ins.
 		$this->placeStandIn('richdocuments');
 		Server::get(Installer::class)->installApp('richdocuments');
 		$admins = Server::get(IGroupManager::class)->get('admin');
 		$this->assertNotNull($admins);
-		Server::get(IAppManager::class)->enableAppForGroups('richdocuments', [$admins]);
 
-		$this->assertFalse($this->availability()->isActive());
+		$this->expectException(\InvalidArgumentException::class);
+		Server::get(IAppManager::class)->enableAppForGroups('richdocuments', [$admins]);
+	}
+
+	public function testALegacyAppEnabledForOneGroupTurnsEditingOff(): void {
+		$this->assertStringContainsString('"supported-mimes"', $this->filesPage());
+		// Core refuses enableAppForGroups for the legacy apps, so a restricted one comes from a raw
+		// write or an older version.
+		$this->placeStandIn('richdocuments');
+		Server::get(Installer::class)->installApp('richdocuments');
+		Server::get(IAppConfig::class)->setValueString('richdocuments', 'enabled', '["admin"]');
+		self::waitForWebServerConfig();
+
+		// Asked of the web server: this process's app manager has the enabled apps cached.
+		$this->assertStringNotContainsString('"supported-mimes"', $this->filesPage());
 	}
 
 	public function testDevSettingKeepsEditingOnAlongsideALegacyApp(): void {
@@ -80,6 +94,12 @@ class EditingAvailabilityTest extends IntegrationTestCase {
 
 		$this->assertTrue($this->availability()->isActive());
 		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
+	}
+
+	private function filesPage(): string {
+		$response = static::$http->get('/index.php/apps/files/', ['auth' => [static::TEST_USER, static::TEST_PASSWORD]]);
+		$this->assertSame(200, $response->getStatusCode());
+		return (string)$response->getBody();
 	}
 
 	private function availability(): EditingAvailability {

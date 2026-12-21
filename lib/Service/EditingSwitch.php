@@ -13,8 +13,6 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Exception\SwitchRefusedException;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
-use OCP\IGroup;
-use OCP\IGroupManager;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -28,7 +26,6 @@ final class EditingSwitch {
 		private DiscoveryService $discoveryService,
 		private IAppManager $appManager,
 		private IAppConfig $appConfig,
-		private IGroupManager $groupManager,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -52,13 +49,10 @@ final class EditingSwitch {
 			throw new SwitchRefusedException(SwitchRefusedException::EDITOR_UNREACHABLE);
 		}
 
-		// disableApp forgets a group restriction; restoring puts it back. getAppRestriction()
-		// answers [] for an app enabled for all and for one stored as enabled for no group.
-		$restrictions = [];
-		$enabledForAll = [];
+		// disableApp overwrites the stored 'enabled' value; undo writes it back as it was.
+		$previous = [];
 		foreach ($apps as $appId) {
-			$restrictions[$appId] = $this->appManager->getAppRestriction($appId);
-			$enabledForAll[$appId] = $this->appConfig->getValueString($appId, 'enabled', 'no') === 'yes';
+			$previous[$appId] = $this->appConfig->getValueString($appId, 'enabled', 'no');
 		}
 
 		// Recorded first: editing stays off while any legacy app is enabled, so a process killed
@@ -78,7 +72,7 @@ final class EditingSwitch {
 			} catch (\Throwable $e) {
 				// disableApp may have failed after setting the app disabled (in its uninstall steps).
 				$touched = [...$disabled, $appId];
-				$restored = $this->restore($touched, $restrictions, $enabledForAll);
+				$restored = $this->restore($touched, $previous);
 				if (!$report->activated) {
 					$this->takeBackTheSwitch();
 				}
@@ -105,18 +99,17 @@ final class EditingSwitch {
 
 	/**
 	 * Enables again what this switch disabled, so users keep an editor. The disable has only just
-	 * happened, so the apps' background jobs are still registered and enableApp is enough.
+	 * happened, so the apps' background jobs are still registered.
 	 *
 	 * @param list<string> $appIds
-	 * @param array<string, array<array-key, string>> $restrictions group ids each was enabled for
-	 * @param array<string, bool> $enabledForAll
+	 * @param array<string, string> $previous each app's stored 'enabled' value before the switch
 	 * @return list<string> the ones enabled again
 	 */
-	private function restore(array $appIds, array $restrictions, array $enabledForAll): array {
+	private function restore(array $appIds, array $previous): array {
 		$restored = [];
 		foreach ($appIds as $appId) {
 			try {
-				$this->reEnable($appId, $restrictions[$appId] ?? [], $enabledForAll[$appId] ?? false);
+				$this->reEnable($appId, $previous[$appId] ?? 'no');
 				$restored[] = $appId;
 			} catch (\Throwable $e) {
 				$this->logger->error("Could not enable $appId again after a failed switch to Nextcloud Office", ['exception' => $e]);
@@ -125,22 +118,17 @@ final class EditingSwitch {
 		return $restored;
 	}
 
-	/**
-	 * @param array<array-key, string> $groupIds
-	 */
-	private function reEnable(string $appId, array $groupIds, bool $enabledForAll): void {
-		if ($enabledForAll) {
+	private function reEnable(string $appId, string $previous): void {
+		if ($previous === 'yes') {
 			$this->appManager->enableApp($appId);
 			return;
 		}
-		if ($groupIds === []) {
-			throw new \RuntimeException("$appId was enabled for no group; enabling it for all would widen it");
+		if ($previous === 'no') {
+			throw new \RuntimeException("$appId had no stored 'enabled' value to put back");
 		}
-		$groups = array_values(array_filter(array_map($this->groupManager->get(...), $groupIds), static fn (?IGroup $g): bool => $g !== null));
-		if ($groups === []) {
-			// Every group it was restricted to is gone: enabling it for all would widen it.
-			throw new \RuntimeException("None of the groups $appId was enabled for exists any more");
-		}
-		$this->appManager->enableAppForGroups($appId, $groups);
+		// A group list, even an empty one or one naming groups that are gone: what the admin had.
+		// enableAppForGroups() can't write it: the legacy apps declare protected types, and core
+		// refuses group restrictions for those.
+		$this->appConfig->setValueString($appId, 'enabled', $previous);
 	}
 }

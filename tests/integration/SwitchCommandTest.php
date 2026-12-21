@@ -163,6 +163,16 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->assertFalse($this->availability()->isActivated());
 	}
 
+	public function testAFailedDisablePutsAGroupRestrictionBackAsItWas(): void {
+		$this->enableStandIn('richdocuments');
+		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');
+		// Written raw, as only a raw write or an older version can restrict a legacy app.
+		Server::get(IAppConfig::class)->setValueString('richdocuments', 'enabled', '["admin"]');
+
+		$this->assertSame(4, $this->occ(['--confirm' => true]));
+		$this->assertSame('["admin"]', Server::get(IAppConfig::class)->getValueString('richdocuments', 'enabled'));
+	}
+
 	/** @param array<string, mixed> $input */
 	private function occ(array $input): int {
 		return $this->tester->execute($input, ['capture_stderr_separately' => true]);

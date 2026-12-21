@@ -17,8 +17,6 @@ use OCA\Office\Service\SwitchPreflight;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
-use OCP\IGroup;
-use OCP\IGroupManager;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
@@ -32,8 +30,6 @@ final class EditingSwitchTest extends TestCase {
 	private bool $editorReachable = true;
 	private ?string $failToDisable = null;
 	private bool $failToActivate = false;
-	/** @var array<string, list<string>> */
-	private array $restrictions = [];
 	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
 	private array $storedEnabled = [];
 
@@ -55,11 +51,8 @@ final class EditingSwitchTest extends TestCase {
 			$this->calls[] = "enable $id";
 			$this->enabled[] = $id;
 		});
-		$appManager->method('getAppRestriction')->willReturnCallback(fn (string $id): array => $this->restrictions[$id] ?? []);
-		$appManager->method('enableAppForGroups')->willReturnCallback(function (string $id, array $groups): void {
-			$this->calls[] = "enable $id for " . implode(',', array_map(static fn (IGroup $g): string => $g->getGID(), $groups));
-			$this->enabled[] = $id;
-		});
+		// As core: every legacy app declares prevent_group_restriction, a protected type.
+		$appManager->method('enableAppForGroups')->willThrowException(new \InvalidArgumentException("can't be enabled for groups."));
 		$appConfig = $this->createStub(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(
 			fn (string $app, string $key, string $default = ''): string => $key === 'enabled' ? $this->storedEnabled($app, $default) : ($this->config[$app][$key] ?? $default),
@@ -70,7 +63,7 @@ final class EditingSwitchTest extends TestCase {
 		});
 		$appConfig->method('getAllValues')->willReturnCallback(fn (string $app): array => $this->config[$app] ?? []);
 		$appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value): bool {
-			if ($this->failToActivate) {
+			if ($this->failToActivate && $app === 'office') {
 				throw new \RuntimeException('database gone');
 			}
 			$this->calls[] = "set $app/$key=$value";
@@ -83,18 +76,8 @@ final class EditingSwitchTest extends TestCase {
 			return $this->editorReachable;
 		});
 
-		$groupManager = $this->createStub(IGroupManager::class);
-		$groupManager->method('get')->willReturnCallback(function (string $gid): ?IGroup {
-			if ($gid === 'deleted') {
-				return null;
-			}
-			$group = $this->createStub(IGroup::class);
-			$group->method('getGID')->willReturn($gid);
-			return $group;
-		});
-
 		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
-		return new EditingSwitch(new SwitchPreflight($availability, $appConfig), $discovery, $appManager, $appConfig, $groupManager, new NullLogger());
+		return new EditingSwitch(new SwitchPreflight($availability, $appConfig), $discovery, $appManager, $appConfig, new NullLogger());
 	}
 
 	private function storedEnabled(string $app, string $default): string {
@@ -104,7 +87,7 @@ final class EditingSwitchTest extends TestCase {
 		if (!in_array($app, $this->enabled, true)) {
 			return $default;
 		}
-		return isset($this->restrictions[$app]) ? json_encode($this->restrictions[$app], JSON_THROW_ON_ERROR) : 'yes';
+		return 'yes';
 	}
 
 	private function refusal(): SwitchRefusedException {
@@ -192,26 +175,29 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame('yes', $this->config['office']['editing_activated']);
 	}
 
-	public function testARestoredAppKeepsItsGroupRestriction(): void {
+	public function testARestoredAppGetsItsStoredGroupRestrictionBackAsItWas(): void {
+		// Core refuses enableAppForGroups for the legacy apps (protected types), so a restriction
+		// can only have come from a raw write; it goes back the same way.
 		$this->enabled = ['richdocuments', 'eurooffice'];
-		$this->restrictions = ['richdocuments' => ['staff', 'editors']];
+		$this->storedEnabled = ['richdocuments' => '["staff","editors"]'];
 		$this->failToDisable = 'eurooffice';
 
 		$e = $this->refusal();
 
 		$this->assertSame(['richdocuments', 'eurooffice'], $e->details['restored']);
-		$this->assertContains('enable richdocuments for staff,editors', $this->calls);
+		$this->assertContains('set richdocuments/enabled=["staff","editors"]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls, 'never widened to everyone');
 	}
 
-	public function testARestrictionToGroupsThatAreAllGoneIsReportedNotWidened(): void {
+	public function testARestrictionToGroupsThatAreGoneIsPutBackAsItWas(): void {
 		$this->enabled = ['richdocuments', 'eurooffice'];
-		$this->restrictions = ['richdocuments' => ['deleted']];
+		$this->storedEnabled = ['richdocuments' => '["deleted"]'];
 		$this->failToDisable = 'eurooffice';
 
 		$e = $this->refusal();
 
-		$this->assertSame(['richdocuments'], $e->details['not_restored']);
+		$this->assertContains('richdocuments', $e->details['restored']);
+		$this->assertContains('set richdocuments/enabled=["deleted"]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 
@@ -226,7 +212,7 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['richdocuments'], $this->enabled);
 	}
 
-	public function testAnAppStoredAsEnabledForNoGroupIsNotWidenedOnUndo(): void {
+	public function testAnAppStoredAsEnabledForNoGroupGetsThatBackNotEveryone(): void {
 		// getAppRestriction() answers [] for both 'yes' and '[]'.
 		$this->enabled = ['richdocuments', 'eurooffice'];
 		$this->storedEnabled = ['richdocuments' => '[]'];
@@ -234,7 +220,7 @@ final class EditingSwitchTest extends TestCase {
 
 		$e = $this->refusal();
 
-		$this->assertSame(['richdocuments'], $e->details['not_restored']);
+		$this->assertContains('set richdocuments/enabled=[]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 }

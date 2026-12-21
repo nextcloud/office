@@ -12,6 +12,9 @@
 	<licence>agpl</licence>
 	<author>office tests</author>
 	<namespace>OfficeTestStub</namespace>
+	<types>
+		<prevent_group_restriction/>
+	</types>
 	<category>office</category>
 	<dependencies>
 		<nextcloud min-version="36" max-version="36"/>

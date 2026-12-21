@@ -12,6 +12,11 @@
 	<licence>agpl</licence>
 	<author>office tests</author>
 	<namespace>OfficeTestFailingStub</namespace>
+	<types>
+		<filesystem/>
+		<dav/>
+		<prevent_group_restriction/>
+	</types>
 	<category>office</category>
 	<dependencies>
 		<nextcloud min-version="36" max-version="36"/>
