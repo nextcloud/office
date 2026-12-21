@@ -31,6 +31,7 @@ use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\ArrivingBody;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
@@ -232,6 +233,7 @@ final class WopiControllerLockTest extends TestCase {
 			$this->sessionAccess(),
 			$this->logger,
 			$this->logThrottle,
+			EditingState::on()->availability(),
 		);
 
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {

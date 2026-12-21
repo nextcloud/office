@@ -35,6 +35,7 @@ use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RightsList;
 use OCA\Office\Tests\Unit\Support\StoredSession;
@@ -89,8 +90,10 @@ final class WopiGateMiddlewareTest extends TestCase {
 	private bool $updateable = true;
 	private WopiTokenLookup $tokenLookup;
 	private WopiGateMiddleware $gate;
+	private EditingState $editing;
 
 	protected function setUp(): void {
+		$this->editing = EditingState::on();
 		$throttleCaches = $this->createMock(ICacheFactory::class);
 		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
@@ -125,6 +128,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			new WopiSessionAccess($userScope, new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
+			$this->editing->availability(),
 		);
 	}
 
@@ -318,6 +322,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			new WopiSessionAccess(new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
+			$this->editing->availability(),
 		);
 		$this->token();
 
@@ -486,6 +491,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			new WopiSessionAccess(new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
+			$this->editing->availability(),
 		);
 	}
 
@@ -638,6 +644,49 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->headers = ['X-WOPI-Override' => 'PUT_USER_INFO'];
 		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
 		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus('executeOperation'));
+	}
+
+	// --- while editing in Nextcloud Office is off (a legacy app enabled again: the rollback) ---
+
+	/** @return array<string, array{string, array<string, string>}> */
+	public static function changesWhileEditingIsOff(): array {
+		return [
+			'PutFile' => ['putFile', ['X-WOPI-Override' => 'PUT']],
+			'LOCK' => ['executeOperation', ['X-WOPI-Override' => 'LOCK']],
+			'REFRESH_LOCK' => ['executeOperation', ['X-WOPI-Override' => 'REFRESH_LOCK']],
+			'RENAME_FILE' => ['executeOperation', ['X-WOPI-Override' => 'RENAME_FILE']],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('changesWhileEditingIsOff')]
+	public function testWhileEditingIsOffASessionCanNotChangeTheFile(string $method, array $headers): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->token();
+		$this->headers = $headers;
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus($method));
+	}
+
+	public function testWhileEditingIsOffASessionStillReadsAndIsToldItCanNotWrite(): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->token();
+		$controller = $this->controller();
+
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$rights = $this->context($controller)->rights;
+		$this->assertTrue($rights->has(WopiRight::Read));
+		$this->assertFalse($rights->has(WopiRight::Write), 'CheckFileInfo answers UserCanWrite: false');
+		$this->assertFalse($rights->has(WopiRight::Rename));
+		$this->assertSame(0, $this->gateStatus('getFile'));
+	}
+
+	public function testWhileEditingIsOnASessionKeepsItsWrite(): void {
+		$this->token();
+		$controller = $this->controller();
+
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$this->assertTrue($this->context($controller)->rights->has(WopiRight::Write));
 	}
 
 	// --- fails closed ---

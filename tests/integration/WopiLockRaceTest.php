@@ -14,6 +14,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
@@ -177,6 +178,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(WopiSessionAccess::class),
 			Server::get(LoggerInterface::class),
 			Server::get(LogThrottle::class),
+			Server::get(EditingAvailability::class),
 		);
 		// The request passes the gate as it would over HTTP; only the lock table goes through $connection.
 		$gate->beforeController($controller, 'executeOperation');

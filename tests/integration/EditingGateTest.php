@@ -131,6 +131,20 @@ class EditingGateTest extends ScenarioTestCase {
 		$this->assertSame($sessions, $this->sessionCount());
 	}
 
+	public function testASessionOpenedBeforeARollbackReadsButCanNoLongerWrite(): void {
+		$session = $this->open($this->u2, $this->recipientFileId, EditorProfile::euroOffice());
+		$this->assertSame(200, $session->checkFileInfo()->getStatusCode());
+		$this->assertTrue($session->checkFileInfo['UserCanWrite'] ?? null, 'the recipient can write while editing is on');
+		$this->enableStandIn('richdocuments');
+		self::waitForWebServerConfig();
+
+		$this->assertSame(200, $session->checkFileInfo()->getStatusCode());
+		$this->assertFalse($session->checkFileInfo['UserCanWrite'] ?? null);
+		$this->assertSame(200, $session->getFile()->getStatusCode());
+		$this->assertSame(403, $session->lock()->getStatusCode());
+		$this->assertSame(403, $session->putFile('written after the rollback', lockFirst: false)->getStatusCode());
+	}
+
 	public function testDisablingTheLegacyAppAgainBringsEditingBack(): void {
 		$this->enableStandIn('richdocuments');
 		self::disableStandIns();

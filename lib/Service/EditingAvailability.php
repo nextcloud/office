@@ -21,8 +21,8 @@ use OCP\IConfig;
  * disabled: that is the rollback, and `occ office:switch --confirm` leaves it alone unless it is
  * given --reapply.
  *
- * Every way into editing asks this class; the overview, discovery, cleanup, the WOPI endpoints
- * and the admin settings don't.
+ * Every way into editing asks this class, and the WOPI gate takes the write rights away from
+ * sessions while it says no; the overview, discovery, cleanup and the admin settings don't ask.
  */
 final class EditingAvailability {
 	/** Apps that open office files themselves, in the order the switch disables them. */
