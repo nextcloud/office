@@ -668,6 +668,15 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus($method));
 	}
 
+	/** Save As writes a new file: as the spec, where UserCanNotWriteRelative is reported, 501. */
+	public function testWhileEditingIsOffASessionCanNotSaveACopy(): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->token();
+		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->gateStatus('executeOperation'));
+	}
+
 	public function testWhileEditingIsOffASessionStillReadsAndIsToldItCanNotWrite(): void {
 		$this->editing->enabledApps = ['richdocuments'];
 		$this->token();
@@ -678,6 +687,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertTrue($rights->has(WopiRight::Read));
 		$this->assertFalse($rights->has(WopiRight::Write), 'CheckFileInfo answers UserCanWrite: false');
 		$this->assertFalse($rights->has(WopiRight::Rename));
+		$this->assertFalse($rights->has(WopiRight::WriteRelative), 'CheckFileInfo answers UserCanNotWriteRelative: true');
 		$this->assertSame(0, $this->gateStatus('getFile'));
 	}
 

@@ -101,10 +101,11 @@ final class WopiGateMiddleware extends Middleware {
 		$rights = $access->rights;
 		if (!$this->availability->isActive()) {
 			// A session issued before editing went off (a legacy app enabled again) keeps reading,
-			// and is told it can't write, so it doesn't save over the app that edits now.
+			// and is told it can't write, so it doesn't save over the app that edits now, nor save
+			// a copy beside it.
 			$rights = $rights->intersect(Rights::of(...array_filter(
 				WopiRight::cases(),
-				static fn (WopiRight $right): bool => $right !== WopiRight::Write && $right !== WopiRight::Rename,
+				static fn (WopiRight $right): bool => !in_array($right, [WopiRight::Write, WopiRight::Rename, WopiRight::WriteRelative], true),
 			)));
 		}
 

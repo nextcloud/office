@@ -142,9 +142,11 @@ class EditingGateTest extends ScenarioTestCase {
 
 		$this->assertSame(200, $session->checkFileInfo()->getStatusCode());
 		$this->assertFalse($session->checkFileInfo['UserCanWrite'] ?? null);
+		$this->assertTrue($session->checkFileInfo['UserCanNotWriteRelative'] ?? null);
 		$this->assertSame(200, $session->getFile()->getStatusCode());
 		$this->assertSame(403, $session->lock()->getStatusCode());
 		$this->assertSame(403, $session->putFile('written after the rollback', lockFirst: false)->getStatusCode());
+		$this->assertSame(501, $session->putRelative('saved as after the rollback', 'copy-after-rollback.odt')->getStatusCode(), 'Save As');
 	}
 
 	public function testDisablingTheLegacyAppAgainBringsEditingBack(): void {
