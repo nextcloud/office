@@ -82,6 +82,28 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$this->assertTrue($body['UserCanWrite']);
 	}
 
+	/** @return array<string, array{int, string}> */
+	public static function linkPermissionsAndActions(): array {
+		return [
+			'view only' => [Constants::PERMISSION_READ, 'view'],
+			'can edit' => [Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE, 'edit'],
+		];
+	}
+
+	/** A link session that can't write opens the editor's view action. */
+	#[DataProvider('linkPermissionsAndActions')]
+	public function testOpenShareOpensTheEditorsActionForWhatTheLinkLets(int $permissions, string $action): void {
+		$file = $this->createTestFile('share-action-' . $action . '.docx');
+		$share = $this->createLinkShare($file, $permissions);
+
+		$response = static::$http->get('/index.php/apps/office/open/share/' . $share->getToken() . '?guestName=Probe', [
+			'allow_redirects' => false,
+		]);
+
+		$this->assertSame(200, $response->getStatusCode());
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/' . $action . '?', $this->editorUrlFrom($response));
+	}
+
 	public function testOpenShareStartsTheEditorInTheGuestsBrowserLanguage(): void {
 		$file = $this->createTestFile('share-language.docx');
 		$share = $this->createLinkShare($file, Constants::PERMISSION_READ);

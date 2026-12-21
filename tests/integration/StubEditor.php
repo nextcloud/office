@@ -167,8 +167,13 @@ final class StubEditor {
 		}
 		$modulus = base64_encode($details['rsa']['n']);
 		$exponent = base64_encode($details['rsa']['e']);
-		// The placeholders Euro-Office's urlsrc carries.
-		$urlsrc = htmlspecialchars($url . '/hosting/wopi/word/edit?<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', ENT_XML1);
+		// The placeholders Euro-Office's urlsrc carries. Its mobile actions are its edit and view
+		// pages with mobile=1, which its WOPI page reads to load the mobile editor.
+		$urlsrcFor = static fn (string $mode, string $mobile = ''): string => htmlspecialchars($url . '/hosting/wopi/word/' . $mode . '?' . $mobile . '<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', ENT_XML1);
+		$urlsrc = $urlsrcFor('edit');
+		$view = $urlsrcFor('view');
+		$mobileEdit = $urlsrcFor('edit', 'mobile=1&');
+		$mobileView = $urlsrcFor('view', 'mobile=1&');
 
 		return <<<XML
 			<?xml version="1.0" encoding="utf-8"?>
@@ -176,6 +181,9 @@ final class StubEditor {
 				<net-zone name="external-http">
 					<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.document">
 						<action name="edit" ext="docx" urlsrc="{$urlsrc}"/>
+						<action name="view" ext="docx" urlsrc="{$view}"/>
+						<action name="mobileEdit" ext="docx" urlsrc="{$mobileEdit}"/>
+						<action name="mobileView" ext="docx" urlsrc="{$mobileView}"/>
 					</app>
 					<app name="application/vnd.oasis.opendocument.text">
 						<action name="edit" ext="odt" urlsrc="{$urlsrc}"/>

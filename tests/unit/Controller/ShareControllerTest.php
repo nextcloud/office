@@ -13,6 +13,7 @@ use OCA\Office\Controller\ShareController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
@@ -49,6 +50,7 @@ final class ShareControllerTest extends TestCase {
 	private Node $node;
 	private ?string $urlsrc = 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>';
 	private bool $discoveryAvailable = true;
+	private bool $phone = false;
 	private int $permissions = Constants::PERMISSION_READ;
 	private ISession&MockObject $session;
 	private IUserSession&MockObject $userSession;
@@ -88,7 +90,15 @@ final class ShareControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrc')->willReturnCallback(fn (): ?string => $this->urlsrc);
+		// One discovery read per open serves the support check and the choice of action.
+		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(
+			fn (): array => $this->urlsrc === null ? [] : [
+				'edit' => $this->urlsrc,
+				'view' => str_replace('/edit?', '/view?', $this->urlsrc),
+				'mobileEdit' => str_replace('/edit?', '/edit?mobile=1&', $this->urlsrc),
+				'mobileView' => str_replace('/edit?', '/view?mobile=1&', $this->urlsrc),
+			],
+		);
 
 		$this->controller = new ShareController(
 			'office',
@@ -102,6 +112,7 @@ final class ShareControllerTest extends TestCase {
 			$urlGenerator,
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
+			new EditorActionChooser($this->request()),
 		);
 	}
 
@@ -134,6 +145,13 @@ final class ShareControllerTest extends TestCase {
 	/** The session as NC core leaves it once a visitor has entered link passwords at /s/{token}. */
 	private function sessionHolds(array $values): void {
 		$this->session->method('get')->willReturnCallback(fn (string $key): mixed => $values[$key] ?? null);
+	}
+
+	/** A request whose user agent is a phone's when $this->phone says so. */
+	private function request(): IRequest {
+		$request = $this->createMock(IRequest::class);
+		$request->method('isUserAgent')->willReturnCallback(fn (): bool => $this->phone);
+		return $request;
 	}
 
 	private function initialStateRecorder(): IInitialState {
@@ -180,6 +198,30 @@ final class ShareControllerTest extends TestCase {
 		$response = $this->controller->openShare('shareTok');
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
+	}
+
+	/** @return array<string, array{bool, bool, string}> */
+	public static function linkRights(): array {
+		return [
+			'view only' => [false, false, 'view?'],
+			'can edit' => [true, false, 'edit?'],
+			'view only, phone' => [false, true, 'view?mobile=1&'],
+			'can edit, phone' => [true, true, 'edit?mobile=1&'],
+		];
+	}
+
+	/** A session that can't write opens the editor's view action, and a phone its mobile editor. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('linkRights')]
+	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, bool $phone, string $page): void {
+		$this->phone = $phone;
+		$issued = $this->wopi();
+		$issued->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
+		$this->tokenIssuer->method('forShareLink')->willReturn($issued);
+		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
+			->with('http://eo-internal/hosting/wopi/word/' . $page . '<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $page . 'wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
 	}
 
 	public function testLoggedInUserWithOwnAccessGetsTheirOwnToken(): void {
@@ -257,6 +299,14 @@ final class ShareControllerTest extends TestCase {
 		$this->urlsrc = null;
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	/** A type the editor has no action for is refused before a session is issued. */
+	public function testAFileTypeTheEditorDoesNotOpenIs415(): void {
+		$this->urlsrc = null;
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+
+		$this->assertSame(Http::STATUS_UNSUPPORTED_MEDIA_TYPE, $this->controller->openShare('shareTok')->getStatus());
 	}
 
 	public function testUnreachableEditorServerIs503NotUnsupportedType(): void {

@@ -13,6 +13,7 @@ use OCA\Office\Controller\EditorController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
@@ -38,7 +39,16 @@ final class EditorControllerTest extends TestCase {
 	private array $initialState = [];
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
+	private bool $phone = false;
+	/** @var array<string, string> */
+	private array $urlsrcs = [
+		'edit' => 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+		'view' => 'http://eo-internal/hosting/wopi/word/view?<rs=DC_LLCC&>',
+		'mobileEdit' => 'http://eo-internal/hosting/wopi/word/edit?mobile=1&<rs=DC_LLCC&>',
+		'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&<rs=DC_LLCC&>',
+	];
 	private EditorController $controller;
+	private Wopi $session;
 
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
@@ -53,6 +63,7 @@ final class EditorControllerTest extends TestCase {
 		$wopi = new Wopi();
 		$wopi->setServerHost('http://nc.local/');
 		$wopi->setExpiry(1700036000);
+		$this->session = $wopi;
 
 		$tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
@@ -62,7 +73,8 @@ final class EditorControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrc')->willReturn('http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>');
+		// One discovery read per open serves the support check and the choice of action.
+		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(fn (): array => $this->urlsrcs);
 
 		$this->controller = new EditorController(
 			'office',
@@ -75,7 +87,15 @@ final class EditorControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			'alice',
+			new EditorActionChooser($this->request()),
 		);
+	}
+
+	/** A request whose user agent is a phone's when $this->phone says so. */
+	private function request(): IRequest {
+		$request = $this->createMock(IRequest::class);
+		$request->method('isUserAgent')->willReturnCallback(fn (): bool => $this->phone);
+		return $request;
 	}
 
 	private function initialStateRecorder(): IInitialState {
@@ -84,6 +104,28 @@ final class EditorControllerTest extends TestCase {
 			$this->initialState[$key] = $data;
 		});
 		return $initialState;
+	}
+
+	/** @return array<string, array{bool, bool, string}> */
+	public static function sessionRights(): array {
+		return [
+			'read only' => [false, false, 'view?'],
+			'can write' => [true, false, 'edit?'],
+			'read only, phone' => [false, true, 'view?mobile=1&'],
+			'can write, phone' => [true, true, 'edit?mobile=1&'],
+		];
+	}
+
+	/** A session that can't write opens the editor's view action, and a phone its mobile editor. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('sessionRights')]
+	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, bool $phone, string $page): void {
+		$this->phone = $phone;
+		$this->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
+		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
+			->with('http://eo-internal/hosting/wopi/word/' . $page . '<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $page . 'wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82));
 	}
 
 	public function testEditorPageAllowsTheEditorUrlOrigin(): void {
@@ -131,5 +173,25 @@ final class EditorControllerTest extends TestCase {
 		$response = $this->controller->open(82);
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $response->getStatus());
+	}
+
+	/** @return array<string, array{array<string, string>}> */
+	public static function actionsTheEditorDoesNotOpenAFileWith(): array {
+		return [
+			'none' => [[]],
+			'mobile only' => [['mobileEdit' => 'http://eo-internal/hosting/wopi/word/edit?mobile=1&', 'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&']],
+		];
+	}
+
+	/**
+	 * A type the editor has no edit or view action for is refused before a session is issued.
+	 *
+	 * @param array<string, string> $urlsrcs
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('actionsTheEditorDoesNotOpenAFileWith')]
+	public function testAFileTypeTheEditorDoesNotOpenIs415(array $urlsrcs): void {
+		$this->urlsrcs = $urlsrcs;
+
+		$this->assertSame(Http::STATUS_UNSUPPORTED_MEDIA_TYPE, $this->controller->open(82)->getStatus());
 	}
 }
