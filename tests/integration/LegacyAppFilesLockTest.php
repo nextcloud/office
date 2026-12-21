@@ -85,10 +85,10 @@ class LegacyAppFilesLockTest extends ScenarioTestCase {
 		Server::get(IAppConfig::class)->deleteKey('office', EditingAvailability::ACTIVATED);
 
 		$this->assertSame(0, $occ->execute([], ['capture_stderr_separately' => true]));
-		$this->assertStringContainsString('richdocuments holds a Files lock on 1 files', $occ->getDisplay());
+		$this->assertStringContainsString('Stub richdocuments (richdocuments) holds a Files lock on 1 files', $occ->getDisplay());
 
 		$this->assertSame(0, $occ->execute(['--confirm' => true], ['capture_stderr_separately' => true]), $occ->getErrorOutput());
-		$this->assertStringContainsString('Disabled richdocuments and released its Files locks on 1 files.', $occ->getDisplay());
+		$this->assertStringContainsString('Disabled Stub richdocuments (richdocuments) and released its Files locks on 1 files.', $occ->getDisplay());
 		$this->assertSame([], Server::get(ILockManager::class)->getLocks($this->file->getId()));
 	}
 

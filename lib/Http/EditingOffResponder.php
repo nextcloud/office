@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Http;
 
 use OCA\Office\Service\EditingAvailability;
+use OCA\Office\Service\LegacyAppNames;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -27,6 +28,7 @@ use OCP\IUserSession;
 final class EditingOffResponder {
 	public function __construct(
 		private EditingAvailability $availability,
+		private LegacyAppNames $names,
 		private IUserSession $userSession,
 		private IGroupManager $groupManager,
 		private IURLGenerator $urlGenerator,
@@ -40,7 +42,11 @@ final class EditingOffResponder {
 			return new RedirectResponse($this->urlGenerator->linkToRoute('files.view.showFile', ['fileid' => $fileId]));
 		}
 
-		$response = new TemplateResponse('core', '403', ['message' => $this->reason()], TemplateResponse::RENDER_AS_GUEST);
+		// Core's page prints the message as text, so the way to the file is its address.
+		$message = $this->reason() . ' ' . $this->l10n->t('The file in Files: %s', [
+			$this->urlGenerator->linkToRouteAbsolute('files.view.showFile', ['fileid' => $fileId]),
+		]);
+		$response = new TemplateResponse('core', '403', ['message' => $message], TemplateResponse::RENDER_AS_GUEST);
 		$response->setStatus(Http::STATUS_FORBIDDEN);
 		return $response;
 	}
@@ -51,12 +57,11 @@ final class EditingOffResponder {
 
 	private function reason(): string {
 		if (!$this->availability->isConnectionConfigured()) {
-			return $this->l10n->t('Editing in Nextcloud Office is off: no editor server is set up. Set one up in the administration settings.');
+			return $this->l10n->t('Editing in Nextcloud Office is off: no editor server is set up. Set one up in Administration settings > Connected accounts > Nextcloud Office.');
 		}
-		// By id: "Nextcloud Office" is also the name of the eurooffice app.
 		$apps = $this->availability->enabledLegacyApps();
 		if ($apps !== [] && !$this->availability->allowsAlongsideLegacyApps()) {
-			$ids = implode(', ', $apps);
+			$ids = $this->names->list($apps);
 			if ($this->availability->isActivated()) {
 				// Enabled again after the switch: the rollback.
 				return $this->l10n->n(

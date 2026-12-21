@@ -40,7 +40,7 @@ class EditingSetupCheckTest extends IntegrationTestCase {
 
 		$result = $this->checkResult();
 		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
-		$this->assertStringContainsString('the app richdocuments is enabled', (string)$result->getDescription());
+		$this->assertStringContainsString('the app Stub richdocuments (richdocuments) is enabled', (string)$result->getDescription());
 	}
 
 	public function testTheCommandTheWarningNamesDisablesAnAppWhoseFolderIsGone(): void {

@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Support;
 
 use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Service\EditingAvailability;
+use OCA\Office\Service\LegacyAppNames;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
@@ -64,6 +65,9 @@ final class EditingState {
 		$groupManager = $this->stub(IGroupManager::class);
 		$groupManager->method('isAdmin')->willReturnCallback(fn (string $uid): bool => $this->isAdmin && $uid === $this->userId);
 		$urlGenerator = $this->stub(IURLGenerator::class);
+		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(
+			static fn (string $route, array $params = []): string => 'https://cloud.example/index.php/f/' . (string)$params['fileid'],
+		);
 		$urlGenerator->method('linkToRoute')->willReturnCallback(
 			static fn (string $route, array $params = []): string => match ($route) {
 				'files.view.showFile' => '/index.php/f/' . (string)$params['fileid'],
@@ -71,7 +75,18 @@ final class EditingState {
 				default => "/$route",
 			},
 		);
-		return new EditingOffResponder($this->availability(), $userSession, $groupManager, $urlGenerator, $this->l10n());
+		return new EditingOffResponder($this->availability(), $this->names(), $userSession, $groupManager, $urlGenerator, $this->l10n());
+	}
+
+	/** richdocuments named as on Nextcloud 36, eurooffice as eurooffice-nextcloud names itself. */
+	public function names(): LegacyAppNames {
+		$appManager = $this->stub(IAppManager::class);
+		$appManager->method('getAppInfo')->willReturnCallback(static fn (string $id): ?array => match ($id) {
+			'richdocuments' => ['name' => 'Collabora Online'],
+			'eurooffice' => ['name' => 'Nextcloud Office'],
+			default => null,
+		});
+		return new LegacyAppNames($appManager);
 	}
 
 	/** Translates to the English text, with the parameters filled in. */

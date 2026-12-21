@@ -74,7 +74,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->enableStandIn('eurooffice');
 
 		$this->assertSame(0, $this->occ([]), $this->tester->getDisplay());
-		$this->assertStringContainsString('Apps to disable: eurooffice', $this->tester->getDisplay());
+		$this->assertStringContainsString('Apps to disable: Stub eurooffice (eurooffice)', $this->tester->getDisplay());
 		$this->assertStringContainsString('--confirm', $this->tester->getDisplay());
 		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
 		$this->assertFalse($this->availability()->isActivated());
@@ -94,7 +94,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->enableStandIn('richdocuments');
 
 		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
-		$this->assertStringContainsString("Disabled richdocuments.\nDisabled onlyoffice.\nEditing in Nextcloud Office is on.", $this->tester->getDisplay());
+		$this->assertStringContainsString("Disabled Stub richdocuments (richdocuments).\nDisabled Stub onlyoffice (onlyoffice).\nEditing in Nextcloud Office is on.", $this->tester->getDisplay());
 		$this->assertSame('', $this->tester->getErrorOutput());
 		$this->assertSame([], $this->availability()->enabledLegacyApps());
 		$this->assertTrue($this->availability()->isActivated());
@@ -169,7 +169,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->enableStandIn('eurooffice');
 
 		$this->assertSame(0, $this->occ(['--confirm' => true, '--reapply' => true]), $this->tester->getErrorOutput());
-		$this->assertStringContainsString('Disabled eurooffice.', $this->tester->getDisplay());
+		$this->assertStringContainsString('Disabled Stub eurooffice (eurooffice).', $this->tester->getDisplay());
 		$this->assertTrue($this->availability()->isActive());
 	}
 
@@ -189,7 +189,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');
 
 		$this->assertSame(4, $this->occ(['--confirm' => true]));
-		$this->assertStringContainsString('Disabling officeonline failed', $this->tester->getErrorOutput());
+		$this->assertStringContainsString('Disabling Stub officeonline that fails to disable (officeonline) failed', $this->tester->getErrorOutput());
 		$this->assertStringContainsString('Enabled again: richdocuments, officeonline. Still disabled: none', $this->tester->getErrorOutput());
 		$appManager = Server::get(IAppManager::class);
 		$this->assertTrue($appManager->isEnabledForAnyone('richdocuments'));

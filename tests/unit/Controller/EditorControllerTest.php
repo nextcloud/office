@@ -270,7 +270,7 @@ final class EditorControllerTest extends TestCase {
 		$this->assertSame(['core', '403', TemplateResponse::RENDER_AS_GUEST], [$response->getApp(), $response->getTemplateName(), $response->getRenderAs()]);
 		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 		$this->assertSame(
-			'Editing in Nextcloud Office is off while the app eurooffice is enabled. Disable it to use Nextcloud Office again.',
+			'Editing in Nextcloud Office is off while the app eurooffice (Euro-Office connector) is enabled. Disable it to use Nextcloud Office again. The file in Files: https://cloud.example/index.php/f/82',
 			$response->getParams()['message'],
 		);
 	}

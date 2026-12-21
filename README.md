@@ -47,16 +47,25 @@ docker compose exec --user www-data nextcloud php occ app:enable office
 ```
 
 Editing stays off until the switch to this app is made. Once the editor server is
-set up (the admin settings, or `occ config:app:set office wopi_url`), run:
+set up (Administration settings > Connected accounts > Nextcloud Office, or
+`occ config:app:set office wopi_url`), run:
 
 ```bash
 docker compose exec --user www-data nextcloud php occ office:switch --confirm
 ```
 
 It disables richdocuments, eurooffice, onlyoffice and officeonline where they are
-enabled; without `--confirm` it only lists what it would do. To develop next to one
-of them instead, set `'office.dev_allow_alongside_legacy_apps' => true` in
-config.php; the admin overview warns while it is set.
+enabled; without `--confirm` it only lists what it would do. An existing install,
+including one that already edits with this app, needs this once after upgrading to
+a version with the switch: nothing turns editing on by itself. Enabling one of those
+apps again afterwards is the rollback, and `--confirm` leaves it alone unless given
+`--reapply`. To develop next to one of them instead, set
+`'office.dev_allow_alongside_legacy_apps' => true` in config.php; the admin overview
+warns while it is set.
+
+eurooffice-nextcloud is also called "Nextcloud Office" and has an admin section of
+that name; this app's settings are the "Nextcloud Office" heading under Connected
+accounts.
 
 ### 3. Build the frontend
 

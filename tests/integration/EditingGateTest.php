@@ -111,7 +111,9 @@ class EditingGateTest extends ScenarioTestCase {
 		$body = (string)$response->getBody();
 		$this->assertStringContainsString('Access forbidden', $body);
 		// IntegrationTestCase made the switch, so this is the rollback.
-		$this->assertStringContainsString('Editing in Nextcloud Office is off while the app officeonline is enabled. Disable it to use Nextcloud Office again.', $body);
+		$this->assertStringContainsString('Editing in Nextcloud Office is off while the app Stub officeonline (officeonline) is enabled. Disable it to use Nextcloud Office again.', $body);
+		$this->assertStringContainsString('The file in Files: http', $body);
+		$this->assertStringContainsString('/f/' . $adminFile->getId(), $body);
 		$this->assertSame($sessions, $this->sessionCount());
 		$adminFile->delete();
 	}

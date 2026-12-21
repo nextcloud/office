@@ -55,7 +55,7 @@ final class EditingOffResponderTest extends TestCase {
 		$state->officeConfig = ['editing_activated' => 'yes'];
 
 		$this->assertSame(
-			'Editing in Nextcloud Office is off: no editor server is set up. Set one up in the administration settings.',
+			'Editing in Nextcloud Office is off: no editor server is set up. Set one up in Administration settings > Connected accounts > Nextcloud Office. The file in Files: https://cloud.example/index.php/f/82',
 			$this->adminMessage($state),
 		);
 	}
@@ -66,7 +66,7 @@ final class EditingOffResponderTest extends TestCase {
 		$state->officeConfig = ['wopi_url' => 'https://editor.example'];
 
 		$this->assertSame(
-			'Editing in Nextcloud Office is off while the apps richdocuments, eurooffice are enabled. "occ office:switch --confirm" disables them and turns editing on.',
+			'Editing in Nextcloud Office is off while the apps Collabora Online (richdocuments), eurooffice (Euro-Office connector) are enabled. "occ office:switch --confirm" disables them and turns editing on. The file in Files: https://cloud.example/index.php/f/82',
 			$this->adminMessage($state),
 		);
 	}
@@ -76,7 +76,7 @@ final class EditingOffResponderTest extends TestCase {
 		$state->enabledApps = ['eurooffice'];
 
 		$this->assertSame(
-			'Editing in Nextcloud Office is off while the app eurooffice is enabled. Disable it to use Nextcloud Office again.',
+			'Editing in Nextcloud Office is off while the app eurooffice (Euro-Office connector) is enabled. Disable it to use Nextcloud Office again. The file in Files: https://cloud.example/index.php/f/82',
 			$this->adminMessage($state),
 		);
 	}
@@ -86,7 +86,7 @@ final class EditingOffResponderTest extends TestCase {
 		$state->officeConfig = ['wopi_url' => 'https://editor.example'];
 
 		$this->assertSame(
-			'Editing in Nextcloud Office is off until "occ office:switch --confirm" turns it on.',
+			'Editing in Nextcloud Office is off until "occ office:switch --confirm" turns it on. The file in Files: https://cloud.example/index.php/f/82',
 			$this->adminMessage($state),
 		);
 	}
@@ -97,7 +97,7 @@ final class EditingOffResponderTest extends TestCase {
 		$state->devAlongside = true;
 
 		$this->assertSame(
-			'Editing in Nextcloud Office is off until "occ office:switch --confirm" turns it on.',
+			'Editing in Nextcloud Office is off until "occ office:switch --confirm" turns it on. The file in Files: https://cloud.example/index.php/f/82',
 			$this->adminMessage($state),
 		);
 	}

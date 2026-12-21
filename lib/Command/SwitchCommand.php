@@ -12,6 +12,7 @@ namespace OCA\Office\Command;
 use OCA\Office\Exception\SwitchRefusedException;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditingSwitch;
+use OCA\Office\Service\LegacyAppNames;
 use OCA\Office\Service\PreflightReport;
 use OCA\Office\Service\SwitchPreflight;
 use Symfony\Component\Console\Command\Command;
@@ -48,6 +49,7 @@ final class SwitchCommand extends Command {
 		private SwitchPreflight $preflight,
 		private EditingSwitch $switch,
 		private EditingAvailability $availability,
+		private LegacyAppNames $names,
 	) {
 		parent::__construct();
 	}
@@ -93,7 +95,7 @@ final class SwitchCommand extends Command {
 		if ($report->isRolledBack() && !$input->getOption('reapply')) {
 			$errors->writeln(sprintf(
 				'Editing in Nextcloud Office was switched on, and %s has been enabled again since: that is the rollback. Nothing changed. Run with --confirm --reapply to disable it again.',
-				implode(', ', $report->legacyApps),
+				$this->names->list($report->legacyApps),
 			));
 			return self::EXIT_ROLLED_BACK;
 		}
@@ -117,19 +119,20 @@ final class SwitchCommand extends Command {
 
 		foreach ($result->disabled as $appId) {
 			$released = $result->released[$appId] ?? 0;
-			$output->writeln($released === 0 ? "Disabled $appId." : "Disabled $appId and released its Files locks on $released files.");
+			$label = $this->names->label($appId);
+			$output->writeln($released === 0 ? "Disabled $label." : "Disabled $label and released its Files locks on $released files.");
 		}
 		foreach ($result->notReleased as $appId => $fileIds) {
 			$errors->writeln(sprintf(
 				'%s still holds a Files lock on files %s; release each with occ files:lock --unlock <file id>.',
-				$appId, implode(', ', $fileIds),
+				$this->names->label($appId), implode(', ', $fileIds),
 			));
 		}
 		// Read again: an admin can enable an app while the switch runs.
 		if (!$this->availability->isActive()) {
 			$enabled = $this->availability->enabledLegacyApps();
 			if ($enabled !== []) {
-				$errors->writeln(sprintf('%s was enabled while the switch ran, so editing in Nextcloud Office is still off.', implode(', ', $enabled)));
+				$errors->writeln(sprintf('%s was enabled while the switch ran, so editing in Nextcloud Office is still off.', $this->names->list($enabled)));
 				return self::EXIT_ROLLED_BACK;
 			}
 			$errors->writeln('The switch was made, but editing in Nextcloud Office is still off. Run occ setupchecks for the reason.');
@@ -148,21 +151,21 @@ final class SwitchCommand extends Command {
 			return;
 		}
 
-		$output->writeln('Apps to disable: ' . implode(', ', $report->legacyApps));
+		$output->writeln('Apps to disable: ' . $this->names->list($report->legacyApps));
 		foreach ($report->openFiles as $appId => $count) {
 			if ($count > 0) {
-				$output->writeln("$appId has an unexpired session on $count files: whoever has them open loses unsaved changes.");
+				$output->writeln($this->names->label($appId) . " has an unexpired session on $count files: whoever has them open loses unsaved changes.");
 			}
 		}
 		foreach ($report->appLocks as $appId => $count) {
 			if ($count > 0) {
-				$output->writeln("$appId holds a Files lock on $count files; the switch releases them.");
+				$output->writeln($this->names->label($appId) . " holds a Files lock on $count files; the switch releases them.");
 			}
 		}
 		foreach ($report->blockingControls as $control) {
 			$errors->writeln(sprintf(
 				'%s enforces %s (%s), which Nextcloud Office doesn\'t support yet.',
-				$control['app'], self::CONTROLS[$control['control']] ?? $control['control'],
+				$this->names->label($control['app']), self::CONTROLS[$control['control']] ?? $control['control'],
 				str_starts_with($control['setting'], 'config.php ') ? $control['setting'] : 'app config ' . $control['setting'],
 			));
 		}
@@ -177,7 +180,7 @@ final class SwitchCommand extends Command {
 				'The editor server\'s discovery could not be read, so nothing was changed. The Nextcloud log has the details.',
 				self::EXIT_EDITOR_UNREACHABLE,
 			],
-			SwitchRefusedException::DISABLE_FAILED => [self::undone('Disabling ' . ($e->details['app'] ?? '?') . ' failed', $e), self::EXIT_FAILED_UNDONE],
+			SwitchRefusedException::DISABLE_FAILED => [self::undone('Disabling ' . $this->names->label($e->details['app'] ?? '?') . ' failed', $e), self::EXIT_FAILED_UNDONE],
 			SwitchRefusedException::ACTIVATE_FAILED => ['Recording the switch failed, so nothing was changed. The Nextcloud log has the details.', self::EXIT_REFUSED],
 		};
 		$errors->writeln($message);

@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 
 final class EditingSetupCheckTest extends TestCase {
 	private function check(EditingState $state): SetupResult {
-		return (new EditingSetupCheck($state->availability(), $state->l10n()))->run();
+		return (new EditingSetupCheck($state->availability(), $state->names(), $state->l10n()))->run();
 	}
 
 	public function testOnIsASuccess(): void {
@@ -34,7 +34,7 @@ final class EditingSetupCheckTest extends TestCase {
 
 		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
 		$this->assertSame(
-			'Editing in Nextcloud Office is off while the apps richdocuments, officeonline are enabled. Disable them to use Nextcloud Office again; "occ app:disable richdocuments officeonline" works even if an app\'s folder is gone.',
+			'Editing in Nextcloud Office is off while the apps Collabora Online (richdocuments), officeonline (Office Online connector) are enabled. Disable them to use Nextcloud Office again; "occ app:disable richdocuments officeonline" works even if an app\'s folder is gone.',
 			$result->getDescription(),
 		);
 	}
@@ -46,7 +46,7 @@ final class EditingSetupCheckTest extends TestCase {
 		$result = $this->check($state);
 
 		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
-		$this->assertStringStartsWith('"office.dev_allow_alongside_legacy_apps" is set in config.php, so editing in Nextcloud Office runs alongside richdocuments.', (string)$result->getDescription());
+		$this->assertStringStartsWith('"office.dev_allow_alongside_legacy_apps" is set in config.php, so editing in Nextcloud Office runs alongside Collabora Online (richdocuments).', (string)$result->getDescription());
 	}
 
 	public function testTheDevSettingIsAWarningOnItsOwn(): void {
@@ -67,6 +67,15 @@ final class EditingSetupCheckTest extends TestCase {
 
 		$this->assertSame(SetupResult::INFO, $result->getSeverity());
 		$this->assertStringContainsString('"occ office:switch --confirm"', (string)$result->getDescription());
+	}
+
+	public function testSaysWhereTheEditorServerIsSetUp(): void {
+		$state = EditingState::off();
+		$state->officeConfig = ['wopi_url' => 'https://editor.example'];
+		$this->assertStringContainsString('Administration settings > Connected accounts > Nextcloud Office', (string)$this->check($state)->getDescription());
+
+		$state->officeConfig = [];
+		$this->assertStringContainsString('Administration settings > Connected accounts > Nextcloud Office', (string)$this->check($state)->getDescription());
 	}
 
 	public function testNothingSetUpIsNotFlagged(): void {
