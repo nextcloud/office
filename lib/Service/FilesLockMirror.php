@@ -120,11 +120,12 @@ final class FilesLockMirror {
 	 *
 	 * @return bool false when the lock could not be released: a caller that can retry keeps its
 	 *              WOPI lock row until it can, and reports a lock that stays stuck. A lock that
-	 *              won't go isn't logged here, as a retrying caller would log it every time; an
-	 *              error is, with its cause, every time it happens.
+	 *              won't go isn't logged here, as a retrying caller would log it every time. An
+	 *              error is logged with its cause: as a warning, or with $logErrors false, for a
+	 *              caller that retries often and warns only now and then, at debug.
 	 */
-	public function release(int $fileId): bool {
-		return $this->releaseFile($fileId, keepForLiveLock: true);
+	public function release(int $fileId, bool $logErrors = true): bool {
+		return $this->releaseFile($fileId, keepForLiveLock: true, logErrors: $logErrors);
 	}
 
 	/**
@@ -200,7 +201,7 @@ final class FilesLockMirror {
 		}
 	}
 
-	private function releaseFile(int $fileId, bool $keepForLiveLock): bool {
+	private function releaseFile(int $fileId, bool $keepForLiveLock, bool $logErrors = true): bool {
 		if (!$this->lockManager->isLockProviderAvailable()) {
 			return true;
 		}
@@ -221,7 +222,12 @@ final class FilesLockMirror {
 			return true;
 		} catch (\Throwable $e) {
 			// One file's failure mustn't stop the job or the listener releasing the rest.
-			$this->logger->warning('Could not release the Files lock on file {fileId}', ['fileId' => $fileId, 'exception' => $e]);
+			$context = ['fileId' => $fileId, 'exception' => $e];
+			if ($logErrors) {
+				$this->logger->warning('Could not release the Files lock on file {fileId}', $context);
+			} else {
+				$this->logger->debug('Could not release the Files lock on file {fileId}', $context);
+			}
 			return false;
 		}
 	}

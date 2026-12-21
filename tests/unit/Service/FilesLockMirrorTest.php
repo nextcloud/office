@@ -169,6 +169,15 @@ final class FilesLockMirrorTest extends TestCase {
 		$this->mirror()->releaseAll();
 	}
 
+	/** For a caller that tries again soon: its error goes to the debug log, not the warnings. */
+	public function testAReleaseThatIsToldNotToLogItsErrorLogsItAtDebug(): void {
+		$this->recordUnlocks(failingFileId: 10);
+		$this->logger->expects($this->never())->method('warning');
+		$this->logger->expects($this->once())->method('debug');
+
+		$this->assertFalse($this->mirror()->release(10, logErrors: false));
+	}
+
 	public function testAFileWithoutALockOfThisAppsIsNotAnError(): void {
 		$this->lockManager->method('unlock')->willThrowException(new PreConditionNotMetException('No lock found'));
 		$this->locks->method('findByFileId')->willReturn(null);

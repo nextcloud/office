@@ -35,6 +35,8 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 	private LoggerInterface&MockObject $logger;
 	/** The job's clock; starts at the real one, which WopiLock::isExpired() reads. */
 	private int $now;
+	/** When the job last started, as the job list records it: 0 for never. */
+	private int $jobLastRun = 0;
 	/** @var array<int, array{int, int}> lock rows by row ID: file ID, expiry */
 	private array $rows = [];
 	/** @var array<string, int> */
@@ -122,7 +124,10 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 			return true;
 		});
 		$job = new ReleaseExpiredLocksJob($time, $this->locks, $filesLock, $appConfig, $this->logger, $batchSize);
+		$job->setLastRun($this->jobLastRun);
 		(new \ReflectionMethod($job, 'run'))->invoke($job, null);
+		// The job list records a run as it starts.
+		$this->jobLastRun = $this->now;
 		// Every lock removed in Files is a fresh one for the next run.
 		$this->filesUnlocked = [];
 	}
@@ -181,6 +186,61 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 
 		$this->assertArrayHasKey(7, $this->rows);
 		$this->assertCount(12, $this->events, 'six unlocks a run');
+	}
+
+	/** Not every five minutes: that would bury the warning that matters. */
+	public function testAReleaseThatFailsWithAnErrorIsLoggedWithItsCauseTheFirstTimeThenOnceADay(): void {
+		$this->rows = [7 => [70, $this->now - 10]];
+		$this->failing = [70];
+		$causes = 0;
+		$this->mirrorLogger->method('warning')->willReturnCallback(function (string $message, array $context) use (&$causes): void {
+			$this->assertInstanceOf(\RuntimeException::class, $context['exception'] ?? null, 'with its cause');
+			$causes++;
+		});
+		$start = $this->now;
+
+		foreach ([0, 300, 600, self::DAY + 10, self::DAY + 310, 2 * self::DAY + 20, 2 * self::DAY + 320] as $at) {
+			$this->now = $start + $at;
+			$this->runJob();
+		}
+
+		$this->assertSame(3, $causes, 'the first try, then the first try of each day');
+		$this->assertCount(5, $this->events, 'tried every five minutes for a day, then once a day');
+	}
+
+	public function testALockThatExpiredSinceTheLastRunIsLoggedEvenWhenAnOlderOneIsNot(): void {
+		$this->rows = [7 => [70, $this->now - 10]];
+		$this->failing = [70, 80];
+		$warned = [];
+		$this->mirrorLogger->method('warning')->willReturnCallback(function (string $message, array $context) use (&$warned): void {
+			$warned[] = $context['fileId'];
+		});
+
+		$this->runJob();
+		$this->now += 300;
+		$this->rows[8] = [80, $this->now - 10];
+		$this->runJob();
+
+		$this->assertSame([70, 80], $warned);
+	}
+
+	public function testALockAnEarlierRunAlreadyTriedIsLoggedAtDebug(): void {
+		$this->jobLastRun = $this->now - 60;
+		$this->rows = [7 => [70, $this->now - 120]];
+		$this->failing = [70];
+		$this->mirrorLogger->expects($this->never())->method('warning');
+		$this->mirrorLogger->expects($this->once())->method('debug');
+
+		$this->runJob();
+	}
+
+	public function testAfterTheClockWentBackAFailingReleaseIsLoggedAsIfTriedForTheFirstTime(): void {
+		$this->jobLastRun = $this->now + 3600;
+		$this->rows = [7 => [70, $this->now - 10]];
+		$this->failing = [70];
+		$this->mirrorLogger->expects($this->once())->method('warning');
+
+		$this->runJob();
 	}
 
 	public function testAStuckLockIsLoggedOnceThenRetriedQuietlyOnceADayUntilItGoes(): void {

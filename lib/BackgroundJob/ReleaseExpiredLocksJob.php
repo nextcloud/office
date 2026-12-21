@@ -46,7 +46,15 @@ final class ReleaseExpiredLocksJob extends TimedJob {
 	protected function run(mixed $argument): void {
 		$now = $this->time->getTime();
 		$stuckBefore = $now - self::STUCK_AFTER;
-		$this->releaseExpired(expiredBefore: null, expiredSince: $stuckBefore);
+		// A release that fails with an error warns, with its cause, the first time it's tried, and
+		// at the daily retry; the tries every run in between log it at debug, or the warnings for
+		// one file would bury the rest. Locks that expired since the last run started (the job list
+		// records the start, so this is the previous run's) are tried for the first time. A last run
+		// ahead of the clock (the clock went back) or none at all: every lock is, as if for the first.
+		$lastRun = $this->getLastRun();
+		$firstTrySince = $lastRun <= $now ? max($lastRun, $stuckBefore) : $stuckBefore;
+		$this->releaseExpired(expiredBefore: null, expiredSince: $firstTrySince);
+		$this->releaseExpired(expiredBefore: $firstTrySince, expiredSince: $stuckBefore, logErrors: false);
 
 		// A lock stuck that long has failed every release since (its storage gone, say). Its row
 		// stays, so that it is released once the cause clears, but it is retried only once a day.
@@ -80,14 +88,14 @@ final class ReleaseExpiredLocksJob extends TimedJob {
 	 *
 	 * @return list<int> the files whose lock could not be released
 	 */
-	private function releaseExpired(?int $expiredBefore, ?int $expiredSince): array {
+	private function releaseExpired(?int $expiredBefore, ?int $expiredSince, bool $logErrors = true): array {
 		$unreleased = [];
 		$after = 0;
 		do {
 			$expired = $this->locks->getExpiredLocks($after, $this->batchSize, $expiredBefore, $expiredSince);
 			$released = [];
 			foreach ($expired as $id => $fileId) {
-				if ($this->filesLock->release($fileId)) {
+				if ($this->filesLock->release($fileId, $logErrors)) {
 					$released[] = $id;
 				} else {
 					$unreleased[] = $fileId;
