@@ -340,6 +340,19 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('<stored/>', $this->service->get());
 	}
 
+	/**
+	 * A discovery document that isn't UTF-8 parses, but MySQL and PostgreSQL refuse to store it:
+	 * it counts as a failed fetch, and the stored one is kept.
+	 */
+	public function testADocumentThatIsNotUtf8IsNotStored(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml(self::SIGNING);
+		$this->mockFetchReturns("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<wopi-discovery><net-zone name=\"caf\xe9\"/></wopi-discovery>");
+
+		$this->assertFalse($this->service->refresh(force: true, acceptUnsigned: true));
+		$this->assertSame(self::SIGNING, $this->service->get());
+	}
+
 	public function testADocumentWithProofKeysIsNotReplacedByOneWithout(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->withDiscoveryXml(self::SIGNING);

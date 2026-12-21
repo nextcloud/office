@@ -131,6 +131,54 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertSame(0, $this->runSetup(['--allowlist' => '192.0.2.10']), $this->tester->getDisplay());
 	}
 
+	/**
+	 * Anything else that stops the save, here a setting stored with another type, is reported and
+	 * exits 2, not 1, which scripts read as saved with a warning.
+	 */
+	public function testAFailedSaveIsReportedAndExitsTwo(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
+		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
+
+		$this->assertSame(2, $this->runSetup(['--public-wopi-url' => 'https://office.example.com', '--output' => 'json']), $this->tester->getDisplay());
+
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertFalse($report['saved']);
+		$this->assertStringContainsString('Saving the settings failed', $report['error']);
+	}
+
+	/** A plain rerun reads every stored setting, so a stored one of another type fails there. */
+	public function testAStoredSettingOfAnotherTypeIsReportedOnAPlainRerun(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
+		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
+
+		$this->assertSame(2, $this->runSetup(['--output' => 'json']), $this->tester->getDisplay());
+
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertFalse($report['saved']);
+		$this->assertStringStartsWith('Reading the stored settings failed', $report['error']);
+		$this->assertStringEndsWith('Nothing was saved.', $report['error']);
+	}
+
+	/**
+	 * A failure once the settings are written, here storing the editor's discovery, says they
+	 * were saved: they are in force, and the old editor's discovery may be gone.
+	 */
+	public function testAFailureAfterSavingSaysTheSettingsWereSaved(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
+		$this->appConfig->setValueInt(Application::APP_ID, 'supported_mimes', 1);
+		try {
+			$this->assertSame(2, $this->runSetup(['--callback-url' => 'http://nextcloud.internal', '--output' => 'json']), $this->tester->getDisplay());
+		} finally {
+			$this->appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
+		}
+
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertTrue($report['saved']);
+		$this->assertStringStartsWith("Settings saved, but updating the editor server's discovery failed", $report['error']);
+		$this->assertSame('http://nextcloud.internal', $report['settings']['callback_url'] ?? null, 'what is now in force');
+		$this->assertSame('http://nextcloud.internal', $this->setting('callback_url'));
+	}
+
 	public function testAnOptionNotGivenKeepsItsSetting(): void {
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', 'http://nextcloud.internal');
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', 'https://office.example.com');

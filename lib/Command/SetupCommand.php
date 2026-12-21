@@ -10,11 +10,13 @@ declare(strict_types=1);
 namespace OCA\Office\Command;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Exception\EditorDiscoveryFailedException;
 use OCA\Office\Exception\InvalidEditorSettingException;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCP\IAppConfig;
 use OCP\SetupCheck\SetupResult;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
@@ -49,6 +51,7 @@ final class SetupCommand extends Command {
 		private IAppConfig $appConfig,
 		private EditorSettingsWriter $settingsWriter,
 		private DiscoveryService $discoveryService,
+		private LoggerInterface $logger,
 	) {
 		parent::__construct();
 	}
@@ -73,7 +76,9 @@ final class SetupCommand extends Command {
 				Exit codes:
 				  0  saved, and every check passed
 				  1  saved, but no editor server is set or a check warns
-				  2  a value was refused and nothing was saved, or saved and a check failed
+				  2  nothing was saved (a value was refused, or a stored setting couldn't be
+				     read), saving failed part-way, or the settings were saved and a check or
+				     updating the editor server's discovery failed
 				HELP);
 	}
 
@@ -85,9 +90,16 @@ final class SetupCommand extends Command {
 			return self::EXIT_ERROR;
 		}
 
-		$values = [];
-		foreach (self::SETTINGS as $option => $key) {
-			$values[$option] = self::given($input, $option) ?? $this->appConfig->getValueString(Application::APP_ID, $key, '');
+		try {
+			$values = [];
+			foreach (self::SETTINGS as $option => $key) {
+				$values[$option] = self::given($input, $option) ?? $this->appConfig->getValueString(Application::APP_ID, $key, '');
+			}
+		} catch (\Throwable $e) {
+			// For a setting stored with another type, say: nothing was written yet.
+			$this->logger->error('occ office:setup could not read the stored editor settings', ['exception' => $e]);
+			$this->write($format, $output, ['saved' => false, 'error' => 'Reading the stored settings failed: ' . $e->getMessage() . '. Nothing was saved.']);
+			return self::EXIT_ERROR;
 		}
 
 		try {
@@ -105,16 +117,37 @@ final class SetupCommand extends Command {
 		} catch (InvalidEditorSettingException $e) {
 			$this->write($format, $output, ['saved' => false, 'error' => $e->getMessage() . '. Nothing was saved.']);
 			return self::EXIT_ERROR;
+		} catch (EditorDiscoveryFailedException $e) {
+			// The settings are in force; with a new editor the previous one's discovery is gone.
+			$this->logger->error('occ office:setup saved the editor settings, then failed', ['exception' => $e]);
+			$this->write($format, $output, [
+				'saved' => true,
+				'error' => "Settings saved, but updating the editor server's discovery failed: " . ($e->getPrevious()?->getMessage() ?? $e->getMessage()) . '. The Nextcloud log has the details.',
+				'settings' => $this->settings(),
+			]);
+			return self::EXIT_ERROR;
+		} catch (\Throwable $e) {
+			// Exit 2, not the 1 Symfony gives an uncaught exception, which scripts read as saved
+			// with a warning. A failure part-way through the writes can leave some saved.
+			$this->logger->error('occ office:setup could not save the editor settings', ['exception' => $e]);
+			$this->write($format, $output, ['saved' => false, 'error' => 'Saving the settings failed: ' . $e->getMessage() . '. Some may have been saved; the Nextcloud log has the details.']);
+			return self::EXIT_ERROR;
 		}
 
-		$settings = [];
-		foreach (self::SETTINGS as $key) {
-			$settings[$key] = $this->appConfig->getValueString(Application::APP_ID, $key, '');
-		}
+		$settings = $this->settings();
 		$configured = $settings['wopi_url'] !== '';
 		$checks = $this->check($reached);
 		$this->write($format, $output, ['saved' => true, 'configured' => $configured, 'settings' => $settings, 'checks' => $checks]);
 		return self::exitCode($configured, $checks);
+	}
+
+	/** @return array<string, string> the settings now in force, by app config key */
+	private function settings(): array {
+		$settings = [];
+		foreach (self::SETTINGS as $key) {
+			$settings[$key] = $this->appConfig->getValueString(Application::APP_ID, $key, '');
+		}
+		return $settings;
 	}
 
 	/** The value of an option that takes one, or null when it wasn't given. */
