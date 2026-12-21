@@ -153,7 +153,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 
 	/** Text in the results is printed as it is, not read as console markup. */
 	public function testPrintsConsoleMarkupInAResultAsText(): void {
-		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', '<error>x</error>');
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', '127.0.0.1, <error>x</error>');
 
 		$this->check();
 

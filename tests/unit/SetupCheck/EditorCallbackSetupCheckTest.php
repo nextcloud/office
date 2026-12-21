@@ -116,14 +116,25 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertSame('These entries of the WOPI allowlist are not IP addresses or ranges and are ignored: eo.example.com, 10.0.0.300x.', $result->getDescription());
 	}
 
-	public function testReportsBothProblemsTogether(): void {
+	public function testReportsAnUntrustedHostAndIgnoredEntriesTogether(): void {
 		$this->appConfigValues['callback_url'] = 'http://nextcloud-internal';
-		$this->appConfigValues['wopi_allowlist'] = 'eo';
+		$this->appConfigValues['wopi_allowlist'] = '10.0.0.0/8, eo';
 
-		$description = (string)$this->check->run()->getDescription();
+		$result = $this->check->run();
 
-		$this->assertStringContainsString('trusted domains', $description);
-		$this->assertStringContainsString('are ignored: eo.', $description);
+		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
+		$this->assertStringContainsString('trusted domains', (string)$result->getDescription());
+		$this->assertStringContainsString('are ignored: eo.', (string)$result->getDescription());
+	}
+
+	/** The allowlist middleware refuses every request when no entry is an address or range. */
+	public function testFailsWhenNoAllowlistEntryIsAnAddressOrRange(): void {
+		$this->appConfigValues['wopi_allowlist'] = 'eo.example.com, 10.0.0.300x';
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertSame('No entry of the WOPI allowlist is an IP address or range (eo.example.com, 10.0.0.300x), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', $result->getDescription());
 	}
 
 	public function testHasNothingToCheckWithoutAnEditorServer(): void {

@@ -58,7 +58,11 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		if ($callbackUrl !== '' && !$this->trustedDomainHelper->isTrustedUrl($callbackUrl)) {
 			$warnings[] = $this->l10n->t('The host of the callback URL %s is not one of Nextcloud\'s trusted domains, so Nextcloud refuses the editor server\'s calls, unless a proxy in front of Nextcloud changes the host. Add it to "trusted_domains" in config.php.', [UrlForDisplay::withoutCredentials($callbackUrl)]);
 		}
-		$invalid = $this->invalidAllowlistEntries();
+		[$entries, $invalid] = $this->allowlistEntries();
+		// WopiAllowlistMiddleware refuses everyone when the list has entries but none it can use.
+		if ($entries !== [] && count($invalid) === count($entries)) {
+			return SetupResult::error($this->l10n->t('No entry of the WOPI allowlist is an IP address or range (%s), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', [implode(', ', $invalid)]));
+		}
 		if ($invalid !== []) {
 			$warnings[] = $this->l10n->t('These entries of the WOPI allowlist are not IP addresses or ranges and are ignored: %s.', [implode(', ', $invalid)]);
 		}
@@ -81,20 +85,21 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 	}
 
 	/**
-	 * The entries WopiAllowlistMiddleware skips, parsed the same way.
+	 * Every entry, and those WopiAllowlistMiddleware skips, parsed the same way.
 	 *
-	 * @return list<string>
+	 * @return array{list<string>, list<string>}
 	 */
-	private function invalidAllowlistEntries(): array {
+	private function allowlistEntries(): array {
 		$entries = preg_split('/[\s,;|]+/', trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '')), -1, PREG_SPLIT_NO_EMPTY);
+		$entries = $entries === false ? [] : $entries;
 		$invalid = [];
-		foreach ($entries === false ? [] : $entries as $entry) {
+		foreach ($entries as $entry) {
 			try {
 				$this->ipFactory->rangeFromString($entry);
 			} catch (\InvalidArgumentException) {
 				$invalid[] = $entry;
 			}
 		}
-		return $invalid;
+		return [$entries, $invalid];
 	}
 }
