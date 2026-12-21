@@ -177,6 +177,8 @@ final class SetupCommand extends Command {
 			$output->writeln('<error>' . OutputFormatter::escape(TextForDisplay::of($report['error'])) . '</error>');
 			return;
 		}
+		// Exit 2 covers failures from before and after the save.
+		$output->writeln('Settings saved.');
 		foreach ($report['settings'] ?? [] as $key => $value) {
 			$output->writeln(OutputFormatter::escape(TextForDisplay::of("$key: $value")));
 		}

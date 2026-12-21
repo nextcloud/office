@@ -70,6 +70,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
 
 		$this->assertSame(0, $this->runSetup(['--wopi-url' => static::$editor->url . '/']), $this->tester->getDisplay());
+		$this->assertStringStartsWith("Settings saved.\n", $this->tester->getDisplay(), 'the exit code alone does not say');
 
 		$this->assertSame(static::$editor->url, $this->setting('wopi_url'));
 		$this->assertNotNull(Server::get(DiscoveryService::class)->get(), 'discovery from the editor just set');
