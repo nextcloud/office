@@ -1,0 +1,127 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * `occ office:check` and the admin overview's setup checks against the stub editor and the
+ * server's real configuration. Exit codes are literal numbers: scripts depend on them.
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Command\CheckCommand;
+use OCA\Office\Service\DiscoveryService;
+use OCP\IAppConfig;
+use OCP\Server;
+use Symfony\Component\Console\Tester\CommandTester;
+
+final class OfficeCheckTest extends IntegrationTestCase {
+	// Nothing listens there, so a discovery fetch fails at once.
+	private const string UNREACHABLE_EDITOR = 'http://127.0.0.1:9';
+	private const array CHECK_CLASSES = [
+		'OCA\Office\SetupCheck\EditorConnectionSetupCheck',
+		'OCA\Office\SetupCheck\EditorCallbackSetupCheck',
+		'OCA\Office\SetupCheck\ProofKeySetupCheck',
+		'OCA\Office\SetupCheck\SaveFailureSetupCheck',
+	];
+
+	private CommandTester $tester;
+
+	protected function setUp(): void {
+		// Other classes' refused saves would show up as a warning.
+		Server::get(IAppConfig::class)->deleteKey(Application::APP_ID, 'last_save_failure');
+		$this->tester = new CommandTester(Server::get(CheckCommand::class));
+	}
+
+	protected function tearDown(): void {
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->deleteKey(Application::APP_ID, 'last_save_failure');
+		$appConfig->deleteKey(Application::APP_ID, 'callback_url');
+		$appConfig->deleteKey(Application::APP_ID, 'wopi_allowlist');
+		if ($appConfig->getValueString(Application::APP_ID, 'wopi_url') !== static::$editor->url) {
+			$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
+		}
+		Server::get(DiscoveryService::class)->refresh(force: true);
+	}
+
+	private function check(): int {
+		return $this->tester->execute([]);
+	}
+
+	public function testPassesAgainstAWorkingEditorServer(): void {
+		$this->assertSame(0, $this->check(), $this->tester->getDisplay());
+
+		$display = $this->tester->getDisplay();
+		$this->assertStringContainsString('✓ Office editor server: Discovery read from ' . static::$editor->url . ' at ', $display);
+		$this->assertStringContainsString('✓ Office editor server proof keys: The editor server signs its requests', $display);
+		$this->assertStringContainsString('✓ Saves from the Office editor server: No save from the editor server was refused', $display);
+	}
+
+	public function testFailsWithTheReasonWhenTheEditorServerDoesNotAnswer(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+
+		$this->assertSame(1, $this->check());
+
+		$display = $this->tester->getDisplay();
+		$this->assertStringContainsString('✗ Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $display);
+		$this->assertStringContainsString('there was no usable answer (', $display);
+		$this->assertStringContainsString('Documents can\'t be opened until it is read.', $display);
+	}
+
+	public function testPassesAgainOnceTheEditorServerAnswers(): void {
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+		$this->assertSame(1, $this->check());
+		$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
+
+		$this->assertSame(0, $this->check(), $this->tester->getDisplay());
+	}
+
+	public function testWarnsAboutARecentRefusedSave(): void {
+		Server::get(IAppConfig::class)->setValueArray(Application::APP_ID, 'last_save_failure', ['operation' => 'PutFile', 'status' => 409, 'at' => time() - 60]);
+
+		$this->assertSame(1, $this->check());
+
+		$this->assertStringContainsString('⚠ Saves from the Office editor server: At ', $this->tester->getDisplay());
+		$this->assertStringContainsString('(PutFile) was refused with HTTP status 409.', $this->tester->getDisplay());
+	}
+
+	public function testWarnsWhenTheCallbackHostIsNotATrustedDomain(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'callback_url', 'http://office-callback-host.invalid');
+
+		$this->assertSame(1, $this->check());
+
+		$this->assertStringContainsString('⚠ Office editor server calls to Nextcloud: The host of the callback URL http://office-callback-host.invalid is not one of Nextcloud\'s trusted domains', $this->tester->getDisplay());
+	}
+
+	public function testWarnsAboutAllowlistEntriesNextcloudCannotParse(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', '127.0.0.1, ::1, editor.example.com');
+
+		$this->assertSame(1, $this->check());
+
+		$this->assertStringContainsString('are not IP addresses or ranges and are ignored: editor.example.com.', $this->tester->getDisplay());
+	}
+
+	/** The command and the checks are registered with Nextcloud, not only constructible. */
+	public function testOccRunsTheCommandAndTheServerRunsTheChecks(): void {
+		[$exit, $out] = self::occ('office:check');
+		$this->assertSame(0, $exit, $out);
+		$this->assertStringContainsString('✓ Office editor server: Discovery read from', $out);
+
+		[, $json] = self::occ('setupchecks office --output=json');
+		$results = json_decode($json, true);
+		$this->assertIsArray($results, $json);
+		$this->assertSame(self::CHECK_CLASSES, array_values(array_intersect(array_keys($results['office'] ?? []), self::CHECK_CLASSES)), $json);
+	}
+
+	/** @return array{int, string} */
+	private static function occ(string $arguments): array {
+		$root = getenv('NEXTCLOUD_ROOT') ?: '/var/www/html';
+		exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/occ') . ' ' . $arguments . ' 2>/dev/null', $lines, $exit);
+		return [$exit, implode("\n", $lines)];
+	}
+}

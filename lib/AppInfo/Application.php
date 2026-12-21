@@ -17,11 +17,8 @@ use OCA\Office\Middleware\SaveFailureMiddleware;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
-use OCA\Office\SetupCheck\EditorCallbackSetupCheck;
-use OCA\Office\SetupCheck\EditorConnectionSetupCheck;
+use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCA\Office\SetupCheck\PerUserEncryptionKeys;
-use OCA\Office\SetupCheck\ProofKeySetupCheck;
-use OCA\Office\SetupCheck\SaveFailureSetupCheck;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -33,9 +30,11 @@ use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Files\Template\FileCreatedFromTemplateEvent;
 use OCP\Files\Template\RegisterTemplateCreatorEvent;
 use OCP\Navigation\Events\LoadAdditionalEntriesEvent;
+use OCP\SetupCheck\ISetupCheck;
 use OCP\Share\Events\ShareDeletedEvent;
 use OCP\User\Events\BeforeUserDeletedEvent;
 use OCP\User\Events\UserDeletedEvent;
+use Psr\Container\ContainerInterface;
 
 final class Application extends App implements IBootstrap {
 	public const APP_ID = 'office';
@@ -68,10 +67,21 @@ final class Application extends App implements IBootstrap {
 		$context->registerMiddleware(SaveFailureMiddleware::class);
 
 		$context->registerSetupCheck(PerUserEncryptionKeys::class);
-		$context->registerSetupCheck(EditorConnectionSetupCheck::class);
-		$context->registerSetupCheck(EditorCallbackSetupCheck::class);
-		$context->registerSetupCheck(ProofKeySetupCheck::class);
-		$context->registerSetupCheck(SaveFailureSetupCheck::class);
+		foreach (OfficeSetupChecks::CLASSES as $setupCheck) {
+			$context->registerSetupCheck($setupCheck);
+		}
+		// The same checks for occ office:check, which runs only office's.
+		$context->registerService(OfficeSetupChecks::class, static function (ContainerInterface $c): OfficeSetupChecks {
+			$checks = [];
+			foreach (OfficeSetupChecks::CLASSES as $class) {
+				$check = $c->get($class);
+				if (!$check instanceof ISetupCheck) {
+					throw new \LogicException($class . ' is not a setup check');
+				}
+				$checks[] = $check;
+			}
+			return new OfficeSetupChecks(...$checks);
+		});
 	}
 
 	#[\Override]
