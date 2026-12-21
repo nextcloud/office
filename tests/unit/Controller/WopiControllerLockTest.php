@@ -1746,7 +1746,6 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['Café.docx'], array_keys($this->created));
 	}
 
-	/** A file that reached the user through a read-only share: the copy is theirs, in their own folder. */
 	/** The editor's own folder, not the owner's: a recipient who can only read keeps their copy. */
 	public function testACopyThatCantGoBesideTheDocumentGoesToTheEditorsOwnFolder(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['ownerUid' => 'alice', 'editorUid' => 'bob']));
