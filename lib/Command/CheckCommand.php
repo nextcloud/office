@@ -48,7 +48,7 @@ final class CheckCommand extends Command {
 				Exit codes:
 				  0  every check passed or only has information
 				  1  a check warns, or no editor server is set
-				  2  a check failed
+				  2  a check failed, or the check itself couldn't run
 				HELP);
 	}
 
