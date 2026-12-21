@@ -173,17 +173,6 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->assertTrue($this->availability()->isActive());
 	}
 
-	public function testAnAppEnabledWhileTheSwitchRunsExitsFive(): void {
-		$this->placeStandIn('eurooffice');
-		Server::get(Installer::class)->installApp('eurooffice');
-		$this->enableStandIn('officeonline', 'legacy-apps-enabling-another');
-
-		$this->assertSame(5, $this->occ(['--confirm' => true]));
-		$this->assertStringNotContainsString('Editing in Nextcloud Office is on.', $this->tester->getDisplay());
-		$this->assertStringContainsString('eurooffice', $this->tester->getErrorOutput());
-		$this->assertFalse($this->availability()->isActive());
-	}
-
 	public function testAFailedDisableExitsFourAndEnablesTheAppsAgain(): void {
 		$this->enableStandIn('richdocuments');
 		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');

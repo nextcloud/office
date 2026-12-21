@@ -26,6 +26,8 @@ use OCP\Server;
 trait LegacyAppStandIns {
 	/** @var list<string> stand-in apps this class placed */
 	private static array $placed = [];
+	/** @var array<string, string> the fixture folder each placed stand-in came from */
+	private static array $placedFrom = [];
 
 	/**
 	 * For tests that activate office or count enabled legacy apps: activating disables every
@@ -46,6 +48,11 @@ trait LegacyAppStandIns {
 
 	private function placeStandIn(string $appId, string $fixtures = 'legacy-apps'): void {
 		if (in_array($appId, self::$placed, true)) {
+			// A variant's code is autoloaded under its own namespace, registered once per process
+			// when the app is first loaded: another variant's can't be swapped in.
+			if (self::$placedFrom[$appId] !== $fixtures) {
+				$this->fail("$appId was placed from " . self::$placedFrom[$appId] . " in this class; place $fixtures in a test class of its own");
+			}
 			return;
 		}
 		try {
@@ -63,6 +70,7 @@ trait LegacyAppStandIns {
 			register_shutdown_function(static fn () => self::removeStandIns());
 		}
 		self::$placed[] = $appId;
+		self::$placedFrom[$appId] = $fixtures;
 	}
 
 	private static function disableStandIns(): void {
@@ -83,6 +91,7 @@ trait LegacyAppStandIns {
 			self::removeTree(self::appsRoot() . '/' . $appId);
 		}
 		self::$placed = [];
+		self::$placedFrom = [];
 	}
 
 	private static function copyTree(string $from, string $to): void {
