@@ -160,6 +160,30 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertSame('No entry of the WOPI allowlist is an IP address or range (eo.example.com, 10.0.0.300x), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', $result->getDescription());
 	}
 
+	/**
+	 * With an "@" anywhere in the list, no entry is quoted: the list is split on commas and spaces,
+	 * so the parts of one mistyped value can land in entries without it.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function allowlistsWithAnAt(): array {
+		return [
+			'no usable entry' => ['admin:s3 cret@editor'],
+			'some usable entries' => ['10.0.0.1, admin:s3,cret@editor'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('allowlistsWithAnAt')]
+	public function testDoesNotQuoteAnAllowlistThatHoldsAnAt(string $allowlist): void {
+		$this->appConfigValues['wopi_allowlist'] = $allowlist;
+
+		$description = (string)$this->check->run()->getDescription();
+
+		$this->assertStringContainsString('…', $description);
+		$this->assertStringNotContainsString('admin', $description);
+		$this->assertStringNotContainsString('cret', $description);
+	}
+
 	public function testHasNothingToCheckWithoutAnEditorServer(): void {
 		unset($this->appConfigValues['wopi_url']);
 		$this->appConfigValues['callback_url'] = 'ftp://x';

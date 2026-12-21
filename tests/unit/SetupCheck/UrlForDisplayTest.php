@@ -17,20 +17,20 @@ final class UrlForDisplayTest extends TestCase {
 	/** @return array<string, array{string, string}> */
 	public static function urls(): array {
 		return [
-			'user and password' => ['https://admin:s3cret@nc.example.com/path?x=1', 'https://nc.example.com/path?x=1'],
+			'user and password' => ['https://admin:s3cret@nc.example.com/path?x=1', 'https://nc.example.com/path'],
 			'a user name' => ['http://admin@eo:8080', 'http://eo:8080'],
 			'an @ in the password' => ['https://a:p@ss@nc.example.com', 'https://nc.example.com'],
-			'an @ in the query only' => ['https://nc.example.com/?mail=a@b', 'https://nc.example.com/?mail=a@b'],
+			'a query' => ['https://nc.example.com/?mail=a@b', 'https://nc.example.com/'],
 			'an @ in the path only' => ['https://nc.example.com/@x', 'https://nc.example.com/@x'],
-			'a URL with credentials in its query only' => ['https://nc.example.com/?next=http://a:b@x', 'https://nc.example.com/?next=http://a:b@x'],
+			'a URL with credentials in its query only' => ['https://nc.example.com/?next=http://a:b@x', 'https://nc.example.com/'],
 			'no credentials' => ['http://eo', 'http://eo'],
-			'IPv6, port, path, query and fragment' => ['http://u:p@[::1]:8080/x?y#z', 'http://[::1]:8080/x?y#z'],
+			'IPv6, port, path, query and fragment' => ['http://u:p@[::1]:8080/x?y#z', 'http://[::1]:8080/x'],
 			'upper-case scheme' => ['HTTPS://admin:x@nc.example.com', 'HTTPS://nc.example.com'],
 		];
 	}
 
 	#[DataProvider('urls')]
-	public function testShowsAnHttpUrlWithoutItsUserNameAndPassword(string $url, string $shown): void {
+	public function testShowsAnHttpUrlWithoutItsUserInfoQueryAndFragment(string $url, string $shown): void {
 		$this->assertSame($shown, UrlForDisplay::of($url));
 	}
 

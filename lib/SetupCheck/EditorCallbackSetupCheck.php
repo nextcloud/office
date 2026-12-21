@@ -69,11 +69,14 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		if ($allowlistSet && $entries === []) {
 			return SetupResult::error($this->l10n->t('The WOPI allowlist has no IP address or range, so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.'));
 		}
+		// Not quoted with an "@" in the list, which is no address: where the parts of a value pasted
+		// there by mistake end can't be told.
+		$quoted = str_contains($allowlist, '@') ? '…' : implode(', ', $invalid);
 		if ($entries !== [] && count($invalid) === count($entries)) {
-			return SetupResult::error($this->l10n->t('No entry of the WOPI allowlist is an IP address or range (%s), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', [implode(', ', $invalid)]));
+			return SetupResult::error($this->l10n->t('No entry of the WOPI allowlist is an IP address or range (%s), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', [$quoted]));
 		}
 		if ($invalid !== []) {
-			$warnings[] = $this->l10n->t('These entries of the WOPI allowlist are not IP addresses or ranges and are ignored: %s.', [implode(', ', $invalid)]);
+			$warnings[] = $this->l10n->t('These entries of the WOPI allowlist are not IP addresses or ranges and are ignored: %s.', [$quoted]);
 		}
 		if ($warnings !== []) {
 			return SetupResult::warning(implode(' ', $warnings));

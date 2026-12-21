@@ -10,14 +10,14 @@ declare(strict_types=1);
 namespace OCA\Office\SetupCheck;
 
 /**
- * A configured URL as the setup checks show it: never with a user name or password, which occ
- * can set although the admin settings refuse them.
+ * A configured URL as the setup checks show it: without a user name or password, which occ can
+ * set although the admin settings refuse them, and without query and fragment.
  */
 final class UrlForDisplay {
 	public const string INVALID = '[invalid URL]';
 
 	/**
-	 * An http or https URL rebuilt from its parts without the user info. Any other value is not
+	 * An http or https URL rebuilt from its scheme, host, port and path. Any other value is not
 	 * shown at all: where a mistyped value's user info ends can't be told.
 	 */
 	public static function of(string $url): string {
@@ -29,8 +29,6 @@ final class UrlForDisplay {
 		}
 		return $scheme . '://' . $host
 			. (isset($parts['port']) ? ':' . $parts['port'] : '')
-			. ($parts['path'] ?? '')
-			. (isset($parts['query']) ? '?' . $parts['query'] : '')
-			. (isset($parts['fragment']) ? '#' . $parts['fragment'] : '');
+			. ($parts['path'] ?? '');
 	}
 }
