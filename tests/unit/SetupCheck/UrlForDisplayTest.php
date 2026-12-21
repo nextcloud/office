@@ -29,6 +29,9 @@ final class UrlForDisplayTest extends TestCase {
 			'no scheme, a user name' => ['admin@nc.example.com:8080/x', 'nc.example.com:8080/x'],
 			'no scheme, an @ in the path only' => ['nc.example.com/@x', 'nc.example.com/@x'],
 			'scheme-relative' => ['//admin:x@nc.example.com', '//nc.example.com'],
+			'leading white space' => [" \thttp://admin:x@nc.example.com", " \thttp://nc.example.com"],
+			'three slashes' => ['http:///admin:x@nc.example.com', 'http:///nc.example.com'],
+			'a backslash' => ['http:/\\admin:x@nc.example.com', 'http:/\\nc.example.com'],
 		];
 	}
 
