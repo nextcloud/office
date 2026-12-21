@@ -21,7 +21,7 @@ use OCP\EventDispatcher\IEventListener;
 use OCP\Util;
 
 /**
- * Adds the "Open in Office" file action to the Files app, both for users and on public
+ * Adds the "Open in Nextcloud Office" file action to the Files app, both for users and on public
  * share pages (which Files renders as a public "files/index" page).
  *
  * @template-implements IEventListener<LoadAdditionalScriptsEvent|BeforeTemplateRenderedEvent>

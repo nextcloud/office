@@ -54,7 +54,7 @@ async function save(): Promise<void> {
 
 <template>
 	<div class="office-admin-settings">
-		<h2>{{ t('office', 'Office') }}</h2>
+		<h2>{{ t('office', 'Nextcloud Office') }}</h2>
 
 		<NcNoteCard v-if="initial.wopi_caller_unchecked === true" type="warning">
 			{{ t('office', 'The editor server does not sign its requests, so Nextcloud cannot tell it apart from anyone else holding a document\'s access token. Configure the editor\'s WOPI proof keys, or restrict access to the editor\'s addresses with "occ config:app:set office wopi_allowlist".') }}

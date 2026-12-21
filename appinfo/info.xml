@@ -2,9 +2,9 @@
 <info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>office</id>
-	<name>Office</name>
-	<summary>Office overview</summary>
-	<description>Office overview app for Nextcloud</description>
+	<name>Nextcloud Office</name>
+	<summary>Nextcloud Office overview</summary>
+	<description>Nextcloud Office: an overview of your office documents</description>
 	<version>2.0.0-dev.6</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author mail="jus@bitgrid.net">Julius Knorr</author>

@@ -50,7 +50,7 @@ final class LoadNavigationEntryListenerTest extends TestCase {
 
 		$this->assertSame('office', $entry['id']);
 		$this->assertSame('office', $entry['app']);
-		$this->assertSame('Office', $entry['name']);
+		$this->assertSame('Nextcloud Office', $entry['name']);
 		$this->assertSame('/apps/office/', $entry['href']);
 		$this->assertSame('/apps/office/img/app.svg', $entry['icon']);
 	}
