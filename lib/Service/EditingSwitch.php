@@ -99,7 +99,6 @@ final class EditingSwitch {
 			}
 		}
 
-		$this->forgetPending();
 		$this->logger->warning('Switched editing to Nextcloud Office; disabled: {apps}', ['apps' => implode(', ', $disabled) ?: 'none']);
 
 		// Only now: an undo enables the apps again, and their locks with them are theirs to keep.
@@ -112,6 +111,8 @@ final class EditingSwitch {
 				$notReleased[$appId] = $outcome['not_released'];
 			}
 		}
+		// Last, so that a run killed before here is finished by the next one, locks included.
+		$this->forgetPending();
 		return new SwitchResult($disabled, $released, $notReleased);
 	}
 

@@ -48,8 +48,11 @@ final class PreflightReport {
 		return $this->activated && $this->legacyApps !== [] && !$this->switchInProgress;
 	}
 
-	/** The switch was made and nothing has been enabled since that it would disable. */
+	/**
+	 * The switch was made and finished, and nothing has been enabled since that it would disable.
+	 * After a run killed once every app was disabled, Files locks may be left to release.
+	 */
 	public function isSwitched(): bool {
-		return $this->connectionConfigured && $this->activated && $this->legacyApps === [];
+		return $this->connectionConfigured && $this->activated && $this->legacyApps === [] && !$this->switchInProgress;
 	}
 }

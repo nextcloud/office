@@ -16,6 +16,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\Command\SwitchCommand;
 use OCA\Office\Db\LegacyAppHolds;
 use OCA\Office\Service\EditingAvailability;
+use OCA\Office\Service\EditingSwitch;
 use OCP\App\IAppManager;
 use OCP\Files\File;
 use OCP\Files\Lock\ILock;
@@ -55,6 +56,7 @@ class LegacyAppFilesLockTest extends ScenarioTestCase {
 		} catch (\Throwable) {
 		}
 		self::disableStandIns();
+		Server::get(IAppConfig::class)->deleteKey('office', EditingSwitch::PENDING);
 		Server::get(IAppConfig::class)->setValueString('office', EditingAvailability::ACTIVATED, 'yes');
 		self::waitForWebServerConfig();
 	}
@@ -90,6 +92,19 @@ class LegacyAppFilesLockTest extends ScenarioTestCase {
 		$this->assertSame(0, $occ->execute(['--confirm' => true], ['capture_stderr_separately' => true]), $occ->getErrorOutput());
 		$this->assertStringContainsString('Disabled Stub richdocuments (richdocuments) and released its Files locks on 1 files.', $occ->getDisplay());
 		$this->assertSame([], Server::get(ILockManager::class)->getLocks($this->file->getId()));
+	}
+
+	public function testARerunReleasesTheLocksARunKilledAfterItsLastDisableLeft(): void {
+		$this->enableStandIn('richdocuments');
+		$this->lockAsApp('richdocuments');
+		// The killed run got as far as disabling the app: its record, the flag and the lock are left.
+		Server::get(IAppManager::class)->disableApp('richdocuments');
+		Server::get(IAppConfig::class)->setValueString('office', EditingSwitch::PENDING, '{"activated":false,"apps":{"richdocuments":"yes"}}', lazy: true);
+		$this->assertCount(1, Server::get(ILockManager::class)->getLocks($this->file->getId()));
+
+		$occ = new CommandTester(Server::get(SwitchCommand::class));
+		$this->assertSame(0, $occ->execute(['--confirm' => true], ['capture_stderr_separately' => true]), $occ->getErrorOutput());
+		$this->assertSame([], Server::get(LegacyAppHolds::class)->appLockedFileIds('richdocuments'));
 	}
 
 	public function testTheSwitchLeavesAUsersLockAlone(): void {

@@ -82,6 +82,8 @@ final class SwitchPreflightTest extends TestCase {
 			'a legacy app enabled again' => [['eurooffice'], ['office' => ['editing_activated' => 'yes']]],
 			'no connection' => [[], ['office' => ['editing_activated' => 'yes', 'wopi_url' => '']]],
 			'never activated' => [[], []],
+			// Killed after its last disable: --confirm has that run to finish.
+			'a killed run left its record' => [[], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}']]],
 		];
 	}
 

@@ -328,8 +328,9 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['richdocuments' => 2, 'eurooffice' => 1], $result->released);
 		$this->assertSame([
 			'disable richdocuments', 'disable eurooffice',
-			'delete office/switch_pending',
 			'unlock richdocuments #5', 'unlock richdocuments #6', 'unlock eurooffice #7',
+			// Only now: a run killed while releasing leaves the record for the next one.
+			'delete office/switch_pending',
 		], array_slice($this->calls, -6));
 	}
 

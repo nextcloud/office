@@ -216,6 +216,39 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->assertSame('', $appConfig->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true));
 	}
 
+	public function testFinishesARunKilledAfterItsLastDisable(): void {
+		$this->leaveARunKilledAfterItsLastDisable();
+
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertStringContainsString('Disabled Stub richdocuments (richdocuments).', $this->tester->getDisplay());
+		$this->assertSame('', $this->pendingRecord());
+		$this->assertTrue($this->availability()->isActive());
+
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertStringContainsString('already on', $this->tester->getDisplay());
+	}
+
+	public function testFinishingAKilledRunNeedsTheEditor(): void {
+		$this->leaveARunKilledAfterItsLastDisable();
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+
+		$this->assertSame(3, $this->occ(['--confirm' => true]));
+		$this->assertNotSame('', $this->pendingRecord(), 'left for the next run');
+	}
+
+	private function leaveARunKilledAfterItsLastDisable(): void {
+		$this->placeStandIn('richdocuments');
+		Server::get(Installer::class)->installApp('richdocuments');
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->setValueString(Application::APP_ID, EditingSwitch::PENDING, '{"activated":false,"apps":{"richdocuments":"yes"}}', lazy: true);
+		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
+		$this->assertSame([], $this->availability()->enabledLegacyApps());
+	}
+
+	private function pendingRecord(): string {
+		return Server::get(IAppConfig::class)->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true);
+	}
+
 	/** @param array<string, mixed> $input */
 	private function occ(array $input): int {
 		return $this->tester->execute($input, ['capture_stderr_separately' => true]);
