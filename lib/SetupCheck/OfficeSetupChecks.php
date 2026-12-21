@@ -30,6 +30,7 @@ final class OfficeSetupChecks {
 		'editor_callback' => EditorCallbackSetupCheck::class,
 		'proof_keys' => ProofKeySetupCheck::class,
 		'save_failure' => SaveFailureSetupCheck::class,
+		'encryption_keys' => PerUserEncryptionKeys::class,
 	];
 
 	/**

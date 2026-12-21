@@ -20,7 +20,6 @@ use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
-use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -68,8 +67,6 @@ final class Application extends App implements IBootstrap {
 		$context->registerMiddleware(WopiGateMiddleware::class);
 		// Only watches the answer to a save, whichever of the above gave it.
 		$context->registerMiddleware(SaveFailureMiddleware::class);
-
-		$context->registerSetupCheck(PerUserEncryptionKeys::class);
 		foreach (OfficeSetupChecks::CLASSES as $setupCheck) {
 			$context->registerSetupCheck($setupCheck);
 		}

@@ -165,8 +165,8 @@ final class OfficeSetupChecksTest extends TestCase {
 	}
 
 	/** Scripts read the ids: the names are translated. */
-	public function testListsOfficesFourChecksByAStableId(): void {
-		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure'], array_keys(OfficeSetupChecks::CLASSES));
+	public function testListsOfficesChecksByAStableId(): void {
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys'], array_keys(OfficeSetupChecks::CLASSES));
 		foreach (OfficeSetupChecks::CLASSES as $class) {
 			$this->assertTrue(is_subclass_of($class, ISetupCheck::class), $class);
 		}

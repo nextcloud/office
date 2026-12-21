@@ -27,6 +27,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		'OCA\Office\SetupCheck\EditorCallbackSetupCheck',
 		'OCA\Office\SetupCheck\ProofKeySetupCheck',
 		'OCA\Office\SetupCheck\SaveFailureSetupCheck',
+		'OCA\Office\SetupCheck\PerUserEncryptionKeys',
 	];
 
 	private CommandTester $tester;
@@ -140,8 +141,8 @@ final class OfficeCheckTest extends IntegrationTestCase {
 
 		$report = $this->json();
 		$this->assertTrue($report['configured']);
-		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure'], array_column($report['checks'], 'id'));
-		$this->assertSame(['Office editor server', 'Office editor server calls to Nextcloud', 'Office editor server proof keys', 'Saves from the Office editor server'], array_column($report['checks'], 'name'));
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys'], array_column($report['checks'], 'id'));
+		$this->assertSame(['Office editor server', 'Office editor server calls to Nextcloud', 'Office editor server proof keys', 'Saves from the Office editor server', 'Encryption with per-user keys'], array_column($report['checks'], 'name'));
 		$this->assertSame(['success'], array_values(array_unique(array_column($report['checks'], 'severity'))));
 		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
 	}
