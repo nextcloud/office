@@ -19,6 +19,7 @@ use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
@@ -168,7 +169,7 @@ final class WopiControllerLockTest extends TestCase {
 		$userSession->method('setVolatileActiveUser')->willReturnCallback(function (?IUser $user): void {
 			$this->scopeEvents[] = 'actAs:' . ($user?->getUID() ?? 'none');
 		});
-		$this->userScope = new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+		$this->userScope = new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)));
 
 		// Behaves like the server's validator for what these tests touch: '/' and '\\' are always
 		// forbidden, as are control characters, plus whatever the admin forbade.

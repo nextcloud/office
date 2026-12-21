@@ -10,8 +10,6 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
-use OCP\Encryption\IManager as IEncryptionManager;
-use OCP\IAppConfig;
 use OCP\IUser;
 use OCP\IUserSession;
 
@@ -30,8 +28,7 @@ use OCP\IUserSession;
 final class WopiUserScope {
 	public function __construct(
 		private IUserSession $userSession,
-		private IEncryptionManager $encryptionManager,
-		private IAppConfig $appConfig,
+		private EncryptionMode $encryptionMode,
 	) {
 	}
 
@@ -49,17 +46,14 @@ final class WopiUserScope {
 
 		// With per-user encryption keys and no logged-in user, the encryption module uses
 		// the public share key. With the editor as acting user it would need the editor's
-		// private key, which only a login session holds.
-		if ($this->usesPerUserEncryptionKeys()) {
+		// private key, which only a login session holds, and every save would fail.
+		// Saves are allowed here all the same, as other WOPI hosts allow them, although the
+		// server may then lose or corrupt the previous version; the PerUserEncryptionKeys
+		// setup check tells the admin so.
+		if ($this->encryptionMode->usesPerUserKeys()) {
 			return;
 		}
 
 		$this->userSession->setVolatileActiveUser($editor);
-	}
-
-	private function usesPerUserEncryptionKeys(): bool {
-		// The encryption app's own setting and default, read the way that app reads it.
-		return $this->encryptionManager->isEnabled()
-			&& !$this->appConfig->getValueBool('encryption', 'useMasterKey', true);
 	}
 }

@@ -13,10 +13,13 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\IAppConfig;
 use OCP\IUserManager;
 use OCP\Server;
+use OCP\SetupCheck\ISetupCheckManager;
+use OCP\SetupCheck\SetupResult;
 use PHPUnit\Framework\Attributes\Group;
 
 #[Group('encryption')]
@@ -46,11 +49,31 @@ final class WopiEncryptionTest extends ScenarioTestCase {
 		$this->assertStatus(404, $editor->getFile(), 'GetFile once disabled');
 	}
 
+	/** Saves are allowed with per-user keys, as in other WOPI hosts: the admin overview warns about the versions instead. */
+	public function testARecipientStillSaves(): void {
+		$editor = $this->openAsRecipient('enc-save.odt', recipientName: 'from-u1-enc-save.odt');
+
+		$this->assertStatus(200, $editor->putFile('saved under per-user keys'), 'PutFile');
+		$read = static::$http->get('/remote.php/dav/files/' . $this->u1 . '/enc-save.odt', ['auth' => [$this->u1, self::PASSWORD]]);
+		$this->assertStatus(200, $read, 'owner reads the file');
+		$this->assertSame('saved under per-user keys', (string)$read->getBody());
+	}
+
+	public function testTheAdminOverviewWarnsAboutVersions(): void {
+		$results = Server::get(ISetupCheckManager::class)->runByClass(PerUserEncryptionKeys::class);
+
+		$this->assertSame(['office'], array_keys($results), 'the check is registered, in the office category');
+		$result = array_values($results['office'])[0];
+		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
+		$this->assertStringContainsString('per-user keys', (string)$result->getDescription());
+	}
+
 	/**
 	 * u1's file, shared with u2 and opened by u2. Both log in first, over WebDAV, so the encryption
-	 * app has made their keys; the upload and the share go over HTTP for the same reason.
+	 * app has made their keys; the upload and the share go over HTTP for the same reason. With
+	 * $recipientName, u2 renames the share first, so the two see the file under different paths.
 	 */
-	private function openAsRecipient(string $name): WopiSession {
+	private function openAsRecipient(string $name, ?string $recipientName = null): WopiSession {
 		foreach ([$this->u1, $this->u2] as $uid) {
 			$this->assertStatus(207, static::$http->request('PROPFIND', '/remote.php/dav/files/' . $uid . '/', ['auth' => [$uid, self::PASSWORD], 'headers' => ['Depth' => '0']]), 'login of ' . $uid);
 		}
@@ -59,6 +82,13 @@ final class WopiEncryptionTest extends ScenarioTestCase {
 		$fileId = $this->davFileId($this->u1, '/' . $name);
 		$this->assertNotNull($fileId);
 		$this->share($this->u1, ['path' => '/' . $name, 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
+		if ($recipientName !== null) {
+			$moved = static::$http->request('MOVE', '/remote.php/dav/files/' . $this->u2 . '/' . $name, [
+				'auth' => [$this->u2, self::PASSWORD],
+				'headers' => ['Destination' => self::baseUrl() . '/remote.php/dav/files/' . $this->u2 . '/' . $recipientName],
+			]);
+			$this->assertStatus(201, $moved, 'recipient renames the share');
+		}
 
 		$editor = $this->open($this->u2, $fileId, EditorProfile::euroOffice());
 		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo before');
