@@ -56,7 +56,7 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 		if ($editorUrl === '') {
 			return SetupResult::success();
 		}
-		$shownUrl = UrlForDisplay::withoutCredentials($editorUrl);
+		$shownUrl = UrlForDisplay::of($editorUrl);
 
 		$state = $this->fetchLog->forEditor($editorUrl);
 		$stored = $this->discovery->isAvailable();

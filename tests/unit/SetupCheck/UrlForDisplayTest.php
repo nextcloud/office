@@ -24,19 +24,42 @@ final class UrlForDisplayTest extends TestCase {
 			'an @ in the path only' => ['https://nc.example.com/@x', 'https://nc.example.com/@x'],
 			'a URL with credentials in its query only' => ['https://nc.example.com/?next=http://a:b@x', 'https://nc.example.com/?next=http://a:b@x'],
 			'no credentials' => ['http://eo', 'http://eo'],
-			// occ takes any string; the checks quote it on the invalid-URL path too.
-			'no scheme' => ['admin:x@nc.example.com', 'nc.example.com'],
-			'no scheme, a user name' => ['admin@nc.example.com:8080/x', 'nc.example.com:8080/x'],
-			'no scheme, an @ in the path only' => ['nc.example.com/@x', 'nc.example.com/@x'],
-			'scheme-relative' => ['//admin:x@nc.example.com', '//nc.example.com'],
-			'leading white space' => [" \thttp://admin:x@nc.example.com", " \thttp://nc.example.com"],
-			'three slashes' => ['http:///admin:x@nc.example.com', 'http:///nc.example.com'],
-			'a backslash' => ['http:/\\admin:x@nc.example.com', 'http:/\\nc.example.com'],
+			'IPv6, port, path, query and fragment' => ['http://u:p@[::1]:8080/x?y#z', 'http://[::1]:8080/x?y#z'],
+			'upper-case scheme' => ['HTTPS://admin:x@nc.example.com', 'HTTPS://nc.example.com'],
 		];
 	}
 
 	#[DataProvider('urls')]
-	public function testDropsTheUserNameAndPasswordOnly(string $url, string $shown): void {
-		$this->assertSame($shown, UrlForDisplay::withoutCredentials($url));
+	public function testShowsAnHttpUrlWithoutItsUserNameAndPassword(string $url, string $shown): void {
+		$this->assertSame($shown, UrlForDisplay::of($url));
+	}
+
+	/**
+	 * occ takes any string. A value that isn't an http or https URL with a host isn't shown at all:
+	 * where its user info ends can't be told.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function invalidUrls(): array {
+		return [
+			'no scheme' => ['admin:s3cret@nc.example.com'],
+			'scheme-relative' => ['//admin:s3cret@nc.example.com'],
+			'leading white space' => [" \thttp://admin:s3cret@nc.example.com"],
+			'a non-breaking space first' => ["\u{00A0}http://admin:s3cret@nc.example.com"],
+			'three slashes' => ['http:///admin:s3cret@nc.example.com'],
+			'a backslash' => ['http:/\\admin:s3cret@nc.example.com'],
+			'a slash in the password' => ['http://admin:s3/cret@nc.example.com'],
+			'a ? in the password' => ['http://admin:s3?cret@nc.example.com'],
+			'a # in the password' => ['http://admin:s3#cret@nc.example.com'],
+			'a space in the scheme' => ['ht tp://admin:s3cret@nc.example.com'],
+			'no colon after the scheme' => ['http//admin:s3cret@nc.example.com'],
+			'another scheme' => ['ftp://admin:s3cret@nc.example.com'],
+			'no host' => ['https://'],
+		];
+	}
+
+	#[DataProvider('invalidUrls')]
+	public function testShowsNothingOfAValueThatIsNotAnHttpUrl(string $value): void {
+		$this->assertSame('[invalid URL]', UrlForDisplay::of($value));
 	}
 }

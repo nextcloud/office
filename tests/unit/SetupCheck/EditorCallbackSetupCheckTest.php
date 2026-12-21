@@ -81,23 +81,26 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertStringContainsString('is not an http or https URL without a user name or password', (string)$result->getDescription());
 	}
 
-	/** @return array<string, array{string, string}> */
+	/** @return array<string, array{string}> */
 	public static function callbackUrlsWithCredentials(): array {
 		return [
-			'with a scheme' => ['https://admin:s3cret@nc.example.com/path', '"https://nc.example.com/path"'],
-			'without a scheme' => ['admin:s3cret@nc.example.com/path', '"nc.example.com/path"'],
+			'with a scheme' => ['https://admin:s3cret@nc.example.com/path'],
+			'without a scheme' => ['admin:s3cret@nc.example.com/path'],
+			'a slash in the password' => ['https://admin:s3/cret@nc.example.com/path'],
 		];
 	}
 
+	/** occ can store any string; a refused one isn't quoted, since where its user info ends can't be told. */
 	#[\PHPUnit\Framework\Attributes\DataProvider('callbackUrlsWithCredentials')]
-	public function testDoesNotRepeatTheCredentialsOfTheCallbackUrl(string $callbackUrl, string $shown): void {
+	public function testDoesNotQuoteACallbackUrlItRefuses(string $callbackUrl): void {
 		$this->appConfigValues['callback_url'] = $callbackUrl;
 
-		$description = (string)$this->check->run()->getDescription();
+		$result = $this->check->run();
 
-		$this->assertStringNotContainsString('s3cret', $description);
-		$this->assertStringNotContainsString('admin:', $description);
-		$this->assertStringContainsString($shown, $description);
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertStringStartsWith('The callback URL is not an http or https URL without a user name or password.', (string)$result->getDescription());
+		$this->assertStringNotContainsString('s3', (string)$result->getDescription());
+		$this->assertStringNotContainsString('nc.example.com', (string)$result->getDescription());
 	}
 
 	public function testWarnsWhenTheCallbackHostIsNotATrustedDomain(): void {
