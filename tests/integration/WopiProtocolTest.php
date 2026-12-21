@@ -74,7 +74,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 	/** @return array<string, array{?string, int}> */
 	public static function maxExpectedSizes(): array {
 		return [
-			'smaller than the file' => ['99', 412],
+			'an expected size below the file\'s' => ['99', 412],
 			'the file\'s size' => ['100', 200],
 			'none' => [null, 200],
 		];
