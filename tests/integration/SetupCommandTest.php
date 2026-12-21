@@ -209,6 +209,28 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertStringContainsString('⚠ Office editor server calls to Nextcloud: The host of the callback URL http://nextcloud.internal is not one of Nextcloud\'s trusted domains', $this->tester->getDisplay());
 	}
 
+	/** occ config:app:set can store what saving here wouldn't: plain output leaves it out, JSON keeps it. */
+	public function testPrintsSettingsWithoutControlCharacters(): void {
+		$stored = "192.0.2.10, bad\x1b[31m";
+		$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', $stored);
+
+		$this->runSetup([]);
+
+		$this->assertStringContainsString("wopi_allowlist: 192.0.2.10, bad[31m\n", $this->tester->getDisplay());
+		$this->assertStringNotContainsString("\x1b", $this->tester->getDisplay());
+
+		$this->runSetup(['--output' => 'json']);
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertSame($stored, $report['settings']['wopi_allowlist'], 'scripts get the stored value');
+	}
+
+	public function testPrintsARefusedValueWithoutControlCharacters(): void {
+		$this->assertSame(2, $this->runSetup(['--allowlist' => "x\x1by"]), $this->tester->getDisplay());
+
+		$this->assertStringContainsString('not IP addresses or ranges: xy. Nothing was saved.', $this->tester->getDisplay());
+		$this->assertStringNotContainsString("\x1b", $this->tester->getDisplay());
+	}
+
 	public function testSetsTheAllowlist(): void {
 		$this->assertSame(0, $this->runSetup(['--allowlist' => ' 192.0.2.10, 198.51.100.0/24 ']), $this->tester->getDisplay());
 

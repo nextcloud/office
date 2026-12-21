@@ -15,6 +15,7 @@ use OCA\Office\Exception\InvalidEditorSettingException;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCA\Office\SetupCheck\OfficeCheckReport;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
+use OCA\Office\SetupCheck\TextForDisplay;
 use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
@@ -173,11 +174,11 @@ final class SetupCommand extends Command {
 			return;
 		}
 		if (isset($report['error'])) {
-			$output->writeln('<error>' . OutputFormatter::escape($report['error']) . '</error>');
+			$output->writeln('<error>' . OutputFormatter::escape(TextForDisplay::of($report['error'])) . '</error>');
 			return;
 		}
 		foreach ($report['settings'] ?? [] as $key => $value) {
-			$output->writeln(OutputFormatter::escape("$key: $value"));
+			$output->writeln(OutputFormatter::escape(TextForDisplay::of("$key: $value")));
 		}
 		foreach ($checkLines as $line) {
 			$output->writeln(OutputFormatter::escape($line));

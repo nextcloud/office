@@ -75,12 +75,13 @@ final readonly class OfficeCheckReport {
 		$lines = $this->configured ? [] : ['⚠ ' . $noEditor];
 		foreach ($this->results as ['name' => $name, 'result' => $result]) {
 			$description = $result->getDescription() ?? '';
-			$lines[] = match ($result->getSeverity()) {
+			$mark = match ($result->getSeverity()) {
 				SetupResult::SUCCESS => '✓',
 				SetupResult::WARNING => '⚠',
 				SetupResult::ERROR => '✗',
 				default => 'ℹ',
-			} . ' ' . $name . ($description !== '' ? ': ' . $description : '');
+			};
+			$lines[] = TextForDisplay::of($mark . ' ' . $name . ($description !== '' ? ': ' . $description : ''));
 		}
 		return $lines;
 	}

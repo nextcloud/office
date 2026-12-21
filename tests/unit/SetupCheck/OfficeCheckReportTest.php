@@ -72,6 +72,13 @@ final class OfficeCheckReportTest extends TestCase {
 		$this->assertSame(['✓ A: fine', 'ℹ B: note', '⚠ C: look', '✗ D: broken', '✓ E'], $report->lines('No editor server.'));
 	}
 
+	/** Names and descriptions can quote configured values. */
+	public function testLinesLeaveOutControlCharacters(): void {
+		$report = new OfficeCheckReport(true, [['id' => 'a', 'name' => "A\x07", 'result' => SetupResult::success("b\x1b[31mc\x7f\nd")]]);
+
+		$this->assertSame(['✓ A: b[31mcd'], $report->lines('No editor server.'));
+	}
+
 	public function testLinesStartWithTheHintWhenNoEditorServerIsSet(): void {
 		$report = new OfficeCheckReport(false, [['id' => 'a', 'name' => 'A', 'result' => SetupResult::success()]]);
 
