@@ -156,6 +156,22 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertStringContainsString("are ignored: eo\u{FFFD}.", $this->json()['checks'][1]['description']);
 	}
 
+	/** Anything that stops the check, here a value stored with another type, exits 2: 1 means a warning. */
+	public function testAFailureIsReportedAndExitsTwo(): void {
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
+		$appConfig->setValueInt(Application::APP_ID, 'supported_mimes', 1);
+		try {
+			$this->assertSame(2, $this->check(['--output' => 'json']), $this->tester->getDisplay());
+			$this->assertStringStartsWith('Checking the editor server failed: ', $this->json()['error'] ?? '');
+
+			$this->assertSame(2, $this->check(), $this->tester->getDisplay());
+			$this->assertStringStartsWith('Checking the editor server failed: ', $this->tester->getDisplay());
+		} finally {
+			$appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
+		}
+	}
+
 	public function testRefusesAnUnknownOutputFormat(): void {
 		$this->assertSame(2, $this->check(['--output' => 'xml']));
 

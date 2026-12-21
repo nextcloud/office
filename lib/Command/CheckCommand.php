@@ -11,6 +11,8 @@ namespace OCA\Office\Command;
 
 use OCA\Office\SetupCheck\OfficeCheckReport;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
+use OCA\Office\SetupCheck\TextForDisplay;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
@@ -28,6 +30,7 @@ final class CheckCommand extends Command {
 
 	public function __construct(
 		private OfficeSetupChecks $checks,
+		private LoggerInterface $logger,
 	) {
 		parent::__construct();
 	}
@@ -57,7 +60,19 @@ final class CheckCommand extends Command {
 			return OfficeCheckReport::EXIT_ERROR;
 		}
 
-		$report = $this->checks->checkNow();
+		try {
+			$report = $this->checks->checkNow();
+		} catch (\Throwable $e) {
+			// Exit 2, not the code Symfony gives an uncaught exception, which scripts read as a warning.
+			$this->logger->error('occ office:check failed', ['exception' => $e]);
+			$error = 'Checking the editor server failed: ' . $e->getMessage() . '. The Nextcloud log has the details.';
+			if ($format === 'plain') {
+				$output->writeln('<error>' . OutputFormatter::escape(TextForDisplay::of($error)) . '</error>');
+			} else {
+				$output->writeln(JsonReport::encode(['error' => $error], $format === 'json_pretty'), OutputInterface::OUTPUT_RAW);
+			}
+			return OfficeCheckReport::EXIT_ERROR;
+		}
 		if ($format === 'plain') {
 			foreach ($report->lines('No editor server is set up: set one in the Office admin settings.') as $line) {
 				$output->writeln(OutputFormatter::escape($line));
