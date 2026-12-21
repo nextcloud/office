@@ -16,6 +16,7 @@ namespace OCA\Office\Tests\Integration;
 
 use OCA\Office\BackgroundJob\CleanupJob;
 use OCA\Office\BackgroundJob\ReleaseExpiredLocksJob;
+use OCA\Office\BackgroundJob\RetryStuckLocksJob;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
@@ -197,5 +198,6 @@ class CleanupJobTest extends IntegrationTestCase {
 
 		$this->assertTrue($jobList->has(CleanupJob::class, null));
 		$this->assertTrue($jobList->has(ReleaseExpiredLocksJob::class, null));
+		$this->assertTrue($jobList->has(RetryStuckLocksJob::class, null));
 	}
 }

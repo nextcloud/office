@@ -5,7 +5,7 @@
 	<name>Nextcloud Office</name>
 	<summary>Nextcloud Office overview</summary>
 	<description>Nextcloud Office: an overview of your office documents</description>
-	<version>2.0.0-dev.7</version>
+	<version>2.0.0-dev.8</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author mail="jus@bitgrid.net">Julius Knorr</author>
 	<namespace>Office</namespace>
