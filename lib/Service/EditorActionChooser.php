@@ -45,10 +45,10 @@ final class EditorActionChooser {
 	}
 
 	/**
-	 * The urlsrc of the first offered action in the order that fits the session. Each order ends
-	 * with the other mode, so a session gets an editor whenever discovery offers one: an editor
-	 * opened for edit without write falls back to view itself. view_comment comes last: Collabora
-	 * offers a PDF with nothing else.
+	 * The urlsrc of the first offered action in the order that fits the session. Each order has
+	 * both modes, so a session gets an editor whenever discovery offers one: an editor opened for
+	 * edit without write falls back to view itself. view_comment comes last in every order, used
+	 * only when neither mode is offered: Collabora offers a PDF with nothing else.
 	 *
 	 * @param array<string, string> $urlsrcs discovery's urlsrc by action, for the file's extension
 	 * @param Rights $rights what the session was issued with
