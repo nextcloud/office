@@ -3,7 +3,7 @@
     "info": {
         "title": "office",
         "version": "0.0.1",
-        "description": "Office overview",
+        "description": "Nextcloud Office overview",
         "license": {
             "name": "AGPL-3.0-or-later"
         }
