@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\Wopi;
+use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\WopiUserScope;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\IAppConfig;
@@ -32,7 +33,7 @@ final class WopiUserScopeTest extends TestCase {
 	}
 
 	private function scope(): WopiUserScope {
-		return new WopiUserScope($this->userSession, $this->encryptionManager, $this->appConfig);
+		return new WopiUserScope($this->userSession, new EncryptionMode($this->encryptionManager, $this->appConfig));
 	}
 
 	private static function wopi(?string $editorUid, ?string $shareToken = null): Wopi {

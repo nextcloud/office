@@ -23,6 +23,7 @@ use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\Sleeper;
@@ -112,7 +113,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$user->method('isEnabled')->willReturn(true);
 			return $user;
 		});
-		$userScope = new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class));
+		$userScope = new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)));
 
 		$accessToken = new AccessTokenReader($this->request);
 		$this->tokenLookup = new WopiTokenLookup($accessToken, $this->wopiMapper);
@@ -156,7 +157,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	/** For a controller whose PutFile isn't called. */
 	private function idleSessionAccess(): WopiSessionAccess {
 		return new WopiSessionAccess(
-			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))),
 			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
 		);
 	}
@@ -313,7 +314,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiSessionAccess(new WopiUserScope($userSession, $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
+			new WopiSessionAccess(new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -481,7 +482,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiSessionAccess(new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
+			new WopiSessionAccess(new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
 		);

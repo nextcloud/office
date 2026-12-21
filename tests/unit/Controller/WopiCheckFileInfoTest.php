@@ -13,6 +13,7 @@ use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\Sleeper;
@@ -239,7 +240,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 	/** For a controller whose PutFile isn't called. */
 	private function idleSessionAccess(): WopiSessionAccess {
 		return new WopiSessionAccess(
-			new WopiUserScope($this->createMock(IUserSession::class), $this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)),
+			new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))),
 			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
 		);
 	}
