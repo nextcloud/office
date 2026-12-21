@@ -63,6 +63,18 @@ class EditorControllerTest extends IntegrationTestCase {
 		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?mobile=1&', $this->editorUrlFrom($response));
 	}
 
+	/** Collabora offers a PDF only for viewing with comments. */
+	public function testOpenOpensAFileTheEditorOffersOnlyAsViewComment(): void {
+		$file = $this->createTestFile('editor-open.pdf');
+
+		$response = static::$http->get('/index.php/apps/office/open?fileId=' . $file->getId(), [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+		]);
+
+		$this->assertSame(200, $response->getStatusCode());
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/view_comment?', $this->editorUrlFrom($response));
+	}
+
 	public function testOpenReturns415ForAFileTypeTheEditorDoesNotHandle(): void {
 		$file = $this->createTestFile('editor-open.txt');
 

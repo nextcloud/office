@@ -48,6 +48,19 @@ final class EditorActionChooserTest extends TestCase {
 			'read only, iPhone, no mobile view' => [false, self::IPHONE, ['edit', 'view', 'mobileEdit'], 'view'],
 			'can write, Android phone, no mobile edit' => [true, self::ANDROID_PHONE, ['edit', 'view', 'mobileView'], 'edit'],
 			'read only, iPhone, edit only' => [false, self::IPHONE, ['edit'], 'edit'],
+			// Collabora offers a PDF only as view_comment.
+			'can write, view_comment only' => [true, self::DESKTOP, ['view_comment'], 'view_comment'],
+			'read only, view_comment only' => [false, self::DESKTOP, ['view_comment'], 'view_comment'],
+			'read only, phone, view_comment only' => [false, self::IPHONE, ['view_comment'], 'view_comment'],
+			'read only, view before view_comment' => [false, self::DESKTOP, ['view_comment', 'view'], 'view'],
+			// view_comment is only a last resort: no session is downgraded to it.
+			'can write, desktop, view_comment too' => [true, self::DESKTOP, ['view_comment', 'edit', 'view'], 'edit'],
+			'read only, desktop, view_comment too' => [false, self::DESKTOP, ['view_comment', 'edit', 'view'], 'view'],
+			'can write, phone, view_comment too' => [true, self::ANDROID_PHONE, ['view_comment', 'edit', 'view'], 'edit'],
+			'read only, phone, view_comment too' => [false, self::IPHONE, ['view_comment', 'edit', 'view'], 'view'],
+			'can write, view before view_comment' => [true, self::DESKTOP, ['view_comment', 'view'], 'view'],
+			'can write, phone, mobile edit before view_comment' => [true, self::IPHONE, ['view_comment', 'mobileEdit'], 'mobileEdit'],
+			'read only, edit before view_comment' => [false, self::DESKTOP, ['view_comment', 'edit'], 'edit'],
 			'nothing offered' => [true, self::DESKTOP, [], null],
 		];
 	}
@@ -74,6 +87,7 @@ final class EditorActionChooserTest extends TestCase {
 			'edit and view' => [['edit', 'view'], true],
 			'edit only' => [['edit'], true],
 			'view only' => [['view'], true],
+			'view_comment only' => [['view_comment'], true],
 			'mobile only' => [['mobileEdit', 'mobileView'], false],
 			'nothing' => [[], false],
 		];
