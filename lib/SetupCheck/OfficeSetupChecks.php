@@ -9,11 +9,15 @@ declare(strict_types=1);
 
 namespace OCA\Office\SetupCheck;
 
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCP\IAppConfig;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
 
 /**
- * office's own setup checks, run on demand for `occ office:check`. The admin overview runs the
+ * office's own setup checks, run on demand for the occ commands. The admin overview runs the
  * same classes through Nextcloud; this runs only office's, not every check in its category.
  */
 final class OfficeSetupChecks {
@@ -28,39 +32,47 @@ final class OfficeSetupChecks {
 	/** @var list<ISetupCheck> */
 	private array $checks;
 
-	public function __construct(ISetupCheck ...$checks) {
+	public function __construct(
+		private IAppConfig $appConfig,
+		private DiscoveryService $discovery,
+		private EditorCapabilitiesRefresher $capabilitiesRefresher,
+		ISetupCheck ...$checks,
+	) {
 		$this->checks = array_values($checks);
 	}
 
 	/**
-	 * Each check's name and result. A check that throws fails, as on the admin overview.
-	 *
-	 * @return list<array{name: string, result: SetupResult}>
+	 * Read the editor server's discovery and capabilities now, as the background job does, then
+	 * run the checks. For `occ office:check`.
 	 */
-	public function run(): array {
+	public function checkNow(): OfficeCheckReport {
+		// The capabilities only once discovery shows the editor answers, so an unreachable one
+		// costs one timeout, as when the admin settings are saved.
+		if ($this->isConfigured() && $this->discovery->refresh(force: true)) {
+			$this->capabilitiesRefresher->refresh();
+		}
+		return $this->run();
+	}
+
+	/**
+	 * Run the checks on what is stored, without reading from the editor server. For a caller that
+	 * has just read from it, as saving the settings does.
+	 */
+	public function run(): OfficeCheckReport {
 		$results = [];
 		foreach ($this->checks as $check) {
 			try {
 				$result = $check->run();
 			} catch (\Throwable $e) {
+				// A check that throws fails, as on the admin overview.
 				$result = SetupResult::error('The check failed: ' . $e->getMessage());
 			}
 			$results[] = ['name' => $check->getName(), 'result' => $result];
 		}
-		return $results;
+		return new OfficeCheckReport($this->isConfigured(), $results);
 	}
 
-	/**
-	 * Whether any result is a warning or an error: information alone needs nothing done.
-	 *
-	 * @param list<array{name: string, result: SetupResult}> $results
-	 */
-	public static function needAttention(array $results): bool {
-		foreach ($results as $entry) {
-			if (in_array($entry['result']->getSeverity(), [SetupResult::WARNING, SetupResult::ERROR], true)) {
-				return true;
-			}
-		}
-		return false;
+	private function isConfigured(): bool {
+		return rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/') !== '';
 	}
 }

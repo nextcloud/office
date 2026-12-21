@@ -17,6 +17,8 @@ use OCA\Office\Middleware\SaveFailureMiddleware;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\AppFramework\App;
@@ -29,6 +31,7 @@ use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Files\Template\FileCreatedFromTemplateEvent;
 use OCP\Files\Template\RegisterTemplateCreatorEvent;
+use OCP\IAppConfig;
 use OCP\Navigation\Events\LoadAdditionalEntriesEvent;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\Share\Events\ShareDeletedEvent;
@@ -80,7 +83,7 @@ final class Application extends App implements IBootstrap {
 				}
 				$checks[] = $check;
 			}
-			return new OfficeSetupChecks(...$checks);
+			return new OfficeSetupChecks($c->get(IAppConfig::class), $c->get(DiscoveryService::class), $c->get(EditorCapabilitiesRefresher::class), ...$checks);
 		});
 	}
 

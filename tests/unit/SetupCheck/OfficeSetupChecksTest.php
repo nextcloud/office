@@ -9,13 +9,33 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\SetupCheck;
 
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCA\Office\Service\EditorCapabilitiesStore;
+use OCA\Office\Service\EditorServerClient;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
+use OCA\Office\Tests\Unit\Support\AppConfigFake;
+use OCP\Http\Client\IClient;
+use OCP\Http\Client\IClientService;
+use OCP\Http\Client\IResponse;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class OfficeSetupChecksTest extends TestCase {
+	use AppConfigFake;
+
+	private DiscoveryService&MockObject $discovery;
+	/** @var list<string> what reached the editor server, in order */
+	private array $fetched = [];
+
+	protected function setUp(): void {
+		$this->appConfigValues['wopi_url'] = 'https://eo.example.com';
+		$this->discovery = $this->createMock(DiscoveryService::class);
+	}
+
 	private static function check(string $name, SetupResult|\Throwable $outcome): ISetupCheck {
 		return new class($name, $outcome) implements ISetupCheck {
 			public function __construct(
@@ -38,43 +58,108 @@ final class OfficeSetupChecksTest extends TestCase {
 		};
 	}
 
+	/** The runner with the real capabilities refresher, over an HTTP client that notes what it fetched. */
+	private function checks(ISetupCheck ...$checks): OfficeSetupChecks {
+		$appConfig = $this->fakeAppConfig();
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnCallback(function (string $uri): IResponse {
+			$this->fetched[] = 'capabilities';
+			$body = fopen('php://memory', 'r+');
+			fwrite($body, '{"productVersion":"9.3.8"}');
+			rewind($body);
+			$response = $this->createMock(IResponse::class);
+			$response->method('getBody')->willReturn($body);
+			return $response;
+		});
+		$clientService = $this->createMock(IClientService::class);
+		$clientService->method('newClient')->willReturn($client);
+		$logger = $this->createMock(LoggerInterface::class);
+		$refresher = new EditorCapabilitiesRefresher(new EditorServerClient($clientService, $appConfig, $logger), new EditorCapabilitiesStore($appConfig), $appConfig, $logger);
+		return new OfficeSetupChecks($appConfig, $this->discovery, $refresher, ...$checks);
+	}
+
+	private function discoveryAnswers(bool $answers): void {
+		$this->discovery->method('refresh')->willReturnCallback(function (bool $force = false, bool $acceptUnsigned = false) use ($answers): bool {
+			$this->fetched[] = 'discovery' . ($force ? ':forced' : '') . ($acceptUnsigned ? ':unsigned' : '');
+			return $answers;
+		});
+	}
+
 	public function testRunsEveryCheckInOrderWithItsName(): void {
-		$checks = new OfficeSetupChecks(self::check('first', SetupResult::success('fine')), self::check('second', SetupResult::warning('look')));
+		$report = $this->checks(self::check('first', SetupResult::success('fine')), self::check('second', SetupResult::warning('look')))->run();
 
-		$results = $checks->run();
-
-		$this->assertSame(['first', 'second'], array_column($results, 'name'));
-		$this->assertSame(['success', 'warning'], array_map(static fn (array $entry): string => $entry['result']->getSeverity(), $results));
-		$this->assertSame('look', $results[1]['result']->getDescription());
+		$this->assertSame(['first', 'second'], array_column($report->results, 'name'));
+		$this->assertSame(['success', 'warning'], array_map(static fn (array $entry): string => $entry['result']->getSeverity(), $report->results));
+		$this->assertSame('look', $report->results[1]['result']->getDescription());
 	}
 
 	public function testACheckThatThrowsFailsAndTheOthersStillRun(): void {
-		$checks = new OfficeSetupChecks(self::check('broken', new \RuntimeException('database gone')), self::check('next', SetupResult::success()));
+		$report = $this->checks(self::check('broken', new \RuntimeException('database gone')), self::check('next', SetupResult::success()))->run();
 
-		$results = $checks->run();
-
-		$this->assertSame(SetupResult::ERROR, $results[0]['result']->getSeverity());
-		$this->assertSame('The check failed: database gone', $results[0]['result']->getDescription());
-		$this->assertSame(SetupResult::SUCCESS, $results[1]['result']->getSeverity());
+		$this->assertSame(SetupResult::ERROR, $report->results[0]['result']->getSeverity());
+		$this->assertSame('The check failed: database gone', $report->results[0]['result']->getDescription());
+		$this->assertSame(SetupResult::SUCCESS, $report->results[1]['result']->getSeverity());
 	}
 
-	/** @return array<string, array{list<SetupResult>, bool}> */
-	public static function outcomes(): array {
-		return [
-			'all passed' => [[SetupResult::success(), SetupResult::success()], false],
-			'information only' => [[SetupResult::success(), SetupResult::info('not set up')], false],
-			'a warning' => [[SetupResult::success(), SetupResult::warning('stale')], true],
-			'an error' => [[SetupResult::info('x'), SetupResult::error('unreachable')], true],
-			'nothing to run' => [[], false],
-		];
+	public function testRunReadsNothingFromTheEditorServer(): void {
+		$this->discovery->expects($this->never())->method('refresh');
+
+		$this->checks(self::check('c', SetupResult::success()))->run();
+
+		$this->assertSame([], $this->fetched);
 	}
 
-	/** @param list<SetupResult> $outcomes */
-	#[DataProvider('outcomes')]
-	public function testWarningsAndErrorsNeedAttentionInformationDoesNot(array $outcomes, bool $needAttention): void {
-		$results = (new OfficeSetupChecks(...array_map(static fn (SetupResult $r): ISetupCheck => self::check('c', $r), $outcomes)))->run();
+	public function testCheckNowReadsDiscoveryThenCapabilitiesBeforeTheChecks(): void {
+		$this->discoveryAnswers(true);
+		$check = new class implements ISetupCheck {
+			/** @var list<string>|null */
+			public ?array $fetchedBefore = null;
+			/** @var \Closure(): list<string> */
+			public \Closure $fetched;
 
-		$this->assertSame($needAttention, OfficeSetupChecks::needAttention($results));
+			public function getCategory(): string {
+				return 'office';
+			}
+
+			public function getName(): string {
+				return 'c';
+			}
+
+			public function run(): SetupResult {
+				$this->fetchedBefore = ($this->fetched)();
+				return SetupResult::success();
+			}
+		};
+		$check->fetched = fn (): array => $this->fetched;
+
+		$this->checks($check)->checkNow();
+
+		$this->assertSame(['discovery:forced', 'capabilities'], $check->fetchedBefore, 'signed discovery only, as the background job reads it');
+	}
+
+	public function testCheckNowSkipsTheCapabilitiesOfAnEditorThatDoesNotAnswer(): void {
+		$this->discoveryAnswers(false);
+
+		$this->checks(self::check('c', SetupResult::success()))->checkNow();
+
+		$this->assertSame(['discovery:forced'], $this->fetched);
+	}
+
+	public function testCheckNowReadsNothingWithoutAnEditorServer(): void {
+		$this->appConfigValues['wopi_url'] = '';
+		$this->discovery->expects($this->never())->method('refresh');
+
+		$report = $this->checks(self::check('c', SetupResult::info('none')))->checkNow();
+
+		$this->assertSame([], $this->fetched);
+		$this->assertFalse($report->configured);
+	}
+
+	public function testTheReportSaysWhetherAnEditorServerIsSet(): void {
+		$this->assertTrue($this->checks()->run()->configured);
+
+		$this->appConfigValues['wopi_url'] = '/';
+		$this->assertFalse($this->checks()->run()->configured, 'a slash alone is no editor server');
 	}
 
 	public function testListsOfficesFourChecksAllInTheOfficeCategory(): void {

@@ -48,8 +48,16 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		Server::get(DiscoveryService::class)->refresh(force: true);
 	}
 
-	private function check(): int {
-		return $this->tester->execute([]);
+	/** @param array<string, string> $options */
+	private function check(array $options = []): int {
+		return $this->tester->execute($options);
+	}
+
+	/** @return array{configured: bool, checks: list<array{name: string, severity: string, description: string}>} */
+	private function json(): array {
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertIsArray($report);
+		return $report;
 	}
 
 	public function testPassesAgainstAWorkingEditorServer(): void {
@@ -64,7 +72,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 	public function testFailsWithTheReasonWhenTheEditorServerDoesNotAnswer(): void {
 		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
 
-		$this->assertSame(1, $this->check());
+		$this->assertSame(2, $this->check(), 'an error');
 
 		$display = $this->tester->getDisplay();
 		$this->assertStringContainsString('✗ Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $display);
@@ -86,7 +94,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 	public function testWarnsAboutARecentRefusedSave(): void {
 		Server::get(IAppConfig::class)->setValueArray(Application::APP_ID, 'last_save_failure', ['operation' => 'PutFile', 'status' => 409, 'at' => time() - 60]);
 
-		$this->assertSame(1, $this->check());
+		$this->assertSame(1, $this->check(), 'a warning');
 
 		$this->assertStringContainsString('⚠ Saves from the Office editor server: At ', $this->tester->getDisplay());
 		$this->assertStringContainsString('(PutFile) was refused with HTTP status 409.', $this->tester->getDisplay());
@@ -108,6 +116,41 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertStringContainsString('are not IP addresses or ranges and are ignored: editor.example.com.', $this->tester->getDisplay());
 	}
 
+	/** Information on the admin overview, but a script that set up office needs to see it. */
+	public function testExitsWithAWarningWithoutAnEditorServer(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', '');
+
+		$this->assertSame(1, $this->check());
+
+		$this->assertStringContainsString('ℹ Office editor server: No editor server is set up.', $this->tester->getDisplay());
+	}
+
+	public function testReportsAsJsonWhetherAnEditorServerIsSet(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', '');
+
+		$this->assertSame(1, $this->check(['--output' => 'json']));
+
+		$report = $this->json();
+		$this->assertFalse($report['configured']);
+		$this->assertSame(['name' => 'Office editor server', 'severity' => 'info', 'description' => 'No editor server is set up.'], $report['checks'][0]);
+	}
+
+	public function testReportsEveryCheckAsJson(): void {
+		$this->assertSame(0, $this->check(['--output' => 'json_pretty']), $this->tester->getDisplay());
+
+		$report = $this->json();
+		$this->assertTrue($report['configured']);
+		$this->assertSame(['Office editor server', 'Office editor server calls to Nextcloud', 'Office editor server proof keys', 'Saves from the Office editor server'], array_column($report['checks'], 'name'));
+		$this->assertSame(['success'], array_values(array_unique(array_column($report['checks'], 'severity'))));
+		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
+	}
+
+	public function testRefusesAnUnknownOutputFormat(): void {
+		$this->assertSame(2, $this->check(['--output' => 'xml']));
+
+		$this->assertStringContainsString('--output must be plain, json or json_pretty.', $this->tester->getDisplay());
+	}
+
 	/** Text in the results is printed as it is, not read as console markup. */
 	public function testPrintsConsoleMarkupInAResultAsText(): void {
 		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', '<error>x</error>');
@@ -122,6 +165,13 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		[$exit, $out] = self::occ('office:check');
 		$this->assertSame(0, $exit, $out);
 		$this->assertStringContainsString('✓ Office editor server: Discovery read from', $out);
+
+		// occ passes the command's exit code on: 2 for an error.
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+		[$exit, $out] = self::occ('office:check --output=json');
+		$this->assertSame(2, $exit, $out);
+		$this->assertSame('error', json_decode($out, true)['checks'][0]['severity'] ?? null, $out);
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
 
 		[, $json] = self::occ('setupchecks office --output=json');
 		$results = json_decode($json, true);

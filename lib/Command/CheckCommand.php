@@ -9,15 +9,13 @@ declare(strict_types=1);
 
 namespace OCA\Office\Command;
 
-use OCA\Office\AppInfo\Application;
-use OCA\Office\Service\DiscoveryService;
-use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCA\Office\SetupCheck\OfficeCheckReport;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
-use OCP\IAppConfig;
 use OCP\SetupCheck\SetupResult;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -26,10 +24,10 @@ use Symfony\Component\Console\Output\OutputInterface;
  * setups: the exit code says whether anything needs attention.
  */
 final class CheckCommand extends Command {
+	/** As core's commands take them. */
+	private const array FORMATS = ['plain', 'json', 'json_pretty'];
+
 	public function __construct(
-		private IAppConfig $appConfig,
-		private DiscoveryService $discovery,
-		private EditorCapabilitiesRefresher $capabilitiesRefresher,
 		private OfficeSetupChecks $checks,
 	) {
 		parent::__construct();
@@ -40,36 +38,40 @@ final class CheckCommand extends Command {
 		$this
 			->setName('office:check')
 			->setDescription('Check the connection to the editor server and the settings it depends on')
+			->addOption('output', null, InputOption::VALUE_REQUIRED, 'Output format (plain, json or json_pretty)', 'plain')
 			->setHelp(<<<'HELP'
 				Reads the editor server's discovery and capabilities now, then runs the Office checks
 				the admin overview shows. Changes no settings.
 
 				Exit codes:
 				  0  every check passed or only has information
-				  1  a check failed or warns
+				  1  a check warns, or no editor server is set
+				  2  a check failed
 				HELP);
 	}
 
 	#[\Override]
 	protected function execute(InputInterface $input, OutputInterface $output): int {
-		// The capabilities only once discovery shows the editor answers, so an unreachable one
-		// costs one timeout, as when the admin settings are saved.
-		if (rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/') !== ''
-			&& $this->discovery->refresh(force: true)) {
-			$this->capabilitiesRefresher->refresh();
+		$format = $input->getOption('output');
+		if (!is_string($format) || !in_array($format, self::FORMATS, true)) {
+			$output->writeln('<error>--output must be plain, json or json_pretty.</error>');
+			return OfficeCheckReport::EXIT_ERROR;
 		}
 
-		$results = $this->checks->run();
-		// Results quote configured values; they are printed as text, not as console markup.
-		foreach ($results as ['name' => $name, 'result' => $result]) {
-			$description = $result->getDescription();
-			$output->writeln(match ($result->getSeverity()) {
-				SetupResult::SUCCESS => '✓',
-				SetupResult::WARNING => '⚠',
-				SetupResult::ERROR => '✗',
-				default => 'ℹ',
-			} . ' ' . OutputFormatter::escape($name . ($description !== null && $description !== '' ? ': ' . $description : '')));
+		$report = $this->checks->checkNow();
+		if ($format === 'plain') {
+			// Results quote configured values; they are printed as text, not as console markup.
+			foreach ($report->toArray()['checks'] as ['name' => $name, 'severity' => $severity, 'description' => $description]) {
+				$output->writeln(match ($severity) {
+					SetupResult::SUCCESS => '✓',
+					SetupResult::WARNING => '⚠',
+					SetupResult::ERROR => '✗',
+					default => 'ℹ',
+				} . ' ' . OutputFormatter::escape($name . ($description !== '' ? ': ' . $description : '')));
+			}
+		} else {
+			$output->writeln(json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | ($format === 'json_pretty' ? JSON_PRETTY_PRINT : 0)), OutputInterface::OUTPUT_RAW);
 		}
-		return OfficeSetupChecks::needAttention($results) ? self::FAILURE : self::SUCCESS;
+		return $report->exitCode();
 	}
 }
