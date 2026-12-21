@@ -30,18 +30,29 @@ final class EditorActionChooser {
 	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
 	public function __construct(
 		private IRequest $request,
-		private DiscoveryService $discoveryService,
 	) {
 	}
 
 	/**
-	 * The urlsrc of the first action discovery offers for the extension, in the order that fits
-	 * the session. Each order ends with the other mode, so a session gets an editor whenever
-	 * discovery offers one: an editor opened for edit without write falls back to view itself.
+	 * Whether the editor opens a file with these actions, for any session: every order below ends
+	 * with edit and view.
 	 *
-	 * @param Rights $rights what the session was issued with
+	 * @param array<string, string> $urlsrcs discovery's urlsrc by action, for the file's extension
 	 */
-	public function urlSrc(string $extension, Rights $rights): ?string {
+	public static function opens(array $urlsrcs): bool {
+		return isset($urlsrcs['edit']) || isset($urlsrcs['view']);
+	}
+
+	/**
+	 * The urlsrc of the first offered action in the order that fits the session. Each order ends
+	 * with the other mode, so a session gets an editor whenever discovery offers one: an editor
+	 * opened for edit without write falls back to view itself.
+	 *
+	 * @param array<string, string> $urlsrcs discovery's urlsrc by action, for the file's extension
+	 * @param Rights $rights what the session was issued with
+	 * @throws \LogicException for actions the editor doesn't open the file with; check opens() first
+	 */
+	public function choose(array $urlsrcs, Rights $rights): string {
 		$phone = $this->request->isUserAgent(self::PHONES);
 		$actions = match ([$rights->has(WopiRight::Write), $phone]) {
 			[true, false] => ['edit', 'view'],
@@ -50,11 +61,10 @@ final class EditorActionChooser {
 			[false, true] => ['mobileView', 'view', 'mobileEdit', 'edit'],
 		};
 		foreach ($actions as $action) {
-			$urlsrc = $this->discoveryService->getUrlSrc($extension, $action);
-			if ($urlsrc !== null) {
-				return $urlsrc;
+			if (isset($urlsrcs[$action])) {
+				return $urlsrcs[$action];
 			}
 		}
-		return null;
+		throw new \LogicException('The editor offers neither edit nor view for this file');
 	}
 }

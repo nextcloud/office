@@ -175,39 +175,43 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Return the urlsrc template for the given file extension and action name.
+	 * Every action discovery has for the extension, each with the first urlsrc it lists for it,
+	 * from one read of discovery.
 	 *
 	 * @param string $extension e.g. 'docx'
-	 * @param string $action e.g. 'edit' or 'view'
-	 * @return string|null urlsrc template string, or null if not found
+	 * @return array<string, string> urlsrc template by action name; empty if there is none
 	 */
-	public function getUrlSrc(string $extension, string $action = 'edit'): ?string {
+	public function getUrlSrcs(string $extension): array {
 		// Allowlist: file extensions are plain ASCII alnum — reject anything else to prevent XPath injection.
 		if (!preg_match('/^[a-zA-Z0-9]{1,20}$/', $extension)) {
-			return null;
+			return [];
 		}
 
 		$xml = $this->get();
 		if ($xml === null) {
-			return null;
+			return [];
 		}
 
 		try {
 			$parsed = $this->parse($xml);
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
-			return null;
+			return [];
 		}
 
-		$actions = $parsed->xpath(
-			sprintf('//app/action[@ext="%s" and @name="%s"]', $extension, $action)
-		);
-
-		if (!is_array($actions) || $actions === []) {
-			return null;
+		$actions = $parsed->xpath(sprintf('//app/action[@ext="%s"]', $extension));
+		if (!is_array($actions)) {
+			return [];
 		}
 
-		return (string)$actions[0]['urlsrc'];
+		$urlsrcs = [];
+		foreach ($actions as $action) {
+			$name = (string)$action['name'];
+			if ($name !== '' && !isset($urlsrcs[$name])) {
+				$urlsrcs[$name] = (string)$action['urlsrc'];
+			}
+		}
+		return $urlsrcs;
 	}
 
 	/**

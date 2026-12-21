@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
-use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRight;
@@ -58,9 +57,37 @@ final class EditorActionChooserTest extends TestCase {
 	public function testOpensTheFirstOfferedActionInTheSessionsOrder(bool $canWrite, string $userAgent, array $offered, ?string $expected): void {
 		$rights = $canWrite ? Rights::of(WopiRight::Read, WopiRight::Write) : Rights::of(WopiRight::Read);
 
-		$urlsrc = (new EditorActionChooser($this->request($userAgent), $this->discovery($offered)))->urlSrc('docx', $rights);
+		$urlsrcs = array_combine($offered, array_map(static fn (string $action): string => 'urlsrc:' . $action, $offered));
+		if ($expected === null) {
+			$this->assertFalse(EditorActionChooser::opens($urlsrcs));
+			$this->expectException(\LogicException::class);
+		}
 
-		$this->assertSame($expected === null ? null : 'urlsrc:' . $expected, $urlsrc);
+		$urlsrc = (new EditorActionChooser($this->request($userAgent)))->choose($urlsrcs, $rights);
+
+		$this->assertSame('urlsrc:' . $expected, $urlsrc);
+	}
+
+	/** @return array<string, array{list<string>, bool}> */
+	public static function offers(): array {
+		return [
+			'edit and view' => [['edit', 'view'], true],
+			'edit only' => [['edit'], true],
+			'view only' => [['view'], true],
+			'mobile only' => [['mobileEdit', 'mobileView'], false],
+			'nothing' => [[], false],
+		];
+	}
+
+	/**
+	 * Whether a file opens at all is decided before a session is issued, so for any session:
+	 * every order ends with edit and view.
+	 *
+	 * @param list<string> $offered
+	 */
+	#[DataProvider('offers')]
+	public function testOpensAFileTheEditorHasEditOrViewFor(array $offered, bool $opens): void {
+		$this->assertSame($opens, EditorActionChooser::opens(array_fill_keys($offered, 'urlsrc')));
 	}
 
 	/** Matches as core's Request::isUserAgent does: any of the patterns against the header. */
@@ -78,14 +105,5 @@ final class EditorActionChooserTest extends TestCase {
 			return false;
 		});
 		return $request;
-	}
-
-	/** @param list<string> $offered */
-	private function discovery(array $offered): DiscoveryService {
-		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('getUrlSrc')->willReturnCallback(
-			static fn (string $extension, string $action): ?string => $extension === 'docx' && in_array($action, $offered, true) ? 'urlsrc:' . $action : null,
-		);
-		return $discovery;
 	}
 }

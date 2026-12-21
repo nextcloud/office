@@ -89,8 +89,8 @@ final class ShareControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrc')->willReturnCallback(
-			fn (string $extension, string $action = 'edit'): ?string => $this->urlsrc === null ? null : str_replace('/edit?', '/' . $action . '?', $this->urlsrc),
+		$this->discoveryService->method('getUrlSrcs')->willReturnCallback(
+			fn (): array => $this->urlsrc === null ? [] : ['edit' => $this->urlsrc, 'view' => str_replace('/edit?', '/view?', $this->urlsrc)],
 		);
 
 		$this->controller = new ShareController(
@@ -105,7 +105,7 @@ final class ShareControllerTest extends TestCase {
 			$urlGenerator,
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
-			new EditorActionChooser($this->createMock(IRequest::class), $this->discoveryService),
+			new EditorActionChooser($this->createMock(IRequest::class)),
 		);
 	}
 

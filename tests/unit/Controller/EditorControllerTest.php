@@ -65,9 +65,10 @@ final class EditorControllerTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
-		$this->discoveryService->method('getUrlSrc')->willReturnCallback(
-			static fn (string $extension, string $action = 'edit'): string => 'http://eo-internal/hosting/wopi/word/' . $action . '?<rs=DC_LLCC&>',
-		);
+		$this->discoveryService->method('getUrlSrcs')->willReturn([
+			'edit' => 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>',
+			'view' => 'http://eo-internal/hosting/wopi/word/view?<rs=DC_LLCC&>',
+		]);
 
 		$this->controller = new EditorController(
 			'office',
@@ -80,7 +81,7 @@ final class EditorControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			'alice',
-			new EditorActionChooser($this->createMock(IRequest::class), $this->discoveryService),
+			new EditorActionChooser($this->createMock(IRequest::class)),
 		);
 	}
 

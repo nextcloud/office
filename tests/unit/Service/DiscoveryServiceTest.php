@@ -499,61 +499,77 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertFalse($this->service->ensureAvailable());
 	}
 
-	// --- getUrlSrc() ---
+	// --- getUrlSrcs() ---
 
-	public function testGetUrlSrcRejectsNonAlnumExtension(): void {
+	public function testGetUrlSrcsRejectsNonAlnumExtension(): void {
 		$this->clientService->expects($this->never())->method('newClient');
-		$this->assertNull($this->service->getUrlSrc('docx" or "1"="1'));
+		$this->assertSame([], $this->service->getUrlSrcs('docx" or "1"="1'));
 	}
 
-	public function testGetUrlSrcRejectsExtensionLongerThan20Chars(): void {
-		$this->assertNull($this->service->getUrlSrc(str_repeat('a', 21)));
+	public function testGetUrlSrcsRejectsExtensionLongerThan20Chars(): void {
+		$this->assertSame([], $this->service->getUrlSrcs(str_repeat('a', 21)));
 	}
 
-	public function testGetUrlSrcRejectsEmptyExtension(): void {
-		$this->assertNull($this->service->getUrlSrc(''));
+	public function testGetUrlSrcsRejectsEmptyExtension(): void {
+		$this->assertSame([], $this->service->getUrlSrcs(''));
 	}
 
-	public function testGetUrlSrcReturnsUrlsrcForMatchingExtensionAndAction(): void {
+	public function testGetUrlSrcsReturnsUrlsrcForMatchingExtensionAndAction(): void {
 		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
-		$urlsrc = $this->service->getUrlSrc('docx', 'edit');
+		$urlsrc = ($this->service->getUrlSrcs('docx')['edit'] ?? null);
 		$this->assertStringContainsString('hosting/wopi/word/edit', (string)$urlsrc);
 	}
 
-	public function testGetUrlSrcDefaultsToEditAction(): void {
+	public function testGetUrlSrcsFindsViewAction(): void {
 		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
-		$urlsrc = $this->service->getUrlSrc('docx');
-		$this->assertStringContainsString('hosting/wopi/word/edit', (string)$urlsrc);
-	}
-
-	public function testGetUrlSrcFindsViewAction(): void {
-		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
-		$urlsrc = $this->service->getUrlSrc('docx', 'view');
+		$urlsrc = ($this->service->getUrlSrcs('docx')['view'] ?? null);
 		$this->assertStringContainsString('hosting/wopi/word/view', (string)$urlsrc);
 	}
 
-	public function testGetUrlSrcReturnsNullWhenActionNotFoundForExtension(): void {
+	public function testGetUrlSrcsReturnsNullWhenActionNotFoundForExtension(): void {
 		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
 		// pdf only has a "view" action in the fixture, not "edit".
-		$this->assertNull($this->service->getUrlSrc('pdf', 'edit'));
+		$this->assertNull(($this->service->getUrlSrcs('pdf')['edit'] ?? null));
 	}
 
-	public function testGetUrlSrcReturnsNullWhenExtensionNotInDiscovery(): void {
+	public function testGetUrlSrcsReturnsNullWhenExtensionNotInDiscovery(): void {
 		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
-		$this->assertNull($this->service->getUrlSrc('odt', 'edit'));
+		$this->assertNull(($this->service->getUrlSrcs('odt')['edit'] ?? null));
 	}
 
-	public function testGetUrlSrcReturnsNullBeforeTheFirstFetch(): void {
+	public function testGetUrlSrcsReturnsNullBeforeTheFirstFetch(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->clientService->expects($this->never())->method('newClient');
 
-		$this->assertNull($this->service->getUrlSrc('docx'));
+		$this->assertNull(($this->service->getUrlSrcs('docx')['edit'] ?? null));
 	}
 
-	public function testGetUrlSrcReturnsNullAndLogsOnMalformedXml(): void {
+	public function testGetUrlSrcsReturnsNullAndLogsOnMalformedXml(): void {
 		$this->withDiscoveryXml('<not valid xml');
 		$this->logger->expects($this->once())->method('error');
-		$this->assertNull($this->service->getUrlSrc('docx'));
+		$this->assertNull(($this->service->getUrlSrcs('docx')['edit'] ?? null));
+	}
+
+	public function testGetUrlSrcsGivesEachActionTheExtensionHas(): void {
+		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
+
+		$urlsrcs = $this->service->getUrlSrcs('docx');
+
+		$this->assertStringContainsString('hosting/wopi/word/edit', $urlsrcs['edit'] ?? '');
+		$this->assertStringContainsString('hosting/wopi/word/view', $urlsrcs['view'] ?? '');
+		$this->assertSame([], $this->service->getUrlSrcs('odt'));
+	}
+
+	public function testGetUrlSrcsKeepsTheFirstUrlsrcOfAnAction(): void {
+		$this->withDiscoveryXml(<<<'XML'
+			<?xml version="1.0" encoding="utf-8"?>
+			<wopi-discovery>
+				<net-zone name="external-http"><app name="Word"><action name="edit" ext="docx" urlsrc="http://eo/first?"/></app></net-zone>
+				<net-zone name="internal-http"><app name="Word"><action name="edit" ext="docx" urlsrc="http://eo/second?"/></app></net-zone>
+			</wopi-discovery>
+			XML);
+
+		$this->assertSame(['edit' => 'http://eo/first?'], $this->service->getUrlSrcs('docx'));
 	}
 
 	// --- getEditableExtensions() ---
@@ -909,7 +925,7 @@ final class DiscoveryServiceTest extends TestCase {
 	public function testBuildEditorUrlGivesCollaborasUrlsrcFromDiscoveryOneWopiSrc(): void {
 		$this->mockAppConfig(['wopi_url' => 'https://collabora']);
 		$this->withDiscoveryXml($this->fixture('discovery-collabora.xml'));
-		$urlsrc = $this->service->getUrlSrc('docx');
+		$urlsrc = ($this->service->getUrlSrcs('docx')['edit'] ?? null);
 		$this->assertNotNull($urlsrc);
 
 		$url = $this->service->buildEditorUrl($urlsrc, 'http://nc.local/w', 'tok');

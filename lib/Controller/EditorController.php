@@ -71,10 +71,8 @@ final class EditorController extends Controller {
 
 			$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
 			// Whether the editor opens this type at all: the action is chosen once the session is issued.
-			$urlsrc = $this->discoveryService->getUrlSrc($extension, 'edit')
-				?? $this->discoveryService->getUrlSrc($extension, 'view');
-
-			if ($urlsrc === null) {
+			$urlsrcs = $this->discoveryService->getUrlSrcs($extension);
+			if (!EditorActionChooser::opens($urlsrcs)) {
 				return new JSONResponse(
 					['error' => 'File type not supported by the editor'],
 					\OCP\AppFramework\Http::STATUS_UNSUPPORTED_MEDIA_TYPE
@@ -82,7 +80,7 @@ final class EditorController extends Controller {
 			}
 
 			$issued = $this->tokenIssuer->forUser($fileId);
-			$urlsrc = $this->actionChooser->urlSrc($extension, $issued->session->ceiling()) ?? $urlsrc;
+			$urlsrc = $this->actionChooser->choose($urlsrcs, $issued->session->ceiling());
 
 			$wopiSrc = $this->urlGenerator->linkToRouteAbsolute(
 				'office.wopi.checkFileInfo',
