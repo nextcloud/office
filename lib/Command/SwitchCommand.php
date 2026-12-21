@@ -40,6 +40,8 @@ final class SwitchCommand extends Command {
 	private const CONTROLS = [
 		PreflightReport::SECURE_VIEW => 'secure view and watermarks',
 		PreflightReport::GROUP_LIMITS => 'limits on which groups may use or edit documents',
+		PreflightReport::SHARE_PERMISSIONS => 'review, comment and form-filling permissions on shares',
+		PreflightReport::DOWNLOAD_BLOCK => 'download and print blocked for everyone',
 	];
 
 	public function __construct(
@@ -142,8 +144,9 @@ final class SwitchCommand extends Command {
 		$output->writeln('Apps to disable: ' . implode(', ', $report->legacyApps));
 		foreach ($report->blockingControls as $control) {
 			$errors->writeln(sprintf(
-				'%s enforces %s (app config %s), which Nextcloud Office doesn\'t support yet.',
-				$control['app'], self::CONTROLS[$control['control']] ?? $control['control'], $control['setting'],
+				'%s enforces %s (%s), which Nextcloud Office doesn\'t support yet.',
+				$control['app'], self::CONTROLS[$control['control']] ?? $control['control'],
+				str_starts_with($control['setting'], 'config.php ') ? $control['setting'] : 'app config ' . $control['setting'],
 			));
 		}
 		$output->writeln('Documents open in them may lose unsaved changes. Their settings are not carried over.');

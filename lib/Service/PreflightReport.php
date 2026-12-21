@@ -15,6 +15,8 @@ namespace OCA\Office\Service;
 final class PreflightReport {
 	public const SECURE_VIEW = 'secure_view_watermarks';
 	public const GROUP_LIMITS = 'group_limits';
+	public const SHARE_PERMISSIONS = 'share_permissions';
+	public const DOWNLOAD_BLOCK = 'download_block';
 
 	/**
 	 * @param list<string> $legacyApps enabled legacy apps, in the order the switch disables them

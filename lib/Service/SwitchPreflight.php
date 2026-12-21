@@ -11,6 +11,7 @@ namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
 use OCP\IAppConfig;
+use OCP\IConfig;
 
 /**
  * What the switch to Nextcloud Office would do: the legacy apps it would disable, and the controls
@@ -22,7 +23,7 @@ final class SwitchPreflight {
 	 * Controls a legacy app enforces itself and office doesn't yet, by the app that enforces them:
 	 * [app config namespace, key, how a value counts as "in use", control].
 	 *
-	 * @var array<string, list<array{string, string, 'flag'|'list'|'json', string}>>
+	 * @var array<string, list<array{string, string, 'flag'|'list'|'json'|'true', string}>>
 	 */
 	private const CONTROLS = [
 		'richdocuments' => [
@@ -34,10 +35,13 @@ final class SwitchPreflight {
 		'eurooffice' => [
 			['files', 'watermark_enabled', 'flag', PreflightReport::SECURE_VIEW],
 			['eurooffice', 'groups', 'json', PreflightReport::GROUP_LIMITS],
+			// "Advanced" sharing: review, comment and form-filling permissions on shares that can edit.
+			['eurooffice', 'advanced', 'true', PreflightReport::SHARE_PERMISSIONS],
 		],
 		'onlyoffice' => [
 			['files', 'watermark_enabled', 'flag', PreflightReport::SECURE_VIEW],
 			['onlyoffice', 'groups', 'json', PreflightReport::GROUP_LIMITS],
+			['onlyoffice', 'advanced', 'true', PreflightReport::SHARE_PERMISSIONS],
 		],
 		'officeonline' => [
 			['officeonline', 'use_groups', 'list', PreflightReport::GROUP_LIMITS],
@@ -45,9 +49,16 @@ final class SwitchPreflight {
 		],
 	];
 
+	/**
+	 * Controls in config.php, as `'<app>' => ['disable_download' => true]`: download and print
+	 * blocked for everyone (eurooffice's and onlyoffice's getDisableDownload()).
+	 */
+	private const DOWNLOAD_BLOCKS = ['eurooffice', 'onlyoffice'];
+
 	public function __construct(
 		private EditingAvailability $availability,
 		private IAppConfig $appConfig,
+		private IConfig $config,
 	) {
 	}
 
@@ -61,6 +72,9 @@ final class SwitchPreflight {
 					$controls[] = ['app' => $appId, 'control' => $control, 'setting' => "$namespace/$key"];
 				}
 			}
+			if (in_array($appId, self::DOWNLOAD_BLOCKS, true) && $this->blocksDownload($appId)) {
+				$controls[] = ['app' => $appId, 'control' => PreflightReport::DOWNLOAD_BLOCK, 'setting' => "config.php $appId.disable_download"];
+			}
 		}
 
 		return new PreflightReport(
@@ -72,8 +86,15 @@ final class SwitchPreflight {
 		);
 	}
 
+	private function blocksDownload(string $appId): bool {
+		// As the app reads it: (bool) of the key in its config.php array.
+		/** @var mixed $values config.php can hold anything here */
+		$values = $this->config->getSystemValue($appId, []);
+		return is_array($values) && array_key_exists('disable_download', $values) && (bool)$values['disable_download'];
+	}
+
 	/**
-	 * @param 'flag'|'list'|'json' $kind
+	 * @param 'flag'|'list'|'json'|'true' $kind
 	 */
 	private function inUse(string $namespace, string $key, string $kind): bool {
 		// getAllValues reads lazy keys too and doesn't throw on a value stored as another type.
@@ -91,6 +112,8 @@ final class SwitchPreflight {
 			'flag' => $value !== 'no',
 			// richdocuments and officeonline: anything but exactly '' restricts.
 			'list' => $value !== '',
+			// eurooffice's and onlyoffice's getAdvanced(): only exactly 'true' is on.
+			'true' => $value === 'true',
 			// eurooffice's and onlyoffice's getLimitGroups: a non-empty JSON array restricts.
 			'json' => json_validate($value) && is_array(json_decode($value, true)) && json_decode($value, true) !== [],
 		};

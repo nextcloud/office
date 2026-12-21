@@ -81,7 +81,7 @@ final class EditingSwitchTest extends TestCase {
 		});
 
 		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
-		return new EditingSwitch(new SwitchPreflight($availability, $appConfig), $discovery, $appManager, $appConfig, new NullLogger());
+		return new EditingSwitch(new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class)), $discovery, $appManager, $appConfig, new NullLogger());
 	}
 
 	private function storedEnabled(string $app, string $default): string {

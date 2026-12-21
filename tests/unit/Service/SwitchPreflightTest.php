@@ -22,8 +22,9 @@ final class SwitchPreflightTest extends TestCase {
 	/**
 	 * @param list<string> $enabledApps
 	 * @param array<string, array<string, mixed>> $config app config by namespace
+	 * @param array<string, mixed> $system config.php
 	 */
-	private function preflight(array $enabledApps, array $config = []): PreflightReport {
+	private function preflight(array $enabledApps, array $config = [], array $system = []): PreflightReport {
 		$config['office'] = ($config['office'] ?? []) + ['wopi_url' => 'https://editor.example'];
 		$appManager = $this->createStub(IAppManager::class);
 		$appManager->method('isEnabledForAnyone')->willReturnCallback(
@@ -36,8 +37,12 @@ final class SwitchPreflightTest extends TestCase {
 		$appConfig->method('getAllValues')->willReturnCallback(
 			static fn (string $app): array => $config[$app] ?? [],
 		);
-		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
-		return (new SwitchPreflight($availability, $appConfig))->run();
+		$systemConfig = $this->createStub(IConfig::class);
+		$systemConfig->method('getSystemValue')->willReturnCallback(
+			static fn (string $key, mixed $default = ''): mixed => array_key_exists($key, $system) ? $system[$key] : $default,
+		);
+		$availability = new EditingAvailability($appManager, $appConfig, $systemConfig);
+		return (new SwitchPreflight($availability, $appConfig, $systemConfig))->run();
 	}
 
 	public function testNothingToDisableWithoutALegacyApp(): void {
@@ -142,6 +147,10 @@ final class SwitchPreflightTest extends TestCase {
 				[['app' => 'officeonline', 'control' => 'group_limits', 'setting' => 'officeonline/use_groups']]],
 			'a value of another type counts as in use' => [['richdocuments'], ['richdocuments' => ['use_groups' => ['staff']]],
 				[['app' => 'richdocuments', 'control' => 'group_limits', 'setting' => 'richdocuments/use_groups']]],
+			'eurooffice review, comment and form-filling share permissions' => [['eurooffice'], ['eurooffice' => ['advanced' => 'true']],
+				[['app' => 'eurooffice', 'control' => 'share_permissions', 'setting' => 'eurooffice/advanced']]],
+			'onlyoffice review, comment and form-filling share permissions' => [['onlyoffice'], ['onlyoffice' => ['advanced' => 'true']],
+				[['app' => 'onlyoffice', 'control' => 'share_permissions', 'setting' => 'onlyoffice/advanced']]],
 			'one entry per app enforcing a shared key' => [['richdocuments', 'eurooffice'], ['files' => ['watermark_enabled' => 'yes']], [
 				['app' => 'richdocuments', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled'],
 				['app' => 'eurooffice', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled'],
@@ -179,6 +188,8 @@ final class SwitchPreflightTest extends TestCase {
 				'officeonline' => ['edit_groups' => 'staff'],
 			]],
 			'watermarks with only officeonline' => [['officeonline'], ['files' => ['watermark_enabled' => 'yes']]],
+			// eurooffice's and onlyoffice's getAdvanced(): only exactly 'true' is on.
+			'advanced off' => [['eurooffice', 'onlyoffice'], ['eurooffice' => ['advanced' => 'false'], 'onlyoffice' => ['advanced' => 'TRUE']]],
 		];
 	}
 
@@ -194,8 +205,45 @@ final class SwitchPreflightTest extends TestCase {
 		$this->assertTrue($report->canSwitch());
 	}
 
-	public function testEveryLegacyAppHasItsControlsListed(): void {
-		// Fails with an undefined key when a legacy app is added without its controls.
+	/** @return array<string, array{string, mixed}> */
+	public static function downloadBlocks(): array {
+		return [
+			'eurooffice, true' => ['eurooffice', true],
+			'eurooffice, a truthy string' => ['eurooffice', '1'],
+			'onlyoffice, true' => ['onlyoffice', true],
+		];
+	}
+
+	#[DataProvider('downloadBlocks')]
+	public function testAConfigPhpDownloadBlockRefusesTheSwitch(string $appId, mixed $value): void {
+		$report = $this->preflight([$appId], [], [$appId => ['disable_download' => $value]]);
+
+		$this->assertSame([['app' => $appId, 'control' => 'download_block', 'setting' => "config.php $appId.disable_download"]], $report->blockingControls);
+		$this->assertFalse($report->canSwitch());
+	}
+
+	/** @return array<string, array{list<string>, array<string, mixed>}> */
+	public static function noDownloadBlock(): array {
+		return [
+			'false' => [['eurooffice'], ['eurooffice' => ['disable_download' => false]]],
+			'other keys only' => [['eurooffice'], ['eurooffice' => ['jwt_secret' => 'x']]],
+			'not an array' => [['onlyoffice'], ['onlyoffice' => 'yes']],
+			'the app is disabled' => [['richdocuments'], ['eurooffice' => ['disable_download' => true]]],
+		];
+	}
+
+	/**
+	 * @param list<string> $enabled
+	 * @param array<string, mixed> $system
+	 */
+	#[DataProvider('noDownloadBlock')]
+	public function testNoDownloadBlock(array $enabled, array $system): void {
+		$this->assertSame([], $this->preflight($enabled, [], $system)->blockingControls);
+	}
+
+	public function testEveryLegacyAppHasAnEntryInTheControlsMap(): void {
+		// Fails with an undefined key when a legacy app is added without an entry. Whether the
+		// entry is complete is for the cases above.
 		$report = $this->preflight(EditingAvailability::LEGACY_APPS);
 
 		$this->assertSame(EditingAvailability::LEGACY_APPS, $report->legacyApps);
