@@ -52,10 +52,22 @@ final class EditingSwitch {
 			throw new SwitchRefusedException(SwitchRefusedException::EDITOR_UNREACHABLE);
 		}
 
-		// disableApp forgets a group restriction; restoring puts it back.
+		// disableApp forgets a group restriction; restoring puts it back. getAppRestriction()
+		// answers [] for an app enabled for all and for one stored as enabled for no group.
 		$restrictions = [];
+		$enabledForAll = [];
 		foreach ($apps as $appId) {
 			$restrictions[$appId] = $this->appManager->getAppRestriction($appId);
+			$enabledForAll[$appId] = $this->appConfig->getValueString($appId, 'enabled', 'no') === 'yes';
+		}
+
+		// Recorded first: editing stays off while any legacy app is enabled, so a process killed
+		// part-way leaves the ones not yet disabled working, and running the switch again
+		// finishes it.
+		try {
+			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
+		} catch (\Throwable $e) {
+			throw new SwitchRefusedException(SwitchRefusedException::ACTIVATE_FAILED, [], $e);
 		}
 
 		$disabled = [];
@@ -66,7 +78,10 @@ final class EditingSwitch {
 			} catch (\Throwable $e) {
 				// disableApp may have failed after setting the app disabled (in its uninstall steps).
 				$touched = [...$disabled, $appId];
-				$restored = $this->restore($touched, $restrictions);
+				$restored = $this->restore($touched, $restrictions, $enabledForAll);
+				if (!$report->activated) {
+					$this->takeBackTheSwitch();
+				}
 				throw new SwitchRefusedException(SwitchRefusedException::DISABLE_FAILED, [
 					'app' => $appId,
 					'restored' => $restored,
@@ -75,17 +90,17 @@ final class EditingSwitch {
 			}
 		}
 
-		try {
-			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
-		} catch (\Throwable $e) {
-			$restored = $this->restore($disabled, $restrictions);
-			throw new SwitchRefusedException(SwitchRefusedException::ACTIVATE_FAILED, [
-				'restored' => $restored,
-				'not_restored' => array_values(array_diff($disabled, $restored)),
-			], $e);
-		}
 		$this->logger->warning('Switched editing to Nextcloud Office; disabled: {apps}', ['apps' => implode(', ', $disabled) ?: 'none']);
 		return $disabled;
+	}
+
+	private function takeBackTheSwitch(): void {
+		try {
+			$this->appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+		} catch (\Throwable $e) {
+			// Left set with a legacy app enabled again: editing stays off and the setup check says so.
+			$this->logger->error('Could not take back the switch to Nextcloud Office after it failed', ['exception' => $e]);
+		}
 	}
 
 	/**
@@ -93,14 +108,15 @@ final class EditingSwitch {
 	 * happened, so the apps' background jobs are still registered and enableApp is enough.
 	 *
 	 * @param list<string> $appIds
-	 * @param array<string, array<array-key, string>> $restrictions group ids each was enabled for, [] for all
+	 * @param array<string, array<array-key, string>> $restrictions group ids each was enabled for
+	 * @param array<string, bool> $enabledForAll
 	 * @return list<string> the ones enabled again
 	 */
-	private function restore(array $appIds, array $restrictions): array {
+	private function restore(array $appIds, array $restrictions, array $enabledForAll): array {
 		$restored = [];
 		foreach ($appIds as $appId) {
 			try {
-				$this->reEnable($appId, $restrictions[$appId] ?? []);
+				$this->reEnable($appId, $restrictions[$appId] ?? [], $enabledForAll[$appId] ?? false);
 				$restored[] = $appId;
 			} catch (\Throwable $e) {
 				$this->logger->error("Could not enable $appId again after a failed switch to Nextcloud Office", ['exception' => $e]);
@@ -112,10 +128,13 @@ final class EditingSwitch {
 	/**
 	 * @param array<array-key, string> $groupIds
 	 */
-	private function reEnable(string $appId, array $groupIds): void {
-		if ($groupIds === []) {
+	private function reEnable(string $appId, array $groupIds, bool $enabledForAll): void {
+		if ($enabledForAll) {
 			$this->appManager->enableApp($appId);
 			return;
+		}
+		if ($groupIds === []) {
+			throw new \RuntimeException("$appId was enabled for no group; enabling it for all would widen it");
 		}
 		$groups = array_values(array_filter(array_map($this->groupManager->get(...), $groupIds), static fn (?IGroup $g): bool => $g !== null));
 		if ($groups === []) {

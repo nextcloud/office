@@ -34,6 +34,8 @@ final class EditingSwitchTest extends TestCase {
 	private bool $failToActivate = false;
 	/** @var array<string, list<string>> */
 	private array $restrictions = [];
+	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
+	private array $storedEnabled = [];
 
 	protected function setUp(): void {
 		$this->config = ['office' => ['wopi_url' => 'https://editor.example']];
@@ -60,8 +62,12 @@ final class EditingSwitchTest extends TestCase {
 		});
 		$appConfig = $this->createStub(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(
-			fn (string $app, string $key, string $default = ''): string => $this->config[$app][$key] ?? $default,
+			fn (string $app, string $key, string $default = ''): string => $key === 'enabled' ? $this->storedEnabled($app, $default) : ($this->config[$app][$key] ?? $default),
 		);
+		$appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
+			$this->calls[] = "delete $app/$key";
+			unset($this->config[$app][$key]);
+		});
 		$appConfig->method('getAllValues')->willReturnCallback(fn (string $app): array => $this->config[$app] ?? []);
 		$appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value): bool {
 			if ($this->failToActivate) {
@@ -91,6 +97,16 @@ final class EditingSwitchTest extends TestCase {
 		return new EditingSwitch(new SwitchPreflight($availability, $appConfig), $discovery, $appManager, $appConfig, $groupManager, new NullLogger());
 	}
 
+	private function storedEnabled(string $app, string $default): string {
+		if (isset($this->storedEnabled[$app])) {
+			return $this->storedEnabled[$app];
+		}
+		if (!in_array($app, $this->enabled, true)) {
+			return $default;
+		}
+		return isset($this->restrictions[$app]) ? json_encode($this->restrictions[$app], JSON_THROW_ON_ERROR) : 'yes';
+	}
+
 	private function refusal(): SwitchRefusedException {
 		try {
 			$this->switch()->activate();
@@ -100,16 +116,18 @@ final class EditingSwitchTest extends TestCase {
 		$this->fail('activation was not refused');
 	}
 
-	public function testDisablesTheLegacyAppsInAFixedOrderThenActivates(): void {
+	public function testRecordsTheSwitchThenDisablesTheLegacyAppsInAFixedOrder(): void {
 		$this->enabled = ['officeonline', 'eurooffice', 'richdocuments'];
 
 		$disabled = $this->switch()->activate();
 
 		$this->assertSame(['richdocuments', 'eurooffice', 'officeonline'], $disabled);
+		// Flag first: editing stays off while any of them is enabled, so a process killed
+		// part-way leaves the rest of them working rather than nobody with an editor.
 		$this->assertSame([
 			'discovery',
-			'disable richdocuments', 'disable eurooffice', 'disable officeonline',
 			'set office/editing_activated=yes',
+			'disable richdocuments', 'disable eurooffice', 'disable officeonline',
 		], $this->calls);
 	}
 
@@ -145,7 +163,7 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['discovery'], $this->calls);
 	}
 
-	public function testAFailedDisableReEnablesWhatWasDisabledAndDoesNotActivate(): void {
+	public function testAFailedDisableReEnablesWhatWasDisabledAndTakesBackTheSwitch(): void {
 		$this->enabled = ['richdocuments', 'eurooffice', 'onlyoffice'];
 		$this->failToDisable = 'eurooffice';
 
@@ -155,9 +173,23 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['app' => 'eurooffice', 'restored' => ['richdocuments', 'eurooffice'], 'not_restored' => []], $e->details);
 		$this->assertSame([
 			'discovery',
+			'set office/editing_activated=yes',
 			'disable richdocuments', 'disable eurooffice',
 			'enable richdocuments', 'enable eurooffice',
+			'delete office/editing_activated',
 		], $this->calls);
+	}
+
+	public function testAFailedDisableAfterARollbackKeepsTheEarlierSwitch(): void {
+		// Switched before, then eurooffice was enabled again; switching again fails.
+		$this->config['office']['editing_activated'] = 'yes';
+		$this->enabled = ['eurooffice'];
+		$this->failToDisable = 'eurooffice';
+
+		$this->refusal();
+
+		$this->assertNotContains('delete office/editing_activated', $this->calls);
+		$this->assertSame('yes', $this->config['office']['editing_activated']);
 	}
 
 	public function testARestoredAppKeepsItsGroupRestriction(): void {
@@ -183,14 +215,26 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 
-	public function testAFailedActivationFlagReEnablesTheDisabledApps(): void {
+	public function testAFailedFlagWriteDisablesNothing(): void {
 		$this->enabled = ['richdocuments'];
 		$this->failToActivate = true;
 
 		$e = $this->refusal();
 
 		$this->assertSame(SwitchRefusedException::ACTIVATE_FAILED, $e->reason);
-		$this->assertSame(['restored' => ['richdocuments'], 'not_restored' => []], $e->details);
-		$this->assertSame(['discovery', 'disable richdocuments', 'enable richdocuments'], $this->calls);
+		$this->assertSame(['discovery'], $this->calls);
+		$this->assertSame(['richdocuments'], $this->enabled);
+	}
+
+	public function testAnAppStoredAsEnabledForNoGroupIsNotWidenedOnUndo(): void {
+		// getAppRestriction() answers [] for both 'yes' and '[]'.
+		$this->enabled = ['richdocuments', 'eurooffice'];
+		$this->storedEnabled = ['richdocuments' => '[]'];
+		$this->failToDisable = 'eurooffice';
+
+		$e = $this->refusal();
+
+		$this->assertSame(['richdocuments'], $e->details['not_restored']);
+		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 }

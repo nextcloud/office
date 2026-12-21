@@ -11,6 +11,7 @@ namespace OCA\Office\Exception;
 
 /**
  * The switch to Nextcloud Office was refused, or failed and was undone as far as it could be.
+ * ACTIVATE_FAILED comes before anything was disabled; DISABLE_FAILED after.
  */
 final class SwitchRefusedException extends \Exception {
 	public const NO_CONNECTION = 'no_connection';

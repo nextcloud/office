@@ -26,7 +26,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  * code.
  */
 final class SwitchCommand extends Command {
-	/** Refused: an admin has to act first (no editor server, a control in use). Nothing changed. */
+	/** Refused (no editor server, a control in use), or failed before changing anything. */
 	public const EXIT_REFUSED = 1;
 	/** The editor server's discovery couldn't be read just now. Nothing changed; try again later. */
 	public const EXIT_EDITOR_UNREACHABLE = 3;
@@ -59,7 +59,7 @@ final class SwitchCommand extends Command {
 				Exit codes:
 				  0  switched, already switched, or (without --confirm) the switch can be made
 				  1  refused: no editor server is configured, or an app to disable enforces a control
-				     Nextcloud Office doesn't have yet; nothing changed
+				     Nextcloud Office doesn't have yet; or recording the switch failed. Nothing changed
 				  3  the editor server's discovery could not be read; nothing changed, try again
 				  4  failed part-way; apps that could be enabled again were, the rest are listed
 				HELP);
@@ -127,7 +127,7 @@ final class SwitchCommand extends Command {
 				self::EXIT_EDITOR_UNREACHABLE,
 			],
 			SwitchRefusedException::DISABLE_FAILED => [self::undone('Disabling ' . ($e->details['app'] ?? '?') . ' failed', $e), self::EXIT_FAILED_UNDONE],
-			SwitchRefusedException::ACTIVATE_FAILED => [self::undone('Turning editing on failed', $e), self::EXIT_FAILED_UNDONE],
+			SwitchRefusedException::ACTIVATE_FAILED => ['Recording the switch failed, so nothing was changed. The Nextcloud log has the details.', self::EXIT_REFUSED],
 		};
 		$errors->writeln($message);
 		return $code;
