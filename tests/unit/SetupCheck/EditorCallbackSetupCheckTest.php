@@ -129,6 +129,16 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertStringContainsString('are ignored: eo.', (string)$result->getDescription());
 	}
 
+	/** WopiAllowlistMiddleware treats any non-blank value as a list, and finds nobody in this one. */
+	public function testFailsForAnAllowlistOfSeparatorsOnly(): void {
+		$this->appConfigValues['wopi_allowlist'] = ' , ; ';
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertSame('The WOPI allowlist has no IP address or range, so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', $result->getDescription());
+	}
+
 	/** The allowlist middleware refuses every request when no entry is an address or range. */
 	public function testFailsWhenNoAllowlistEntryIsAnAddressOrRange(): void {
 		$this->appConfigValues['wopi_allowlist'] = 'eo.example.com, 10.0.0.300x';

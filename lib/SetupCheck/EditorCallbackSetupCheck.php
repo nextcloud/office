@@ -59,7 +59,12 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 			$warnings[] = $this->l10n->t('The host of the callback URL %s is not one of Nextcloud\'s trusted domains, so Nextcloud refuses the editor server\'s calls, unless a proxy in front of Nextcloud changes the host. Add it to "trusted_domains" in config.php.', [UrlForDisplay::withoutCredentials($callbackUrl)]);
 		}
 		[$entries, $invalid] = $this->allowlistEntries();
-		// WopiAllowlistMiddleware refuses everyone when the list has entries but none it can use.
+		// WopiAllowlistMiddleware treats any non-blank value as a list, and refuses everyone when
+		// none of its entries is usable, separators alone included.
+		$allowlistSet = trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '')) !== '';
+		if ($allowlistSet && $entries === []) {
+			return SetupResult::error($this->l10n->t('The WOPI allowlist has no IP address or range, so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.'));
+		}
 		if ($entries !== [] && count($invalid) === count($entries)) {
 			return SetupResult::error($this->l10n->t('No entry of the WOPI allowlist is an IP address or range (%s), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', [implode(', ', $invalid)]));
 		}
