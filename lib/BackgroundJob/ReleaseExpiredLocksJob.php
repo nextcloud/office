@@ -32,10 +32,11 @@ final class ReleaseExpiredLocksJob extends TimedJob {
 		$now = $this->time->getTime();
 		$stuckBefore = $now - ExpiredLocks::STUCK_AFTER;
 		// A release that fails with an error warns, with its cause, the first time it's tried, and
-		// at the daily retry (RetryStuckLocksJob); the tries every run in between log it at debug, or the warnings for
-		// one file would bury the rest. Locks that expired since the last run started (the job list
-		// records the start, so this is the previous run's) are tried for the first time. A last run
-		// ahead of the clock (the clock went back) or none at all: every lock is, as if for the first.
+		// at the daily retry (RetryStuckLocksJob); the tries every run in between log it at debug,
+		// or the warnings for one file would bury the rest. Locks that expired since the last run
+		// started (the job list records the start, so this is the previous run's) are tried for the
+		// first time. A last run ahead of the clock (the clock went back) or none at all: every lock
+		// is, as if for the first.
 		$lastRun = $this->getLastRun();
 		$firstTrySince = $lastRun <= $now ? max($lastRun, $stuckBefore) : $stuckBefore;
 		$this->expiredLocks->release(expiredBefore: null, expiredSince: $firstTrySince);
