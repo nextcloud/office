@@ -6,10 +6,13 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // Each editor has its own suite and server setup, see start-nextcloud-server.mjs.
-const euroOffice = process.env.OFFICE_E2E_EDITOR === 'euro-office'
+const testDirs: Record<string, string> = {
+	'euro-office': './playwright/e2e-euro-office',
+	'office-collabora': './playwright/e2e-office-collabora',
+}
 
 export default defineConfig({
-	testDir: euroOffice ? './playwright/e2e-euro-office' : './playwright/e2e',
+	testDir: testDirs[process.env.OFFICE_E2E_EDITOR ?? ''] ?? './playwright/e2e',
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
 	// One shared SQLite-backed server: parallel user creation races on it.
@@ -17,7 +20,7 @@ export default defineConfig({
 	timeout: 60_000,
 	reporter: process.env.CI ? [['github'], ['list'], ['html', { open: 'never' }]] : 'list',
 	use: {
-		baseURL: process.env.baseURL ?? 'http://localhost:8089/index.php/',
+		baseURL: process.env.baseURL ?? `http://localhost:${process.env.NEXTCLOUD_PORT ?? 8089}/index.php/`,
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure',
 	},

@@ -107,6 +107,10 @@ a running server for this suite, start it with
 `npm run start:nextcloud` starts Collabora, which this suite doesn't reuse, so
 the run recreates the Nextcloud container.
 
+`npm run test:e2e:office-collabora` runs `playwright/e2e-office-collabora/`: this app is the WOPI host and a Collabora container on port 9982 (`COLLABORA_PORT`) the editor, without richdocuments. Collabora runs without auto-save or idle save and refreshes its WOPI lock every 5 seconds. To reuse a running server, start it with `OFFICE_E2E_EDITOR=office-collabora npm run start:nextcloud`. Both Collabora suites use the image pinned in `playwright/collabora/Dockerfile`.
+
+The editor containers are named after the Nextcloud container, which `@nextcloud/e2e-test-server` names after the checkout's folder, and a run removes only the editor container it started. `NEXTCLOUD_PORT`, `COLLABORA_CONTAINER` and `EURO_OFFICE_CONTAINER` change the Nextcloud port and the editor names. Stacks from two checkouts still can't run at the same time: every Nextcloud start removes the `apps_writable` volume they share, which fails while another stack uses it.
+
 PHP tests:
 
 ```bash

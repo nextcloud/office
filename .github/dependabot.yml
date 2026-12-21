@@ -81,3 +81,10 @@ updates:
       day: saturday
       time: "03:00"
       timezone: Europe/Paris
+  - package-ecosystem: docker
+    directory: "/playwright/collabora"
+    schedule:
+      interval: weekly
+      day: saturday
+      time: "03:00"
+      timezone: Europe/Paris
