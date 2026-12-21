@@ -32,8 +32,9 @@ final class WopiEncryptionTest extends ScenarioTestCase {
 
 		Server::get(IUserManager::class)->get($this->u2)?->delete();
 
-		$this->assertStatus(404, $editor->checkFileInfo(), 'CheckFileInfo once deleted');
-		$this->assertStatus(404, $editor->getFile(), 'GetFile once deleted');
+		// Deleting a user ends their sessions (UserDeletedListener), so the token is unknown.
+		$this->assertStatus(401, $editor->checkFileInfo(), 'CheckFileInfo once deleted');
+		$this->assertStatus(401, $editor->getFile(), 'GetFile once deleted');
 	}
 
 	public function testADisabledEditorLosesAccess(): void {
