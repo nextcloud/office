@@ -107,7 +107,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(ITimeFactory::class),
 			$this->createMock(WindowClaims::class),
-			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class)),
+			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
 
 		$offered = null;

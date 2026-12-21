@@ -19,6 +19,7 @@ use OCA\Office\Tests\Unit\Support\SetupCheckFakes;
 use OCP\SetupCheck\SetupResult;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class ProofKeySetupCheckTest extends TestCase {
 	use AppConfigFake;
@@ -34,7 +35,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->discovery = $this->createMock(DiscoveryService::class);
 		$this->discovery->expects($this->never())->method('refresh');
 		$this->discovery->expects($this->never())->method('refreshProofKeys');
-		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock());
+		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock(), $this->createMock(LoggerInterface::class));
 		$this->check = new ProofKeySetupCheck($appConfig, $this->discovery, $this->fetchLog, $this->fakeDateTimeFormatter(), $this->fakeL10n());
 	}
 

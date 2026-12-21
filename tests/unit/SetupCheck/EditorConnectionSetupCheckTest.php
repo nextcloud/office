@@ -18,6 +18,7 @@ use OCA\Office\Tests\Unit\Support\SetupCheckFakes;
 use OCP\SetupCheck\SetupResult;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class EditorConnectionSetupCheckTest extends TestCase {
 	use AppConfigFake;
@@ -33,7 +34,7 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		$this->discovery = $this->createMock(DiscoveryService::class);
 		// The check never fetches.
 		$this->discovery->expects($this->never())->method('refresh');
-		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock());
+		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock(), $this->createMock(LoggerInterface::class));
 		$this->check = new EditorConnectionSetupCheck($appConfig, $this->discovery, $this->fetchLog, $this->fakeClock(), $this->fakeDateTimeFormatter(), $this->fakeL10n());
 	}
 

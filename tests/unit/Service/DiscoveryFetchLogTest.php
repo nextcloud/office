@@ -15,6 +15,7 @@ use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class DiscoveryFetchLogTest extends TestCase {
 	use AppConfigFake;
@@ -25,7 +26,7 @@ final class DiscoveryFetchLogTest extends TestCase {
 	protected function setUp(): void {
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
-		$this->log = new DiscoveryFetchLog($this->fakeAppConfig(), $time);
+		$this->log = new DiscoveryFetchLog($this->fakeAppConfig(), $time, $this->createMock(LoggerInterface::class));
 	}
 
 	public function testKeepsTheLastSuccessAndTheLastFailureWithItsReason(): void {
@@ -111,16 +112,18 @@ final class DiscoveryFetchLogTest extends TestCase {
 		$this->assertTrue($this->appConfigLazy['discovery_fetch']);
 	}
 
-	public function testAFailingWriteDoesNotThrow(): void {
+	public function testAFailingWriteDoesNotThrowAndIsLogged(): void {
 		$appConfig = $this->createMock(IAppConfig::class);
 		$appConfig->method('getValueArray')->willReturn([]);
 		$appConfig->method('setValueArray')->willThrowException(new \RuntimeException('database gone'));
-		$log = new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class));
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->exactly(2))->method('warning')->with('Could not record the result of reading discovery', $this->callback(
+			static fn (array $context): bool => ($context['exception'] ?? null) instanceof \RuntimeException,
+		));
+		$log = new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $logger);
 
 		$log->recordSuccess('http://eo');
 		$log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('x'));
-
-		$this->addToAssertionCount(1);
 	}
 
 	public function testNothingRecordedReadsAsNone(): void {

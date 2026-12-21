@@ -12,6 +12,7 @@ namespace OCA\Office\Service;
 use OCA\Office\AppInfo\Application;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
+use Psr\Log\LoggerInterface;
 
 /**
  * When discovery was last fetched from the configured editor server and, for a failed fetch,
@@ -26,6 +27,7 @@ final class DiscoveryFetchLog {
 	public function __construct(
 		private IAppConfig $appConfig,
 		private ITimeFactory $timeFactory,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -90,8 +92,9 @@ final class DiscoveryFetchLog {
 				$record = [];
 			}
 			$this->appConfig->setValueArray(Application::APP_ID, self::CONFIG, ['url' => $editorUrl] + $update($record), lazy: true);
-		} catch (\Throwable) {
+		} catch (\Throwable $e) {
 			// The fetch's own outcome stands; only the setup check loses its detail.
+			$this->logger->warning('Could not record the result of reading discovery', ['exception' => $e]);
 		}
 	}
 }

@@ -113,7 +113,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$time,
 			$this->windowClaims,
-			new DiscoveryFetchLog($this->appConfig, $time),
+			new DiscoveryFetchLog($this->appConfig, $time, $this->createMock(LoggerInterface::class)),
 		);
 	}
 
@@ -735,7 +735,7 @@ final class DiscoveryServiceTest extends TestCase {
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {
-		return (new DiscoveryFetchLog($this->appConfig, $this->time))->forEditor('http://eo');
+		return (new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)))->forEditor('http://eo');
 	}
 
 	public function testRefreshRecordsWhenItFetchedTheDocument(): void {
@@ -910,7 +910,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->createMock(ITimeFactory::class),
 			$this->windowClaims,
-			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class)),
+			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
 
 		try {
@@ -938,7 +938,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->createMock(ITimeFactory::class),
 			$this->windowClaims,
-			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class)),
+			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
 
 		try {
@@ -1387,7 +1387,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time));
+		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)));
 	}
 
 	/** The background job's fetch, then a WOPI request reading the keys from it. */
