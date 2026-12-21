@@ -7,7 +7,6 @@ interface EditorData {
 	editorUrl: string
 	accessTokenTtl: number
 	accessTokenHeader?: string | null
-	postMessageOrigin: string
 	fileName: string
 }
 

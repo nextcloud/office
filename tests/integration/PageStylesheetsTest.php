@@ -31,7 +31,6 @@ final class PageStylesheetsTest extends TestCase {
 		$this->render('editor', [
 			'editorUrl' => 'http://editor.invalid/edit',
 			'accessTokenTtl' => 0,
-			'postMessageOrigin' => 'http://cloud.invalid',
 			'fileName' => 'a.docx',
 		]);
 

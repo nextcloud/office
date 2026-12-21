@@ -102,7 +102,6 @@ final class EditorController extends Controller {
 			'accessTokenTtl' => $issued->session->getExpiry() * 1000,
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
 			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
-			'postMessageOrigin' => $issued->session->getServerHost(),
 			'fileName' => $file->getName(),
 		]);
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
