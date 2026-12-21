@@ -107,6 +107,13 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->assertSame('', $this->config['wopi_allowlist']);
 	}
 
+	/** White space alone is an empty list, not a list of no addresses. */
+	public function testAWhiteSpaceOnlyAllowlistIsStoredEmpty(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false, " \n\t ");
+
+		$this->assertSame('', $this->config['wopi_allowlist']);
+	}
+
 	/** @return array<string, array{string, string, ?string, string}> */
 	public static function refused(): array {
 		return [
