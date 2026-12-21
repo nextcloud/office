@@ -59,8 +59,8 @@ final class WopiSessionAccess {
 	/**
 	 * A session issued before editing went off (a legacy app enabled again) keeps reading, and is
 	 * told it can't write, so it doesn't save over the app that edits now, nor save a copy beside
-	 * it. Here rather than in the gate, so that an endpoint asking again before it acts is held
-	 * to it too.
+	 * it. Here rather than in the gate, so that every caller applies the same rule (within a
+	 * request the answer doesn't change: see EditingAvailability).
 	 */
 	private static function whileEditingIsOff(Rights $rights): Rights {
 		return $rights->intersect(Rights::of(...array_filter(

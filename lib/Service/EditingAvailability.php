@@ -24,7 +24,8 @@ use OCP\IConfig;
  * Every way into editing asks this class, and WopiSessionAccess takes the write rights away from
  * sessions while it says no; the overview, discovery, cleanup and the admin settings don't ask.
  * The answer comes from app enablement and app config as the server caches them for the request,
- * so a legacy app enabled while a request runs is seen from the next request on.
+ * so a legacy app enabled while a request runs is seen from the next request on, or within a few
+ * seconds on other web servers, whose copy of app config lags by up to about 3 s.
  */
 final class EditingAvailability {
 	/** Apps that open office files themselves, in the order the switch disables them. */

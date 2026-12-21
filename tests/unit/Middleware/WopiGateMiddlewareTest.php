@@ -668,10 +668,19 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame($status, $this->gateStatus($method));
 	}
 
-	public function testWhileEditingIsOffAReadOnlySessionStillCanNotUnlock(): void {
+	/** @return array<string, array{bool, bool}> whether the file is updateable, whether the token may write */
+	public static function readOnlySessions(): array {
+		return [
+			'read-only file' => [false, true],
+			'read-only token' => [true, false],
+		];
+	}
+
+	#[DataProvider('readOnlySessions')]
+	public function testWhileEditingIsOffAReadOnlySessionStillCanNotUnlock(bool $updateable, bool $tokenMayWrite): void {
 		$this->editing->enabledApps = ['richdocuments'];
-		$this->updateable = false;
-		$this->token();
+		$this->updateable = $updateable;
+		$this->token(['canwrite' => $tokenMayWrite]);
 		$this->headers = ['X-WOPI-Override' => 'UNLOCK'];
 
 		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('executeOperation'));

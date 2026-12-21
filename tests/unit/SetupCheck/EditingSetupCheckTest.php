@@ -74,8 +74,9 @@ final class EditingSetupCheckTest extends TestCase {
 		$state->officeConfig = ['wopi_url' => 'https://editor.example'];
 		$this->assertStringContainsString('Administration settings > Connected accounts > Nextcloud Office', (string)$this->check($state)->getDescription());
 
-		$state->officeConfig = [];
-		$this->assertStringContainsString('Administration settings > Connected accounts > Nextcloud Office', (string)$this->check($state)->getDescription());
+		$unset = EditingState::off();
+		$unset->officeConfig = [];
+		$this->assertStringContainsString('Administration settings > Connected accounts > Nextcloud Office', (string)$this->check($unset)->getDescription());
 	}
 
 	public function testNothingSetUpIsNotFlagged(): void {

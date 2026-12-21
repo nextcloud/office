@@ -26,7 +26,8 @@ use PHPUnit\Framework\TestCase;
  * The real EditingAvailability and EditingOffResponder over stubbed server APIs, for unit tests of
  * the classes that ask them. The fields can be changed after the objects are built, until the
  * first read: from then on every object built here answers from what was read, as the server's
- * app manager and app config answer from their cache for the rest of the request.
+ * app manager and app config answer from their cache for the rest of the request, and a change
+ * fails the test rather than going unseen. A test of more than one request takes a state for each.
  */
 final class EditingState {
 	/** @var list<string> */
@@ -52,7 +53,12 @@ final class EditingState {
 
 	/** @return array{list<string>, array<string, string>} */
 	private function cached(): array {
-		return $this->read ??= [$this->enabledApps, $this->officeConfig];
+		$now = [$this->enabledApps, $this->officeConfig];
+		$this->read ??= $now;
+		if ($this->read !== $now) {
+			throw new \LogicException('EditingState changed after it was read: the server would answer from what it read first. Use a new EditingState.');
+		}
+		return $this->read;
 	}
 
 	public function availability(): EditingAvailability {

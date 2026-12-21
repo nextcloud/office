@@ -149,6 +149,22 @@ class EditingGateTest extends ScenarioTestCase {
 		$this->assertSame(501, $session->putRelative('saved as after the rollback', 'copy-after-rollback.odt')->getStatusCode(), 'Save As');
 	}
 
+	/** UNLOCK changes no file; a lock its session couldn't let go of would refuse the next session's LOCK. */
+	public function testASessionOpenedBeforeARollbackCanStillLetGoOfItsLock(): void {
+		$session = $this->open($this->u2, $this->recipientFileId, EditorProfile::euroOffice());
+		$this->assertSame(200, $session->lock()->getStatusCode());
+		$this->enableStandIn('richdocuments');
+		self::waitForWebServerConfig();
+
+		$this->assertSame(200, $session->unlock()->getStatusCode());
+
+		self::disableStandIns();
+		self::waitForWebServerConfig();
+		$next = $this->open($this->u1, $this->recipientFileId, EditorProfile::euroOffice());
+		$this->assertSame(200, $next->lock()->getStatusCode(), 'the lock was let go of');
+		$this->assertSame(200, $next->unlock()->getStatusCode());
+	}
+
 	public function testDisablingTheLegacyAppAgainBringsEditingBack(): void {
 		$this->enableStandIn('richdocuments');
 		self::disableStandIns();

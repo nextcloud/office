@@ -70,7 +70,6 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class WopiControllerLockTest extends TestCase {
-	/** Whether editing in Nextcloud Office is on; a test can turn it off part way. */
 	private IRootFolder&MockObject $rootFolder;
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiLockMapper&MockObject $wopiLockMapper;
