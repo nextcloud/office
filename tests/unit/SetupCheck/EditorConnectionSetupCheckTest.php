@@ -105,13 +105,24 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 	}
 
 	public function testSaysWhenTheAnswerWasTooLarge(): void {
-		$this->storedDiscovery(true);
+		$this->storedDiscovery(false);
 		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \LengthException('too large'));
 
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
 		$this->assertStringContainsString(': the answer was larger than a discovery document can be. ', (string)$result->getDescription());
+	}
+
+	/** Discovery stored before fetches were recorded, then the first recorded fetch fails. */
+	public function testSaysAStoredCopyIsInUseWhenWhenItWasReadIsNotRecorded(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \RuntimeException('cURL error 7: refused'));
+
+		$description = (string)$this->check->run()->getDescription();
+
+		$this->assertStringContainsString('Office keeps using the stored copy.', $description);
+		$this->assertStringNotContainsString('can\'t be opened', $description);
 	}
 
 	public function testLeavesAnEditorThatDroppedItsProofKeysToTheProofKeyCheck(): void {

@@ -70,9 +70,11 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 					? $this->l10n->t('there was no usable answer (%s)', [$state->detail])
 					: $this->l10n->t('there was no usable answer'),
 			};
-			$fallback = $stored && $state->succeededAt !== null
-				? $this->l10n->t('Office keeps using the copy read at %s.', [$this->time($state->succeededAt)])
-				: $this->l10n->t('Documents can\'t be opened until it is read.');
+			$fallback = match (true) {
+				!$stored => $this->l10n->t('Documents can\'t be opened until it is read.'),
+				$state->succeededAt !== null => $this->l10n->t('Office keeps using the copy read at %s.', [$this->time($state->succeededAt)]),
+				default => $this->l10n->t('Office keeps using the stored copy.'),
+			};
 			return SetupResult::error(
 				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s.', [$shownUrl . '/hosting/discovery', $this->time($failedAt), $why])
 				. ' ' . $fallback
