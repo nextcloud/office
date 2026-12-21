@@ -105,16 +105,15 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 		$this->assertSame([], $this->record());
 	}
 
-	/** A live token sent without the editor's signature is refused for that, which is recorded. */
-	public function testAnUnsignedSaveWithALiveTokenIsRecordedAsRefusedForItsSignature(): void {
+	/** A live token sent without the editor's signature is refused for that and logged, not recorded. */
+	public function testAnUnsignedSaveWithALiveTokenIsNotRecorded(): void {
 		$file = $this->sharedFile('unsigned-live.odt', 19);
 		$recipient = $this->open($this->u2, $file->getId(), EditorProfile::euroOffice());
 		$this->assertStatus(200, $recipient->lock(), 'lock while the token is live');
-		$sent = time();
 
 		$this->assertStatus(403, $recipient->through(self::unsignedClient())->putFile(self::fixture('template.ods')), 'unsigned PutFile with a live token');
 
-		$this->assertRecorded(403, $sent);
+		$this->assertSame([], $this->record());
 		$this->assertSame(self::fixture('template.odt'), $file->getContent(), 'the owner\'s file is unchanged');
 	}
 

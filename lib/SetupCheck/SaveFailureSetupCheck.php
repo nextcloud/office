@@ -45,7 +45,7 @@ final class SaveFailureSetupCheck implements ISetupCheck {
 	public function run(): SetupResult {
 		$last = $this->log->last();
 		if ($last === null || $last->at < $this->timeFactory->getTime() - self::RECENT) {
-			return SetupResult::success($this->l10n->t('No refused save from the editor server was recorded in the last 24 hours. Only saves that reach Office with an access token are recorded; requests the WOPI allowlist turns away are only in the Nextcloud log.'));
+			return SetupResult::success($this->l10n->t('No refused save from the editor server was recorded in the last 24 hours. Only saves the editor server signed, or sent with an access token when it has no proof keys, are recorded; requests the WOPI allowlist or the proof check turns away are only in the Nextcloud log.'));
 		}
 
 		$message = $this->l10n->t('At %1$s a save from the editor server (%2$s) was refused with HTTP status %3$d.', [
@@ -60,7 +60,7 @@ final class SaveFailureSetupCheck implements ISetupCheck {
 	private function cause(int $status): ?string {
 		return match ($status) {
 			401 => $this->l10n->t('The editing session had expired.'),
-			403 => $this->l10n->t('The session was not allowed to write the file, or the request\'s proof signature did not verify.'),
+			403 => $this->l10n->t('The session was not allowed to write the file.'),
 			404 => $this->l10n->t('The file was gone, for example deleted while it was open.'),
 			409 => $this->l10n->t('Another session held the file\'s lock, or the file was changed outside the editor.'),
 			400, 411 => $this->l10n->t('The upload arrived incomplete.'),

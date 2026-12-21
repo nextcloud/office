@@ -26,10 +26,10 @@ use OCP\IRequest;
  * refuses lock mismatches and broken bodies), and changes nothing about it.
  *
  * Only a request carrying a token this server issued is recorded, so callers without one can't
- * fill the overview. When the editor signs its requests, the request must also be signed, or be
- * refused for its signature (itself worth an admin's look): a token alone, as a share guest can
- * copy it out of the browser, doesn't write the record. 501 is not a refused save but an
- * operation office doesn't offer.
+ * fill the overview. When the editor signs its requests, the request must also be signed: a
+ * token alone, as a share guest can copy it out of the browser, doesn't write the record, so it
+ * can't fill the overview or hold off a real failure. The proof check logs what it refuses. 501
+ * is not a refused save but an operation office doesn't offer.
  */
 final class SaveFailureMiddleware extends Middleware {
 	public function __construct(
@@ -57,7 +57,7 @@ final class SaveFailureMiddleware extends Middleware {
 	}
 
 	private function fromTheEditor(): bool {
-		return in_array($this->requestProof->outcome(), [WopiProofOutcome::NoKeys, WopiProofOutcome::Verified, WopiProofOutcome::Refused], true);
+		return in_array($this->requestProof->outcome(), [WopiProofOutcome::NoKeys, WopiProofOutcome::Verified], true);
 	}
 
 	/**
@@ -67,7 +67,7 @@ final class SaveFailureMiddleware extends Middleware {
 		return match (true) {
 			$methodName === 'putFile' => SaveFailure::PUT_FILE,
 			// PutRelativeFile (Save As, convert and edit) arrives as an override of the file
-			// endpoint, so it is recorded here once office answers it.
+			// endpoint.
 			$methodName === 'executeOperation' && $this->request->getHeader('X-WOPI-Override') === 'PUT_RELATIVE' => SaveFailure::PUT_RELATIVE_FILE,
 			default => null,
 		};

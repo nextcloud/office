@@ -117,7 +117,7 @@ final class SaveFailureMiddlewareTest extends TestCase {
 		$this->assertNull($this->log->last());
 	}
 
-	/** Office answers PutRelativeFile 501 for now; a signed one for a file that is gone gets 404 first. */
+	/** PutRelativeFile (Save As) arrives as an override of the file endpoint. */
 	public function testRecordsASignedPutRelativeFileForAFileThatIsGone(): void {
 		$this->tokenLookedUpAs(new Wopi());
 		$this->headers['X-WOPI-Override'] = 'PUT_RELATIVE';
@@ -161,12 +161,11 @@ final class SaveFailureMiddlewareTest extends TestCase {
 		return [
 			'the editor publishes no keys' => [WopiProofOutcome::NoKeys],
 			'signed by the editor' => [WopiProofOutcome::Verified],
-			'refused for its signature' => [WopiProofOutcome::Refused],
 		];
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('proofOutcomesThatRecord')]
-	public function testRecordsARefusedSaveThatIsSignedOrRefusedForItsSignatureOrNotCheckable(WopiProofOutcome $outcome): void {
+	public function testRecordsARefusedSaveThatIsSignedOrFromAnEditorWithoutKeys(WopiProofOutcome $outcome): void {
 		$this->requestProof->record($outcome);
 		$this->tokenLookedUpAs(new ExpiredTokenException());
 
@@ -176,11 +175,24 @@ final class SaveFailureMiddlewareTest extends TestCase {
 	}
 
 	/** An expired token sent without the editor's signature: anyone who copied it could send it. */
-	public function testDoesNotRecordAnUnsignedSaveWhenTheEditorSigns(): void {
+	public function testDoesNotRecordAnUnsignedSaveWithAnExpiredToken(): void {
 		$this->requestProof->record(WopiProofOutcome::Unverified);
 		$this->tokenLookedUpAs(new ExpiredTokenException());
 
 		$this->answer('putFile', 401);
+
+		$this->assertNull($this->log->last());
+	}
+
+	/**
+	 * A live token without the editor's signature: the proof check refuses it and logs that. The
+	 * record stays the editor's, so anyone with a token can't fill it or hold off a real failure.
+	 */
+	public function testDoesNotRecordASaveRefusedForItsSignature(): void {
+		$this->requestProof->record(WopiProofOutcome::Refused);
+		$this->tokenLookedUpAs(new Wopi());
+
+		$this->answer('putFile', 403);
 
 		$this->assertNull($this->log->last());
 	}

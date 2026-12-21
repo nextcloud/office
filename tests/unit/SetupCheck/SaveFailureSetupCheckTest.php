@@ -33,7 +33,7 @@ final class SaveFailureSetupCheckTest extends TestCase {
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::SUCCESS, $result->getSeverity());
-		$this->assertSame('No refused save from the editor server was recorded in the last 24 hours. Only saves that reach Office with an access token are recorded; requests the WOPI allowlist turns away are only in the Nextcloud log.', $result->getDescription());
+		$this->assertSame('No refused save from the editor server was recorded in the last 24 hours. Only saves the editor server signed, or sent with an access token when it has no proof keys, are recorded; requests the WOPI allowlist or the proof check turns away are only in the Nextcloud log.', $result->getDescription());
 	}
 
 	public function testWarnsAboutARecentRefusalWithItsTimeStatusAndCause(): void {
@@ -55,7 +55,7 @@ final class SaveFailureSetupCheckTest extends TestCase {
 	public static function causes(): array {
 		return [
 			'expired session' => [401, 'The editing session had expired.'],
-			'no write right' => [403, 'The session was not allowed to write the file'],
+			'no write right' => [403, 'The session was not allowed to write the file.'],
 			'file gone' => [404, 'The file was gone'],
 			'incomplete body' => [400, 'The upload arrived incomplete.'],
 			'missing length' => [411, 'The upload arrived incomplete.'],
