@@ -11,6 +11,7 @@ namespace OCA\Office\Command;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Exception\InvalidEditorSettingException;
+use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCP\IAppConfig;
 use OCP\SetupCheck\SetupResult;
@@ -47,6 +48,7 @@ final class SetupCommand extends Command {
 	public function __construct(
 		private IAppConfig $appConfig,
 		private EditorSettingsWriter $settingsWriter,
+		private DiscoveryService $discoveryService,
 	) {
 		parent::__construct();
 	}
@@ -61,6 +63,7 @@ final class SetupCommand extends Command {
 			->addOption('callback-url', null, InputOption::VALUE_REQUIRED, 'URL the editor server reaches Nextcloud at, if not the one browsers use; "" for that one')
 			->addOption('disable-certificate-verification', null, InputOption::VALUE_REQUIRED, '"yes" to accept any certificate from the editor server, "no" to check it')
 			->addOption('allowlist', null, InputOption::VALUE_REQUIRED, 'IP addresses or CIDR ranges the editor server calls from, separated by commas or spaces; "" for any')
+			->addOption('accept-unsigned-discovery', null, InputOption::VALUE_NONE, 'Accept a discovery without proof keys from the same editor server, which switches off the check that WOPI requests come from it')
 			->addOption('output', null, InputOption::VALUE_REQUIRED, 'Output format (plain, json or json_pretty)', 'plain')
 			->setHelp(<<<'HELP'
 				Sets what the Office admin settings set, plus the WOPI allowlist, then checks the
@@ -97,6 +100,7 @@ final class SetupCommand extends Command {
 				$values['callback-url'],
 				$values['disable-certificate-verification'] === 'yes',
 				self::given($input, 'allowlist'),
+				acceptUnsigned: $input->getOption('accept-unsigned-discovery') === true,
 			);
 		} catch (InvalidEditorSettingException $e) {
 			$this->write($format, $output, ['saved' => false, 'error' => $e->getMessage() . '. Nothing was saved.']);
@@ -133,9 +137,13 @@ final class SetupCommand extends Command {
 			return [['name' => $name, 'severity' => SetupResult::INFO, 'description' => 'No editor server is set: give --wopi-url.']];
 		}
 		$discovery = "$wopiUrl/hosting/discovery";
-		return [$reached
-			? ['name' => $name, 'severity' => SetupResult::SUCCESS, 'description' => "Discovery read from $discovery."]
-			: ['name' => $name, 'severity' => SetupResult::ERROR, 'description' => "Settings saved, but discovery could not be read from $discovery. The Nextcloud log has the details."]];
+		if ($reached) {
+			return [['name' => $name, 'severity' => SetupResult::SUCCESS, 'description' => "Discovery read from $discovery."]];
+		}
+		if ($this->discoveryService->lastRefreshRefusedUnsigned()) {
+			return [['name' => $name, 'severity' => SetupResult::ERROR, 'description' => "Settings saved, but the discovery at $discovery has no proof keys any more, so the stored one is kept. Rerun with --accept-unsigned-discovery to accept it, which switches off the check that WOPI requests come from the editor server."]];
+		}
+		return [['name' => $name, 'severity' => SetupResult::ERROR, 'description' => "Settings saved, but discovery could not be read from $discovery. The Nextcloud log has the details."]];
 	}
 
 	/**

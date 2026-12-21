@@ -33,6 +33,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	}
 
 	protected function tearDown(): void {
+		static::$editor->signDiscovery(true);
 		$changedAllowlist = $this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist') !== '';
 		foreach (['public_wopi_url', 'callback_url', 'wopi_allowlist', 'disable_certificate_verification'] as $key) {
 			$this->appConfig->deleteKey(Application::APP_ID, $key);
@@ -102,6 +103,25 @@ final class SetupCommandTest extends IntegrationTestCase {
 			'severity' => 'success',
 			'description' => 'Discovery read from ' . static::$editor->url . '/hosting/discovery.',
 		]], $report['checks']);
+	}
+
+	/**
+	 * A rerun must not switch the proof checks off because the editor's discovery lost its keys:
+	 * the stored one is kept and the run fails, unless the admin accepts it.
+	 */
+	public function testARerunRefusesADiscoveryThatLostItsProofKeys(): void {
+		$discovery = Server::get(DiscoveryService::class);
+		$this->assertNotNull($discovery->getProofKeys(), 'the stub editor signs');
+		static::$editor->signDiscovery(false);
+
+		$this->assertSame(2, $this->runSetup(['--wopi-url' => static::$editor->url]), $this->tester->getDisplay());
+
+		$this->assertStringContainsString('has no proof keys any more', $this->tester->getDisplay());
+		$this->assertStringContainsString('--accept-unsigned-discovery', $this->tester->getDisplay());
+		$this->assertNotNull($discovery->getProofKeys(), 'the stored keys are kept');
+
+		$this->assertSame(0, $this->runSetup(['--accept-unsigned-discovery' => true]), $this->tester->getDisplay());
+		$this->assertNull(Server::get(DiscoveryService::class)->getProofKeys(), 'accepted when the admin says so');
 	}
 
 	public function testAnOptionNotGivenKeepsItsSetting(): void {

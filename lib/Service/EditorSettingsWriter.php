@@ -29,11 +29,13 @@ final class EditorSettingsWriter {
 
 	/**
 	 * @param ?string $allowlist the editors' addresses for the WOPI caller check; null keeps it
+	 * @param bool $acceptUnsigned also replace a discovery with proof keys by one without; always
+	 *                             for a new editor URL
 	 * @return bool false when an editor is set and its discovery could not be read; the settings
 	 *              are saved either way
 	 * @throws InvalidEditorSettingException before anything is saved
 	 */
-	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null): bool {
+	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
 		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
 			if ($value !== '') {
 				$parsed = parse_url($value);
@@ -72,7 +74,9 @@ final class EditorSettingsWriter {
 		}
 		// Fetch now, so the file actions don't wait for the background job and the admin sees
 		// whether Nextcloud reaches the editor server.
-		if (!$this->discoveryService->refresh(force: true, acceptUnsigned: true)) {
+		// Accepting an editor that stopped signing switches the proof checks off: only on a deliberate
+		// change of editor or when the caller says so, never on a rerun with the same settings.
+		if (!$this->discoveryService->refresh(force: true, acceptUnsigned: $acceptUnsigned || $editorChanged)) {
 			return false;
 		}
 		// The capabilities too, once discovery shows the editor answers, so an unreachable one

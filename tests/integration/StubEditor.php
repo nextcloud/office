@@ -160,13 +160,21 @@ final class StubEditor {
 			. pack('N', 8) . pack('J', $ticks);
 	}
 
-	private static function discovery(string $url, \OpenSSLAsymmetricKey $key): string {
+	/**
+	 * Serve discovery with or without the proof key, as an editor that stopped signing would.
+	 */
+	public function signDiscovery(bool $sign): void {
+		file_put_contents($this->root . '/hosting/discovery', self::discovery($this->url, $this->key, $sign));
+	}
+
+	private static function discovery(string $url, \OpenSSLAsymmetricKey $key, bool $sign = true): string {
 		$details = openssl_pkey_get_details($key);
 		if ($details === false || !isset($details['rsa']['n'], $details['rsa']['e'])) {
 			throw new \RuntimeException('Could not read the RSA key');
 		}
 		$modulus = base64_encode($details['rsa']['n']);
 		$exponent = base64_encode($details['rsa']['e']);
+		$proofKey = $sign ? "<proof-key value=\"\" modulus=\"{$modulus}\" exponent=\"{$exponent}\" oldvalue=\"\" oldmodulus=\"{$modulus}\" oldexponent=\"{$exponent}\"/>" : '';
 		// The placeholders Euro-Office's urlsrc carries. Its mobile actions are its edit and view
 		// pages with mobile=1, which its WOPI page reads to load the mobile editor.
 		$urlsrcFor = static fn (string $mode, string $mobile = ''): string => htmlspecialchars($url . '/hosting/wopi/word/' . $mode . '?' . $mobile . '<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', ENT_XML1);
@@ -200,7 +208,7 @@ final class StubEditor {
 						<action name="getinfo" ext="" requires="locks,update" urlsrc="{$url}/elsewhere/capabilities"/>
 					</app>
 				</net-zone>
-				<proof-key value="" modulus="{$modulus}" exponent="{$exponent}" oldvalue="" oldmodulus="{$modulus}" oldexponent="{$exponent}"/>
+				{$proofKey}
 			</wopi-discovery>
 			XML;
 	}

@@ -53,7 +53,8 @@ class SettingsController extends Controller {
 	#[FrontpageRoute(verb: 'POST', url: '/settings/admin')]
 	public function setAdmin(string $wopi_url, string $public_wopi_url = '', string $callback_url = '', string $disable_certificate_verification = 'no'): DataResponse {
 		try {
-			$reached = $this->settingsWriter->save($wopi_url, $public_wopi_url, $callback_url, $disable_certificate_verification === 'yes');
+			// The admin saw what they saved, so an editor that stopped signing is accepted, as before.
+			$reached = $this->settingsWriter->save($wopi_url, $public_wopi_url, $callback_url, $disable_certificate_verification === 'yes', acceptUnsigned: true);
 		} catch (InvalidEditorSettingException $e) {
 			return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}

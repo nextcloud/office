@@ -48,8 +48,8 @@ final class EditorSettingsWriterTest extends TestCase {
 			return true;
 		});
 		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('refresh')->willReturnCallback(function () use ($editorAnswers): bool {
-			$this->fetches[] = 'discovery';
+		$discovery->method('refresh')->willReturnCallback(function (bool $force = false, bool $acceptUnsigned = false) use ($editorAnswers): bool {
+			$this->fetches[] = 'discovery' . ($acceptUnsigned ? ':unsigned' : '');
 			return $editorAnswers;
 		});
 		$client = $this->createMock(IClient::class);
@@ -129,7 +129,21 @@ final class EditorSettingsWriterTest extends TestCase {
 
 		$this->assertSame('https://new-eo.example.com', $this->config['wopi_url']);
 		$this->assertSame('10.0.0.2', $this->config['wopi_allowlist']);
-		$this->assertSame(['discovery'], $this->fetches, 'an editor that did not answer discovery costs no second timeout');
+		// A new editor, so a discovery without proof keys would be accepted.
+		$this->assertSame(['discovery:unsigned'], $this->fetches, 'an editor that did not answer discovery costs no second timeout');
+	}
+
+	/**
+	 * A discovery without proof keys replaces one with them only when the editor changed or the
+	 * caller accepts it: a scripted rerun must not switch the proof checks off.
+	 */
+	public function testAcceptsAnUnsignedDiscoveryOnlyForANewEditorOrWhenTold(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false);
+		$this->writer()->save('https://new-eo.example.com', '', '', false);
+		$this->config['wopi_url'] = 'https://eo.example.com';
+		$this->writer()->save('https://eo.example.com', '', '', false, acceptUnsigned: true);
+
+		$this->assertSame(['discovery', 'capabilities', 'discovery:unsigned', 'capabilities', 'discovery:unsigned', 'capabilities'], $this->fetches);
 	}
 
 	public function testNoEditorFetchesNothing(): void {
