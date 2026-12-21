@@ -33,6 +33,7 @@ use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
+use OCP\IConfig;
 use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
@@ -56,6 +57,7 @@ final class ShareController extends Controller {
 		private LoggerInterface $logger,
 		private IInitialState $initialState,
 		private EditorActionChooser $actionChooser,
+		private IConfig $config,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -201,6 +203,10 @@ final class ShareController extends Controller {
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
 			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
 			'fileName' => $file->getName(),
+			// The page's base layout puts no user in its head, so the page can't tell from core whether anyone
+			// is logged in. auto_logout goes with it as stored, for the page to read the way core does.
+			'loggedIn' => $this->userSession->getUser() !== null,
+			'autoLogout' => $this->config->getSystemValue('auto_logout', false),
 		]);
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
 		$response->setContentSecurityPolicy($policy);

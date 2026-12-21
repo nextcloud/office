@@ -51,6 +51,8 @@ final class ShareControllerTest extends TestCase {
 	private ?string $urlsrc = 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>';
 	private bool $discoveryAvailable = true;
 	private bool $phone = false;
+	/** auto_logout as stored, or null for unset. */
+	private mixed $autoLogout = true;
 	private int $permissions = Constants::PERMISSION_READ;
 	private ISession&MockObject $session;
 	private IUserSession&MockObject $userSession;
@@ -113,7 +115,17 @@ final class ShareControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			new EditorActionChooser($this->request()),
+			$this->systemConfig(),
 		);
+	}
+
+	/** System config whose auto_logout is $this->autoLogout as stored, or the caller's default when unset. */
+	private function systemConfig(): IConfig {
+		$config = $this->createMock(IConfig::class);
+		$config->method('getSystemValue')->willReturnCallback(
+			fn (string $key, mixed $default = ''): mixed => $key === 'auto_logout' ? ($this->autoLogout ?? $default) : $default,
+		);
+		return $config;
 	}
 
 	private function wopi(): IssuedToken {
@@ -222,6 +234,37 @@ final class ShareControllerTest extends TestCase {
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $page . 'wopisrc=x&access_token=tok123');
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	public function testTellsTheSharedPageAGuestIsNotLoggedIn(): void {
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+
+		$this->assertFalse($this->initialState['editor']['loggedIn']);
+		$this->assertTrue($this->initialState['editor']['autoLogout']);
+	}
+
+	public function testTellsTheSharedPageALoggedInVisitorThroughTheLinkIsLoggedIn(): void {
+		$this->loggedInAs('Bob');
+		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+
+		$this->assertTrue($this->initialState['editor']['loggedIn']);
+	}
+
+	public function testTellsTheSharedPageAutoLogoutIsOffWhenItIsUnset(): void {
+		$this->autoLogout = null;
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+
+		$this->assertFalse($this->initialState['editor']['autoLogout']);
 	}
 
 	public function testLoggedInUserWithOwnAccessGetsTheirOwnToken(): void {

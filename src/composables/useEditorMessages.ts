@@ -37,6 +37,7 @@ export function useEditorMessages(options: UseEditorMessagesOptions) {
 	const editorOrigin = new URL(options.editorUrl).origin
 	const documentLoaded = createEventHook<void>()
 	const close = createEventHook<void>()
+	const userState = createEventHook<{ elapsedSeconds: number }>()
 	let ready = false
 
 	function send(id: string, values: Record<string, unknown>): void {
@@ -59,6 +60,9 @@ export function useEditorMessages(options: UseEditorMessagesOptions) {
 			break
 		case 'close':
 			close.trigger()
+			break
+		case 'userState':
+			userState.trigger({ elapsedSeconds: message.event.elapsedSeconds })
 			break
 		default:
 			// Values can carry session ids, so only the id is logged
@@ -86,6 +90,9 @@ export function useEditorMessages(options: UseEditorMessagesOptions) {
 	return {
 		onDocumentLoaded: documentLoaded.on,
 		onClose: close.on,
+		onUserState: userState.on,
 		post,
 	}
 }
+
+export type EditorMessages = ReturnType<typeof useEditorMessages>
