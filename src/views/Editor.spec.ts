@@ -81,6 +81,58 @@ describe('Editor', () => {
 		wrapper.unmount()
 	})
 
+	describe('messages from the editor', () => {
+		const loaded = JSON.stringify({ MessageId: 'App_LoadingStatus', Values: { Status: 'Document_Loaded' } })
+
+		function receive(data: string, origin: string, source: MessageEventSource | null) {
+			window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
+		}
+
+		function editorFrame(wrapper: ReturnType<typeof mount>): Window {
+			return (wrapper.get('iframe').element as HTMLIFrameElement).contentWindow!
+		}
+
+		beforeEach(() => {
+			document.title = 'Nextcloud'
+			setEditorData({
+				editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
+				fileName: 'test.docx',
+			})
+			vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+		})
+
+		it('titles the page with the file name once the editor frame reports the document loaded', () => {
+			const wrapper = mount(Editor, { attachTo: document.body })
+			const frame = editorFrame(wrapper)
+
+			receive(loaded, 'http://nc', frame)
+			expect(document.title).toBe('Nextcloud')
+
+			receive(loaded, 'http://eo', window)
+			expect(document.title).toBe('Nextcloud')
+
+			receive(loaded, 'http://eo', frame)
+			expect(document.title).toBe('test.docx')
+
+			wrapper.unmount()
+		})
+
+		it('answers the editor frame with Host_PostmessageReady, to the editor\'s origin', () => {
+			const wrapper = mount(Editor, { attachTo: document.body })
+			const frame = editorFrame(wrapper)
+			const postMessage = vi.spyOn(frame, 'postMessage').mockImplementation(() => {})
+
+			receive(loaded, 'http://eo', frame)
+
+			expect(postMessage).toHaveBeenCalledOnce()
+			const [data, target] = postMessage.mock.calls[0] as unknown as [string, string]
+			expect(JSON.parse(data).MessageId).toBe('Host_PostmessageReady')
+			expect(target).toBe('http://eo')
+
+			wrapper.unmount()
+		})
+	})
+
 	afterEach(() => {
 		vi.restoreAllMocks()
 	})

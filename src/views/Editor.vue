@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { loadState } from '@nextcloud/initial-state'
 import { generateUrl } from '@nextcloud/router'
+import { useEditorMessages } from '../composables/useEditorMessages.ts'
 
 interface EditorData {
 	editorUrl: string
@@ -33,47 +34,28 @@ const editorAction = editorUrlObject.toString()
 // every WOPI URL.
 const accessHeader = `${data.accessTokenHeader}: ${accessToken}`
 
-function handleMessage(event: MessageEvent): void {
-	// Reject messages from any origin other than the editor server.
-	if (event.origin !== new URL(data.editorUrl).origin) {
-		return
-	}
-
-	let msg: Record<string, unknown>
-	try {
-		msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
-	} catch {
-		return
-	}
-
-	const id = msg.MessageId as string | undefined
-
-	if (id === 'App_LoadingStatus' && msg.Values) {
-		const status = (msg.Values as Record<string, string>).Status
-		if (status === 'Document_Loaded') {
-			document.title = data.fileName
-		}
-	}
-
-	if (id === 'UI_Close') {
-		// window.close() only works for popup windows; full-page navigation
-		// requires history traversal. Fall back to the office overview if there
-		// is no history entry to go back to (e.g. direct URL access).
-		if (window.history.length > 1) {
-			window.history.back()
-		} else {
-			window.location.href = generateUrl('/apps/office')
-		}
-	}
-}
-
-onMounted(() => {
-	window.addEventListener('message', handleMessage)
-	formRef.value?.submit()
+const { onDocumentLoaded, onClose } = useEditorMessages({
+	editorUrl: data.editorUrl,
+	editorWindow: () => iframeRef.value?.contentWindow,
 })
 
-onUnmounted(() => {
-	window.removeEventListener('message', handleMessage)
+onDocumentLoaded(() => {
+	document.title = data.fileName
+})
+
+onClose(() => {
+	// window.close() only works for popup windows; full-page navigation
+	// requires history traversal. Fall back to the office overview if there
+	// is no history entry to go back to (e.g. direct URL access).
+	if (window.history.length > 1) {
+		window.history.back()
+	} else {
+		window.location.href = generateUrl('/apps/office')
+	}
+})
+
+onMounted(() => {
+	formRef.value?.submit()
 })
 </script>
 
