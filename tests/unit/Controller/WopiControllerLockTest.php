@@ -45,6 +45,7 @@ use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
 use OCP\Files\ReservedWordException;
 use OCP\Files\Storage\ISharedStorage;
 use OCP\Files\Storage\IStorage;
@@ -80,6 +81,8 @@ final class WopiControllerLockTest extends TestCase {
 	private ?\Throwable $createThrows = null;
 	/** @var list<string> Names nodeExists() reports that are gone by the time get() asks. */
 	private array $vanishing = [];
+	/** New files can be created with content but not written or deleted after: a share with Create and no Edit or Delete. */
+	private bool $newFilesCreateOnly = false;
 	private ?\Throwable $freeNameThrows = null;
 	private ILockingProvider&MockObject $lockingProvider;
 	private WopiTokenIssuer&MockObject $tokenIssuer;
@@ -1621,6 +1624,10 @@ final class WopiControllerLockTest extends TestCase {
 			$file = $this->createMock(File::class);
 			$file->method('getId')->willReturn($id * 100 + count($this->created));
 			$file->method('getName')->willReturn($name);
+			if ($this->newFilesCreateOnly) {
+				$file->method('putContent')->willThrowException(new NotPermittedException('Could not write to file: no update permission'));
+				$file->method('delete')->willThrowException(new NotPermittedException('Could not delete file: no delete permission'));
+			}
 			return $file;
 		});
 		return $folder;
@@ -1933,6 +1940,17 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame(['held', 'released:Copy.docx'], $events);
+	}
+
+	/** Creating a file with its content needs only Create on the folder: a share without Edit or Delete still takes the copy. */
+	public function testASaveAsIntoAFolderThatTakesNewFilesButNoEditsMakesTheCopy(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7), updateable: false);
+		$this->copiesGetATokenOfTheirOwn();
+		$this->newFilesCreateOnly = true;
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(['Copy.docx' => 'converted bytes'], $this->created);
 	}
 
 	/** A target removed between being found and being looked up is free, not a failure. */

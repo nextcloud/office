@@ -21,6 +21,8 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 	/** Read, update and share: edit, but no create or delete. */
 	private const EDIT_NO_CREATE = 19;
 	private const READ_SHARE = 17;
+	/** Read and create: new files, but no edit or delete. */
+	private const READ_CREATE = 5;
 	private const ALL = 31;
 	private const LINK = 3;
 	private const USER = 0;
@@ -45,6 +47,7 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 			'owner' => ['owner', $flags(true, true), ['u1', '']],
 			'recipient, read-only' => ['recipientReadOnly', $flags(false, false), ['u2', '']],
 			'recipient with write, in a shared folder' => ['recipientInSharedFolder', $flags(true, true), ['u2', '/matrix-folder']],
+			'recipient who may create but not edit, in a shared folder' => ['recipientCreateOnly', $flags(false, false), ['u2', '/matrix-create-only']],
 			'file shared directly, with write (its mount root)' => ['directShareWithWrite', $flags(true, false), ['u2', '']],
 			'shared folder with edit, no create, file at its root' => ['editNoCreateAtShareRoot', $flags(true, true), ['u2', '']],
 			'shared folder with edit, no create, file in a subfolder' => ['editNoCreateInSubfolder', $flags(true, false), ['u2', '']],
@@ -118,6 +121,13 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 			'path' => '/matrix-no-download.odt', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::READ,
 			'attributes' => (string)json_encode([['scope' => 'permissions', 'key' => 'download', 'value' => false]]),
 		]);
+		return $this->open($this->u2, $file, EditorProfile::euroOffice());
+	}
+
+	private function recipientCreateOnly(): WopiSession {
+		$this->newFolder($this->u1, '/matrix-create-only');
+		$file = $this->upload($this->u1, 'template.odt', '/matrix-create-only/doc.odt');
+		$this->share($this->u1, ['path' => '/matrix-create-only', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::READ_CREATE]);
 		return $this->open($this->u2, $file, EditorProfile::euroOffice());
 	}
 
