@@ -73,7 +73,7 @@ final class CheckCommand extends Command {
 				} . ' ' . OutputFormatter::escape($name . ($description !== '' ? ': ' . $description : '')));
 			}
 		} else {
-			$output->writeln(json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | ($format === 'json_pretty' ? JSON_PRETTY_PRINT : 0)), OutputInterface::OUTPUT_RAW);
+			$output->writeln(json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | ($format === 'json_pretty' ? JSON_PRETTY_PRINT : 0)), OutputInterface::OUTPUT_RAW);
 		}
 		return $report->exitCode();
 	}

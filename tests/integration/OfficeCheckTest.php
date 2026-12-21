@@ -145,6 +145,15 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
 	}
 
+	/** Configured values are quoted in the results; occ can store bytes that aren't UTF-8. */
+	public function testReportsAsJsonAValueThatIsNotUtf8(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', "127.0.0.1, eo\xff");
+
+		$this->assertSame(1, $this->check(['--output' => 'json']), $this->tester->getDisplay());
+
+		$this->assertStringContainsString("are ignored: eo\u{FFFD}.", $this->json()['checks'][1]['description']);
+	}
+
 	public function testRefusesAnUnknownOutputFormat(): void {
 		$this->assertSame(2, $this->check(['--output' => 'xml']));
 
