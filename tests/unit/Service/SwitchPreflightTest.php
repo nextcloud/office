@@ -14,6 +14,7 @@ use OCA\Office\Service\PreflightReport;
 use OCA\Office\Service\SwitchPreflight;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -35,7 +36,7 @@ final class SwitchPreflightTest extends TestCase {
 		$appConfig->method('getAllValues')->willReturnCallback(
 			static fn (string $app): array => $config[$app] ?? [],
 		);
-		$availability = new EditingAvailability($appManager, $appConfig);
+		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
 		return (new SwitchPreflight($availability, $appConfig))->run();
 	}
 

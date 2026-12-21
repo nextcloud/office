@@ -20,6 +20,7 @@ use GuzzleHttp\HandlerStack;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\Files\File;
@@ -35,8 +36,9 @@ use Psr\Http\Message\ResponseInterface;
 abstract class IntegrationTestCase extends TestCase {
 	protected const TEST_USER = 'wopi_it_user';
 	protected const TEST_PASSWORD = 'wopiIntegrationTest#2026!';
-	// Settings that would point the app away from the stub editor or block the test client.
-	private const EDITOR_SETTINGS = ['wopi_url', 'public_wopi_url', 'callback_url', 'wopi_allowlist'];
+	// Settings that would point the app away from the stub editor, block the test client, or keep
+	// editing off.
+	private const EDITOR_SETTINGS = ['wopi_url', 'public_wopi_url', 'callback_url', 'wopi_allowlist', EditingAvailability::ACTIVATED];
 
 	protected static Client $http;
 	protected static StubEditor $editor;
@@ -84,6 +86,8 @@ abstract class IntegrationTestCase extends TestCase {
 			$appConfig->deleteKey(Application::APP_ID, $key);
 		}
 		$appConfig->setValueString(Application::APP_ID, 'wopi_url', $editor->url);
+		// What `occ office:switch --confirm` records once nothing is left to disable.
+		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		// What saving the admin settings does: forget the previous editor, fetch this one's discovery.
 		$discovery = Server::get(DiscoveryService::class);
 		$discovery->resetCache();

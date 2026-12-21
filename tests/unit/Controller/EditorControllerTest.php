@@ -17,8 +17,10 @@ use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\Config\IUserConfig;
@@ -51,6 +53,8 @@ final class EditorControllerTest extends TestCase {
 	];
 	private EditorController $controller;
 	private Wopi $session;
+	private EditingState $editing;
+	private WopiTokenIssuer&MockObject $tokenIssuer;
 
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
@@ -67,7 +71,8 @@ final class EditorControllerTest extends TestCase {
 		$wopi->setExpiry(1700036000);
 		$this->session = $wopi;
 
-		$tokenIssuer = $this->createMock(WopiTokenIssuer::class);
+		$this->tokenIssuer = $tokenIssuer = $this->createMock(WopiTokenIssuer::class);
+		$this->editing = EditingState::on();
 		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
@@ -88,6 +93,8 @@ final class EditorControllerTest extends TestCase {
 			$urlGenerator,
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
+			$this->editing->availability(),
+			$this->editing->responder(),
 			'alice',
 			new EditorActionChooser($this->request()),
 			$this->systemConfig(),
@@ -230,5 +237,52 @@ final class EditorControllerTest extends TestCase {
 		$this->urlsrcs = $urlsrcs;
 
 		$this->assertSame(Http::STATUS_UNSUPPORTED_MEDIA_TYPE, $this->controller->open(82)->getStatus());
+	}
+
+	public function testWhileEditingIsOffAUserIsSentToCoreWithoutAToken(): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+
+		$response = $this->controller->open(82);
+
+		$this->assertInstanceOf(RedirectResponse::class, $response);
+		$this->assertSame('/index.php/f/82', $response->getRedirectURL());
+	}
+
+	public function testBeforeTheSwitchAUserIsSentToCoreWithoutAToken(): void {
+		$this->editing->officeConfig = ['wopi_url' => 'https://editor.example'];
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+
+		$response = $this->controller->open(82);
+
+		$this->assertInstanceOf(RedirectResponse::class, $response);
+		$this->assertSame('/index.php/f/82', $response->getRedirectURL());
+	}
+
+	public function testWhileEditingIsOffAnAdminGetsCoresForbiddenPageWithTheReason(): void {
+		$this->editing->enabledApps = ['eurooffice'];
+		$this->editing->isAdmin = true;
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+
+		$response = $this->controller->open(82);
+
+		$this->assertInstanceOf(TemplateResponse::class, $response);
+		$this->assertSame(['core', '403', TemplateResponse::RENDER_AS_GUEST], [$response->getApp(), $response->getTemplateName(), $response->getRenderAs()]);
+		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+		$this->assertSame(
+			'Editing in Nextcloud Office is off while the app eurooffice is enabled. Disable it to use Nextcloud Office again.',
+			$response->getParams()['message'],
+		);
+	}
+
+	public function testTheDevSettingKeepsEditingOnAlongsideALegacyApp(): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->editing->devAlongside = true;
+		$this->discoveryService->method('buildEditorUrl')->willReturn('https://office.example.com/hosting/wopi/word/edit?access_token=tok123');
+
+		$response = $this->controller->open(82);
+
+		$this->assertInstanceOf(TemplateResponse::class, $response);
+		$this->assertSame(['office', 'editor'], [$response->getApp(), $response->getTemplateName()]);
 	}
 }

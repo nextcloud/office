@@ -14,6 +14,7 @@ use OCA\Office\Listener\LoadAdditionalScriptsListener;
 use OCA\Office\Service\DiscoveryFetchLog;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorServerClient;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\AppFramework\Http\Template\PublicTemplateResponse;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -32,7 +33,7 @@ use Psr\Log\LoggerInterface;
  * provides first; Util::addInitScript() needs a running server and isn't reached here.
  */
 final class LoadAdditionalScriptsListenerTest extends TestCase {
-	private function loadsFileAction(Event $event): bool {
+	private function loadsFileAction(Event $event, ?EditingState $editing = null): bool {
 		$initialState = $this->createMock(IInitialState::class);
 		$loaded = false;
 		$initialState->method('provideInitialState')->willReturnCallback(static function () use (&$loaded): void {
@@ -42,7 +43,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 		$discovery->method('getOpenableMimeTypes')->willReturn([]);
 
 		try {
-			(new LoadAdditionalScriptsListener($discovery, $initialState))->handle($event);
+			(new LoadAdditionalScriptsListener($discovery, $initialState, ($editing ?? EditingState::on())->availability()))->handle($event);
 		} catch (\Error) {
 			// Util::addInitScript() without a server: the decision was already made.
 		}
@@ -71,6 +72,18 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 		$this->assertFalse($this->loadsFileAction($this->publicPage('files_sharing', 'authenticate')));
 		$this->assertFalse($this->loadsFileAction($this->publicPage('files', 'other')));
 		$this->assertFalse($this->loadsFileAction($this->publicPage('other_app', 'index')));
+	}
+
+	public function testNotWhileEditingIsOff(): void {
+		$this->assertFalse($this->loadsFileAction(new LoadAdditionalScriptsEvent(), EditingState::off()));
+		$this->assertFalse($this->loadsFileAction($this->publicPage('files', 'index'), EditingState::off()));
+	}
+
+	public function testNotBeforeTheSwitch(): void {
+		$notSwitched = EditingState::on();
+		$notSwitched->officeConfig = ['wopi_url' => 'https://editor.example'];
+
+		$this->assertFalse($this->loadsFileAction(new LoadAdditionalScriptsEvent(), $notSwitched));
 	}
 
 	public function testNotTwiceOnTheLoggedInFilesPage(): void {
@@ -119,7 +132,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 		});
 
 		try {
-			(new LoadAdditionalScriptsListener($discovery, $initialState))->handle(new LoadAdditionalScriptsEvent());
+			(new LoadAdditionalScriptsListener($discovery, $initialState, EditingState::on()->availability()))->handle(new LoadAdditionalScriptsEvent());
 		} catch (\Error) {
 			// Util::addInitScript() without a server, after the initial state.
 		}

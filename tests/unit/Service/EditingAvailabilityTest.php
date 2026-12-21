@@ -12,15 +12,18 @@ namespace OCA\Office\Tests\Unit\Service;
 use OCA\Office\Service\EditingAvailability;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class EditingAvailabilityTest extends TestCase {
+	private const CONNECTED_AND_SWITCHED = ['wopi_url' => 'https://editor.example', 'editing_activated' => 'yes'];
+
 	/**
 	 * @param list<string> $enabledApps
 	 * @param array<string, string> $config office app config
 	 */
-	private function availability(array $enabledApps, array $config): EditingAvailability {
+	private function availability(array $enabledApps, array $config, bool $devAlongside = false): EditingAvailability {
 		$appManager = $this->createStub(IAppManager::class);
 		$appManager->method('isEnabledForAnyone')->willReturnCallback(
 			static fn (string $appId): bool => in_array($appId, $enabledApps, true),
@@ -29,7 +32,11 @@ final class EditingAvailabilityTest extends TestCase {
 		$appConfig->method('getValueString')->willReturnCallback(
 			static fn (string $app, string $key, string $default = ''): string => $app === 'office' ? ($config[$key] ?? $default) : $default,
 		);
-		return new EditingAvailability($appManager, $appConfig);
+		$systemConfig = $this->createStub(IConfig::class);
+		$systemConfig->method('getSystemValueBool')->willReturnCallback(
+			static fn (string $key, bool $default = false): bool => $key === 'office.dev_allow_alongside_legacy_apps' ? $devAlongside : $default,
+		);
+		return new EditingAvailability($appManager, $appConfig, $systemConfig);
 	}
 
 	public function testNoLegacyAppAmongOtherEnabledApps(): void {
@@ -88,5 +95,46 @@ final class EditingAvailabilityTest extends TestCase {
 		}
 
 		$this->assertFalse($this->availability([], $config)->isActivated());
+	}
+
+	public function testOnWhenConnectedSwitchedAndNoLegacyAppIsEnabled(): void {
+		$this->assertTrue($this->availability(['files', 'text', 'office'], self::CONNECTED_AND_SWITCHED)->isActive());
+	}
+
+	#[DataProvider('legacyApps')]
+	public function testOffWhileALegacyAppIsEnabled(string $legacyApp): void {
+		$this->assertFalse($this->availability(['files', $legacyApp], self::CONNECTED_AND_SWITCHED)->isActive());
+	}
+
+	#[DataProvider('unconfiguredUrls')]
+	public function testOffWithoutAConnection(string $wopiUrl): void {
+		$this->assertFalse($this->availability([], ['wopi_url' => $wopiUrl, 'editing_activated' => 'yes'])->isActive());
+	}
+
+	public function testAConnectionAloneDoesNotTurnEditingOn(): void {
+		$this->assertFalse($this->availability([], ['wopi_url' => 'https://editor.example'])->isActive());
+	}
+
+	public function testDevSettingLetsEditingRunAlongsideLegacyApps(): void {
+		$availability = $this->availability(['richdocuments', 'eurooffice'], self::CONNECTED_AND_SWITCHED, devAlongside: true);
+
+		$this->assertTrue($availability->isActive());
+		// Still reported, so the setup check can warn while the dev setting is on.
+		$this->assertSame(['richdocuments', 'eurooffice'], $availability->enabledLegacyApps());
+	}
+
+	public function testDevSettingDoesNotStandInForAConnectionOrTheSwitch(): void {
+		$this->assertFalse($this->availability([], ['editing_activated' => 'yes'], devAlongside: true)->isActive());
+		$this->assertFalse($this->availability([], ['wopi_url' => 'https://editor.example'], devAlongside: true)->isActive());
+	}
+
+	public function testDevSettingIsNotReadFromAppConfig(): void {
+		$availability = $this->availability(['richdocuments'], self::CONNECTED_AND_SWITCHED + [
+			'dev_allow_alongside_legacy_apps' => 'yes',
+			'office.dev_allow_alongside_legacy_apps' => 'yes',
+		]);
+
+		$this->assertFalse($availability->allowsAlongsideLegacyApps());
+		$this->assertFalse($availability->isActive());
 	}
 }

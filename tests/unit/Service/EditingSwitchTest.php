@@ -16,6 +16,7 @@ use OCA\Office\Service\EditingSwitch;
 use OCA\Office\Service\SwitchPreflight;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use OCP\IGroup;
 use OCP\IGroupManager;
 use PHPUnit\Framework\TestCase;
@@ -86,7 +87,7 @@ final class EditingSwitchTest extends TestCase {
 			return $group;
 		});
 
-		$availability = new EditingAvailability($appManager, $appConfig);
+		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
 		return new EditingSwitch(new SwitchPreflight($availability, $appConfig), $discovery, $appManager, $appConfig, $groupManager, new NullLogger());
 	}
 

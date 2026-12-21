@@ -11,6 +11,7 @@ namespace OCA\Office\Listener;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\AppFramework\Http\Template\PublicTemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
@@ -29,12 +30,16 @@ final class LoadAdditionalScriptsListener implements IEventListener {
 	public function __construct(
 		private DiscoveryService $discoveryService,
 		private IInitialState $initialState,
+		private EditingAvailability $availability,
 	) {
 	}
 
 	#[\Override]
 	public function handle(Event $event): void {
 		if (!$event instanceof LoadAdditionalScriptsEvent && !$this->isPublicSharePage($event)) {
+			return;
+		}
+		if (!$this->availability->isActive()) {
 			return;
 		}
 
