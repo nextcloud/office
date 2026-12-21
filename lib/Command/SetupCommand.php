@@ -107,7 +107,7 @@ final class SetupCommand extends Command {
 			if (!in_array($values['disable-certificate-verification'], ['yes', 'no', ''], true)) {
 				throw new InvalidEditorSettingException('--disable-certificate-verification must be "yes" or "no"');
 			}
-			$this->settingsWriter->save(
+			$discoveryRead = $this->settingsWriter->save(
 				$values['wopi-url'],
 				$values['public-wopi-url'],
 				$values['callback-url'],
@@ -136,7 +136,7 @@ final class SetupCommand extends Command {
 		}
 
 		// Saving read discovery and capabilities from the editor server just now: check what it stored.
-		$report = $this->checks->run();
+		$report = $this->checks->run($discoveryRead);
 		$this->write(
 			$format,
 			$output,

@@ -15,10 +15,13 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SetupCommand;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
 use OCP\Server;
+use OCP\SetupCheck\ISetupCheck;
+use OCP\SetupCheck\SetupResult;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -93,6 +96,30 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$this->assertSame(self::UNREACHABLE_EDITOR, $this->setting('wopi_url'));
 		$this->assertStringContainsString('✗ Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $this->tester->getDisplay());
+	}
+
+	/** The save says discovery wasn't read, whatever the checks' record of it says. */
+	public function testAnEditorThatDoesNotAnswerExitsTwoWhenEveryCheckPasses(): void {
+		$passing = new class implements ISetupCheck {
+			public function getCategory(): string {
+				return 'office';
+			}
+
+			public function getName(): string {
+				return 'Editor';
+			}
+
+			public function run(): SetupResult {
+				return SetupResult::success();
+			}
+		};
+		$logger = Server::get(LoggerInterface::class);
+		$checks = new OfficeSetupChecks($this->appConfig, Server::get(DiscoveryService::class), Server::get(EditorCapabilitiesRefresher::class), ['editor_server' => $passing], $logger);
+		$this->tester = new CommandTester(new SetupCommand($this->appConfig, Server::get(EditorSettingsWriter::class), $checks, $logger));
+
+		$this->assertSame(2, $this->runSetup(['--wopi-url' => self::UNREACHABLE_EDITOR]), $this->tester->getDisplay());
+
+		$this->assertStringContainsString('✗ Editor: Discovery could not be read from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery.', $this->tester->getDisplay());
 	}
 
 	/** Only information on the admin overview, but a setup without an editor needs attention. */

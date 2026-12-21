@@ -53,17 +53,24 @@ final class OfficeSetupChecks {
 	public function checkNow(): OfficeCheckReport {
 		// The capabilities only once discovery shows the editor answers, so an unreachable one
 		// costs one timeout, as when the admin settings are saved.
-		if ($this->isConfigured() && $this->discovery->refresh(force: true)) {
-			$this->capabilitiesRefresher->refresh();
+		$discoveryRead = true;
+		if ($this->isConfigured()) {
+			$discoveryRead = $this->discovery->refresh(force: true);
+			if ($discoveryRead) {
+				$this->capabilitiesRefresher->refresh();
+			}
 		}
-		return $this->run();
+		return $this->run($discoveryRead);
 	}
 
 	/**
 	 * Run the checks on what is stored, without reading from the editor server. For a caller that
 	 * has just read from it, as saving the settings does.
+	 *
+	 * @param bool $discoveryRead false when that read failed or was refused: the checks only see
+	 *                            the record of it, and writing that can fail
 	 */
-	public function run(): OfficeCheckReport {
+	public function run(bool $discoveryRead = true): OfficeCheckReport {
 		$results = [];
 		foreach ($this->checks as $id => $check) {
 			try {
@@ -73,9 +80,19 @@ final class OfficeSetupChecks {
 				$this->logger->error('The office setup check ' . $id . ' failed', ['exception' => $e]);
 				$result = SetupResult::error('The check failed: ' . $e->getMessage());
 			}
-			$results[] = ['id' => $id, 'name' => $check->getName(), 'result' => $result];
+			$results[$id] = ['id' => $id, 'name' => $check->getName(), 'result' => $result];
 		}
-		return new OfficeCheckReport($this->isConfigured(), $results);
+		if (!$discoveryRead && isset($results['editor_server'])
+			&& ($results['proof_keys']['result'] ?? null)?->getSeverity() !== SetupResult::ERROR
+			&& $results['editor_server']['result']->getSeverity() !== SetupResult::ERROR) {
+			$results['editor_server']['result'] = $this->discoveryNotRead();
+		}
+		return new OfficeCheckReport($this->isConfigured(), array_values($results));
+	}
+
+	private function discoveryNotRead(): SetupResult {
+		$editorUrl = rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
+		return SetupResult::error('Discovery could not be read from ' . UrlForDisplay::of($editorUrl) . '/hosting/discovery. The Nextcloud log has the details.');
 	}
 
 	private function isConfigured(): bool {

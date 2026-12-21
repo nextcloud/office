@@ -154,6 +154,37 @@ final class OfficeSetupChecksTest extends TestCase {
 		$this->assertSame(['discovery:forced'], $this->fetched);
 	}
 
+	/** The checks read the record of the fetch, and writing that can fail. */
+	public function testAFailedFetchFailsTheEditorServerCheckThatPassed(): void {
+		$this->appConfigValues['wopi_url'] = 'https://admin:s3cret@eo.example.com/';
+		$this->discoveryAnswers(false);
+
+		$report = $this->checks([
+			'editor_server' => self::check('editor', SetupResult::success('Discovery read before.')),
+			'proof_keys' => self::check('keys', SetupResult::warning('unsigned')),
+		])->checkNow();
+
+		$this->assertSame(2, $report->exitCode());
+		$this->assertSame(SetupResult::ERROR, $report->results[0]['result']->getSeverity());
+		$this->assertSame('Discovery could not be read from https://eo.example.com/hosting/discovery. The Nextcloud log has the details.', $report->results[0]['result']->getDescription());
+	}
+
+	/** @return array<string, array{string}> */
+	public static function checksThatExplainAFailedFetch(): array {
+		return ['the editor server' => ['editor_server'], 'the proof keys' => ['proof_keys']];
+	}
+
+	/** A discovery without the proof keys was read and refused: that check says so. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('checksThatExplainAFailedFetch')]
+	public function testAFailedFetchAddsNothingToAnErrorThatExplainsIt(string $failing): void {
+		$outcomes = ['editor_server' => SetupResult::success('read'), 'proof_keys' => SetupResult::success('signed')];
+		$outcomes[$failing] = SetupResult::error('why');
+
+		$report = $this->checks(array_map(static fn (SetupResult $result): ISetupCheck => self::check('c', $result), $outcomes))->run(false);
+
+		$this->assertSame(array_values($outcomes), array_column($report->results, 'result'));
+	}
+
 	public function testCheckNowReadsNothingWithoutAnEditorServer(): void {
 		$this->appConfigValues['wopi_url'] = '';
 		$this->discovery->expects($this->never())->method('refresh');
