@@ -22,6 +22,8 @@ use PHPUnit\Framework\MockObject\MockObject;
 trait FilesLockTable {
 	/** @var list<int> files whose lock of this app's has been removed */
 	private array $filesUnlocked = [];
+	/** @var list<int> files whose lock of this app's is still there however often it's unlocked */
+	private array $filesLocksThatStay = [];
 
 	/**
 	 * @param callable(LockContext): void|null $onUnlock runs for each lock removed; may throw
@@ -38,7 +40,9 @@ trait FilesLockTable {
 			if ($onUnlock !== null) {
 				$onUnlock($context);
 			}
-			$this->filesUnlocked[] = $fileId;
+			if (!in_array($fileId, $this->filesLocksThatStay, true)) {
+				$this->filesUnlocked[] = $fileId;
+			}
 		});
 	}
 

@@ -804,7 +804,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
 	/** Files locking off, as without files_lock. */
 	private function idleFilesLock(): FilesLockMirror {
-		return new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->logger);
+		return new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->logger, $this->createMock(IUserSession::class));
 	}
 
 	private function fileLocation(): WopiFileLocation {

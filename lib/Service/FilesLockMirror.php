@@ -17,6 +17,7 @@ use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\OwnerLockedException;
+use OCP\IUserSession;
 use OCP\PreConditionNotMetException;
 use Psr\Log\LoggerInterface;
 
@@ -27,44 +28,58 @@ use Psr\Log\LoggerInterface;
  *
  * The Files lock follows the WOPI lock rows: it's taken after a row is written and released after
  * one is removed. Every editing session on a file shares the one Files lock, so a release checks
- * again for a live row afterwards, in case a LOCK took the file in between, rather than ordering
- * the two with a lock of its own. Without a lock provider (files_lock disabled) nothing is done.
+ * again for a live row afterwards, in case a LOCK took the file in between, and a hold checks
+ * that its row is still live, in case an UNLOCK ended it, rather than ordering the two with a
+ * lock of their own. Without a lock provider (files_lock disabled) nothing is done.
  */
 final class FilesLockMirror {
-	/** More locks of this app's than concurrent holds can leave on one file. */
+	/** More locks of this app's than concurrent holds can leave on one file; one more unlock that succeeds means something keeps adding them. */
 	private const MAX_UNLOCKS = 5;
 
 	private const int BATCH_SIZE = 500;
+	/** Files named in a log line, which says how many there are in all. */
+	private const int LOGGED_FILES = 100;
 
 	public function __construct(
 		private ILockManager $lockManager,
 		private IRootFolder $rootFolder,
 		private WopiLockMapper $locks,
 		private LoggerInterface $logger,
+		private IUserSession $userSession,
 	) {
 	}
 
 	/**
-	 * Whether a Files lock keeps the editing user from saving. Another user's lock or another app's
-	 * does; the editor's own doesn't, nor does a WebDAV token lock, which files_lock's storage
-	 * wrapper lets writes through. CheckFileInfo's UserCanWrite and hold() both go by this.
+	 * Whether a Files lock keeps a save from going through. files_lock's storage wrapper checks a
+	 * save against the user the request acts as ($actingUid, null for none): another user's lock
+	 * or another app's stops it, that user's own lock doesn't, and a WebDAV token lock never does.
+	 * CheckFileInfo's UserCanWrite and hold() both go by this, through stopsSavesNow().
 	 */
-	public static function stopsSaves(ILock $lock, ?string $editorUid): bool {
+	public static function stopsSaves(ILock $lock, ?string $actingUid): bool {
 		return match ($lock->getType()) {
-			ILock::TYPE_USER => $lock->getOwner() !== $editorUid,
+			ILock::TYPE_USER => $lock->getOwner() !== $actingUid,
 			ILock::TYPE_APP => $lock->getOwner() !== Application::APP_ID,
 			default => false,
 		};
 	}
 
+	/** stopsSaves() for the user this request acts as, the one files_lock checks a save against. */
+	public function stopsSavesNow(ILock $lock): bool {
+		return self::stopsSaves($lock, $this->actingUid());
+	}
+
+	/** Share sessions and per-user encryption keys act as no one (WopiUserScope). */
+	private function actingUid(): ?string {
+		return $this->userSession->getUser()?->getUID();
+	}
+
 	/**
-	 * Takes this app's Files lock on the file, or extends it. A Files lock that doesn't stop the
-	 * editor's saves (stopsSaves()) stays as it is, and the file goes without this app's.
+	 * Takes this app's Files lock on the file, or extends it. A Files lock that doesn't stop this
+	 * request's saves (stopsSavesNow()) stays as it is, and the file goes without this app's.
 	 *
-	 * @param string|null $editorUid the editing user, null for a guest
 	 * @return bool false when a Files lock on the file stops the editor's saves
 	 */
-	public function hold(File $file, ?string $editorUid): bool {
+	public function hold(File $file): bool {
 		if (!$this->lockManager->isLockProviderAvailable()) {
 			return true;
 		}
@@ -72,7 +87,7 @@ final class FilesLockMirror {
 		try {
 			$this->lockManager->lock(new LockContext($file, ILock::TYPE_APP, Application::APP_ID));
 		} catch (OwnerLockedException $e) {
-			return !self::stopsSaves($e->getLock(), $editorUid);
+			return !$this->stopsSavesNow($e->getLock());
 		} catch (\Throwable $e) {
 			// files_lock refuses a session without Update on the file, with an exception of its own.
 			// The WOPI lock is granted all the same, as it was before Files showed it.
@@ -84,9 +99,15 @@ final class FilesLockMirror {
 		// file before this took it: let go again, or the lock would stay with no session behind it.
 		// release() does the same check the other way round, so one of the two sees the other.
 		try {
-			$lock = $this->locks->findByFileId($file->getId());
-			if ($lock === null || $lock->isExpired()) {
-				$this->unlockAll($file);
+			if (!$this->hasLiveLock($file->getId())) {
+				if (!$this->unlockAll($file)) {
+					$this->logger->warning('The Files lock on file {fileId} is still there after {count} unlocks', ['fileId' => $file->getId(), 'count' => self::MAX_UNLOCKS + 1]);
+				}
+				// All office sessions on a file share the one Files lock: a session that began
+				// meanwhile had its LOCK extend the lock just removed. Take it back for that session.
+				if ($this->hasLiveLock($file->getId())) {
+					$this->takeBack($file);
+				}
 			}
 		} catch (\Throwable $e) {
 			$this->logger->warning('Could not check the lock on file {fileId} after locking it in Files', ['fileId' => $file->getId(), 'exception' => $e]);
@@ -98,7 +119,9 @@ final class FilesLockMirror {
 	 * Releases this app's Files lock on the file, unless a WOPI lock on it is live again.
 	 *
 	 * @return bool false when the lock could not be released: a caller that can retry keeps its
-	 *              WOPI lock row until it can
+	 *              WOPI lock row until it can, and reports a lock that stays stuck. A lock that
+	 *              won't go isn't logged here, as a retrying caller would log it every time; an
+	 *              error is, with its cause, every time it happens.
 	 */
 	public function release(int $fileId): bool {
 		return $this->releaseFile($fileId, keepForLiveLock: true);
@@ -124,22 +147,32 @@ final class FilesLockMirror {
 		}
 
 		$after = 0;
+		$unreleased = 0;
+		$named = [];
 		do {
 			$locked = $this->locks->lockedFileIds($after, self::BATCH_SIZE);
 			foreach ($locked as $id => $fileId) {
-				$this->releaseFile($fileId, keepForLiveLock: false);
+				if (!$this->releaseFile($fileId, keepForLiveLock: false)) {
+					$unreleased++;
+					if (count($named) < self::LOGGED_FILES) {
+						$named[] = $fileId;
+					}
+				}
 				$after = $id;
 			}
 		} while (count($locked) === self::BATCH_SIZE);
+
+		if ($unreleased > 0) {
+			$this->logger->warning('Could not release the Files lock on {count} files, among them {fileIds}. To remove one by hand: occ files:lock --unlock <file_id>', [
+				'count' => $unreleased,
+				'fileIds' => implode(', ', $named),
+			]);
+		}
 	}
 
-	private function holdsLockOn(int $fileId): bool {
-		foreach ($this->lockManager->getLocks($fileId) as $lock) {
-			if ($lock->getType() === ILock::TYPE_APP && $lock->getOwner() === Application::APP_ID) {
-				return true;
-			}
-		}
-		return false;
+	private function hasLiveLock(int $fileId): bool {
+		$lock = $this->locks->findByFileId($fileId);
+		return $lock !== null && !$lock->isExpired();
 	}
 
 	/**
@@ -147,7 +180,7 @@ final class FilesLockMirror {
 	 * index on the file, so two holds at once can leave two locks; each unlock removes one.
 	 */
 	private function unlockAll(File $file): bool {
-		for ($i = 0; $i < self::MAX_UNLOCKS; $i++) {
+		for ($i = 0; $i <= self::MAX_UNLOCKS; $i++) {
 			try {
 				$this->lockManager->unlock(new LockContext($file, ILock::TYPE_APP, Application::APP_ID));
 			} catch (PreConditionNotMetException) {
@@ -158,27 +191,32 @@ final class FilesLockMirror {
 		return false;
 	}
 
+	private function takeBack(File $file): void {
+		try {
+			$this->lockManager->lock(new LockContext($file, ILock::TYPE_APP, Application::APP_ID));
+		} catch (\Throwable $e) {
+			// Someone else locked the file in between: the session goes on without this app's lock.
+			$this->logger->warning('Could not take back the Files lock on file {fileId} for a session that began meanwhile', ['fileId' => $file->getId(), 'exception' => $e]);
+		}
+	}
+
 	private function releaseFile(int $fileId, bool $keepForLiveLock): bool {
 		if (!$this->lockManager->isLockProviderAvailable()) {
 			return true;
 		}
 
 		try {
-			if (!$this->holdsLockOn($fileId)) {
-				return true;
-			}
 			$file = $this->rootFolder->getFirstNodeById($fileId);
 			if (!$file instanceof File) {
 				// Gone for good: nothing can write to it.
 				return true;
 			}
 			if (!$this->unlockAll($file)) {
-				$this->logger->warning('The Files lock on file {fileId} is still there after {count} unlocks', ['fileId' => $fileId, 'count' => self::MAX_UNLOCKS]);
 				return false;
 			}
 			$lock = $keepForLiveLock ? $this->locks->findByFileId($fileId) : null;
 			if ($lock !== null && !$lock->isExpired()) {
-				$this->hold($file, null);
+				$this->hold($file);
 			}
 			return true;
 		} catch (\Throwable $e) {

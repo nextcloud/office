@@ -33,6 +33,7 @@ use OCP\Files\Lock\ILockManager;
 use OCP\IDBConnection;
 use OCP\IRequest;
 use OCP\ITempManager;
+use OCP\IUserSession;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
@@ -177,7 +178,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(RelativeFileCreator::class),
 			Server::get(EncryptionKeyLoader::class),
 			Server::get(FolderLock::class),
-			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class)),
+			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class)),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(

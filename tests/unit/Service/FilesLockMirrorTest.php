@@ -18,6 +18,8 @@ use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\OwnerLockedException;
+use OCP\IUser;
+use OCP\IUserSession;
 use OCP\PreConditionNotMetException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -31,6 +33,7 @@ final class FilesLockMirrorTest extends TestCase {
 	private LoggerInterface&MockObject $logger;
 	/** @var list<int> */
 	private array $unlocked = [];
+	private ?string $actingUid = 'alice';
 	/** @var list<int> files with no Files lock of this app's */
 	private array $noLockOn = [];
 
@@ -49,7 +52,7 @@ final class FilesLockMirrorTest extends TestCase {
 	}
 
 	private function mirror(): FilesLockMirror {
-		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger);
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs());
 	}
 
 	/** Like files_lock: each file has one lock of this app's, and unlocking a file without one throws. */
@@ -86,18 +89,32 @@ final class FilesLockMirrorTest extends TestCase {
 		$this->assertSame(3, $unlocks);
 	}
 
-	public function testReleaseGivesUpOnALockThatNeverGoesAndSaysSo(): void {
-		$this->lockManager->expects($this->exactly(5))->method('unlock');
-		$this->logger->expects($this->once())->method('warning');
+	public function testReleaseRemovesFiveLocksOfThisApps(): void {
+		$unlocks = 0;
+		$this->lockManager->method('unlock')->willReturnCallback(function () use (&$unlocks): void {
+			if (++$unlocks > 5) {
+				throw new PreConditionNotMetException('No lock found');
+			}
+		});
+
+		$this->assertTrue($this->mirror()->release(10));
+	}
+
+	/** Its caller says so: the job once the lock has been stuck a day, so a stuck lock doesn't log every run. */
+	public function testReleaseGivesUpOnALockThatNeverGoesWithoutLoggingIt(): void {
+		$this->lockManager->expects($this->exactly(6))->method('unlock');
+		$this->logger->expects($this->never())->method('warning');
 
 		$this->assertFalse($this->mirror()->release(10));
 	}
 
-	public function testAFileWithoutALockOfThisAppsInFilesIsNotLookedUp(): void {
+	/** files_lock's lock service caches a miss for the life of the process, which a job worker outlives. */
+	public function testAReleaseUnlocksEvenWhenFilesReportsNoLock(): void {
 		$this->noLockOn[] = 10;
-		$this->rootFolder->expects($this->never())->method('getFirstNodeById');
+		$this->recordUnlocks();
 
 		$this->assertTrue($this->mirror()->release(10));
+		$this->assertSame([10], $this->unlocked);
 	}
 
 	public function testReleaseAllReleasesEveryLockedFilePageByPage(): void {
@@ -128,11 +145,28 @@ final class FilesLockMirrorTest extends TestCase {
 	public function testOneFileFailingDoesNotStopTheRest(): void {
 		$this->recordUnlocks(failingFileId: 20);
 		$this->locks->method('lockedFileIds')->willReturn([1 => 10, 2 => 20, 3 => 30]);
-		$this->logger->expects($this->once())->method('warning');
+		// The error, with its cause, and then the files left locked.
+		$this->logger->expects($this->exactly(2))->method('warning');
 
 		$this->mirror()->releaseAll();
 
 		$this->assertSame([10, 30], $this->unlocked);
+	}
+
+	public function testReleaseAllNamesTheFilesItCouldNotReleaseOnce(): void {
+		$this->lockManager->method('unlock')->willReturnCallback(function (LockContext $context): void {
+			if ($context->getNode()->getId() === 10 && in_array(10, $this->unlocked, true)) {
+				throw new PreConditionNotMetException('No lock found');
+			}
+			$this->unlocked[] = $context->getNode()->getId();
+		});
+		$this->locks->method('lockedFileIds')->willReturn([1 => 10, 2 => 20, 3 => 30]);
+		$this->logger->expects($this->once())->method('warning')->with(
+			$this->stringContains('occ files:lock --unlock'),
+			$this->callback(static fn (array $context): bool => $context['count'] === 2 && $context['fileIds'] === '20, 30'),
+		);
+
+		$this->mirror()->releaseAll();
 	}
 
 	public function testAFileWithoutALockOfThisAppsIsNotAnError(): void {
@@ -155,11 +189,11 @@ final class FilesLockMirrorTest extends TestCase {
 		$lockManager->method('isLockProviderAvailable')->willReturn(false);
 		$this->locks->expects($this->never())->method('lockedFileIds');
 		$this->rootFolder->expects($this->never())->method('getFirstNodeById');
-		$mirror = new FilesLockMirror($lockManager, $this->rootFolder, $this->locks, $this->logger);
+		$mirror = new FilesLockMirror($lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs());
 
 		$mirror->releaseAll();
 		$this->assertTrue($mirror->release(10));
-		$this->assertTrue($mirror->hold($this->createMock(File::class), 'alice'));
+		$this->assertTrue($mirror->hold($this->createMock(File::class)));
 	}
 
 	/** @return array<string, array{int, string, ?string, bool}> */
@@ -191,7 +225,7 @@ final class FilesLockMirrorTest extends TestCase {
 		$this->lockManager->expects($this->once())->method('lock');
 		$this->lockManager->expects($this->never())->method('unlock');
 
-		$this->assertTrue($this->mirror()->hold($this->file(10), 'alice'));
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
 	}
 
 	public function testAHoldLetsGoAgainWhenAnUnlockEndedTheSessionMeanwhile(): void {
@@ -200,8 +234,38 @@ final class FilesLockMirrorTest extends TestCase {
 		$this->locks->method('findByFileId')->willReturn($ended);
 		$this->recordUnlocks();
 
-		$this->assertTrue($this->mirror()->hold($this->file(10), 'alice'));
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
 		$this->assertSame([10], $this->unlocked);
+	}
+
+	public function testAHoldThatCanNotLetGoSaysSo(): void {
+		$ended = new WopiLock();
+		$ended->setExpiry(time() - 1);
+		$this->locks->method('findByFileId')->willReturn($ended);
+		$this->lockManager->expects($this->exactly(6))->method('unlock');
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('still there'));
+
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
+	}
+
+	public function testAHoldThatCanNotTakeTheLockBackSaysSo(): void {
+		$live = new WopiLock();
+		$live->setExpiry(time() + 600);
+		$this->locks->method('findByFileId')->willReturnOnConsecutiveCalls(null, $live);
+		$this->recordUnlocks();
+		$calls = 0;
+		$this->lockManager->method('lock')->willReturnCallback(function () use (&$calls): ILock {
+			if (++$calls === 2) {
+				$bobs = $this->createMock(ILock::class);
+				$bobs->method('getType')->willReturn(ILock::TYPE_USER);
+				$bobs->method('getOwner')->willReturn('bob');
+				throw new OwnerLockedException($bobs);
+			}
+			return $this->createMock(ILock::class);
+		});
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('take back'));
+
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
 	}
 
 	private function file(int $id): File {
@@ -210,11 +274,37 @@ final class FilesLockMirrorTest extends TestCase {
 		return $file;
 	}
 
+	/** The session that ended had a Files lock other office sessions share: a session that began meanwhile keeps it. */
+	public function testAHoldThatLetsGoTakesTheLockBackForASessionThatBeganMeanwhile(): void {
+		$live = new WopiLock();
+		$live->setExpiry(time() + 600);
+		$this->locks->method('findByFileId')->willReturnOnConsecutiveCalls(null, $live);
+		$this->recordUnlocks();
+		$this->lockManager->expects($this->exactly(2))->method('lock');
+
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
+		$this->assertSame([10], $this->unlocked);
+	}
+
+	/** The session's user: the one the request acts as, which files_lock checks saves against. */
+	private function actingAs(): IUserSession {
+		$session = $this->createMock(IUserSession::class);
+		$session->method('getUser')->willReturnCallback(function (): ?IUser {
+			if ($this->actingUid === null) {
+				return null;
+			}
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($this->actingUid);
+			return $user;
+		});
+		return $session;
+	}
+
 	public function testAnErrorInFilesIsLoggedAndTheLockGranted(): void {
 		$this->lockManager->method('lock')->willThrowException(new \Error('Call to a member function getUID() on null'));
 		$this->logger->expects($this->once())->method('warning');
 
-		$this->assertTrue($this->mirror()->hold($this->createMock(File::class), 'alice'));
+		$this->assertTrue($this->mirror()->hold($this->createMock(File::class)));
 	}
 
 	public function testHoldingAFileTheEditorHasLockedThemselvesSucceedsWithoutALockOfItsOwn(): void {
@@ -223,7 +313,10 @@ final class FilesLockMirrorTest extends TestCase {
 		$own->method('getOwner')->willReturn('alice');
 		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($own));
 
-		$this->assertTrue($this->mirror()->hold($this->createMock(File::class), 'alice'));
-		$this->assertFalse($this->mirror()->hold($this->createMock(File::class), 'bob'));
+		$this->assertTrue($this->mirror()->hold($this->createMock(File::class)));
+		$this->actingUid = 'bob';
+		$this->assertFalse($this->mirror()->hold($this->createMock(File::class)));
+		$this->actingUid = null;
+		$this->assertFalse($this->mirror()->hold($this->createMock(File::class)), 'a request acting as no one is held to the lock too');
 	}
 }

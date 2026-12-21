@@ -20,6 +20,7 @@ use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\IAppConfig;
+use OCP\IUserSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -43,10 +44,12 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 	/** @var list<string> */
 	private array $events = [];
 	private bool $queryFailsOnce = false;
+	private LoggerInterface&MockObject $mirrorLogger;
 
 	protected function setUp(): void {
 		$this->now = time();
 		$this->logger = $this->createMock(LoggerInterface::class);
+		$this->mirrorLogger = $this->createMock(LoggerInterface::class);
 		$this->lockManager = $this->createMock(ILockManager::class);
 		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
 		$this->modelFilesLocks($this->lockManager, function (LockContext $context): void {
@@ -104,7 +107,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 			$file->method('getId')->willReturn($id);
 			return $file;
 		});
-		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->createMock(LoggerInterface::class));
+		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->mirrorLogger, $this->createMock(IUserSession::class));
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 		$appConfig = $this->createMock(IAppConfig::class);
@@ -154,6 +157,30 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 
 		$this->assertSame(['failed 70', 'unlock 80', 'delete 8', 'failed 70'], $this->events);
 		$this->assertArrayHasKey(7, $this->rows);
+	}
+
+	public function testRemovesARowWhoseFileHasNoFilesLock(): void {
+		$this->rows = [7 => [70, $this->now - 10]];
+		$this->filesUnlocked = [70];
+
+		$this->runJob();
+
+		$this->assertSame(['delete 7'], $this->events);
+	}
+
+	/** Not a warning every five minutes: the job says so once the lock has been stuck a day. */
+	public function testKeepsARowWhoseFilesLockWontGoWithoutLoggingIt(): void {
+		$this->rows = [7 => [70, $this->now - 10]];
+		$this->filesLocksThatStay = [70];
+		$this->logger->expects($this->never())->method('error');
+		$this->mirrorLogger->expects($this->never())->method('warning');
+
+		$this->runJob();
+		$this->now += 300;
+		$this->runJob();
+
+		$this->assertArrayHasKey(7, $this->rows);
+		$this->assertCount(12, $this->events, 'six unlocks a run');
 	}
 
 	public function testAStuckLockIsLoggedOnceThenRetriedQuietlyOnceADayUntilItGoes(): void {
@@ -239,7 +266,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 	}
 
 	public function testRunsEveryFiveMinutes(): void {
-		$job = new ReleaseExpiredLocksJob($this->createMock(ITimeFactory::class), $this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger), $this->createMock(IAppConfig::class), $this->logger);
+		$job = new ReleaseExpiredLocksJob($this->createMock(ITimeFactory::class), $this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger, $this->createMock(IUserSession::class)), $this->createMock(IAppConfig::class), $this->logger);
 
 		$this->assertSame(300, $job->getInterval());
 	}

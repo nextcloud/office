@@ -24,6 +24,7 @@ use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
+use OCP\IUserSession;
 use OCP\PreConditionNotMetException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -55,7 +56,7 @@ final class NodeDeletedListenerTest extends TestCase {
 		});
 		$this->lockManager = $this->createMock(ILockManager::class);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
-		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger), $this->logger);
+		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class)), $this->logger);
 	}
 
 	private function node(int $id, string $type = FileInfo::TYPE_FILE): Node&MockObject {
@@ -192,7 +193,7 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		// An \Error, not an \Exception: the delete has happened and nothing may fail it now.
 		$this->wopiMapper->method('deleteByFileIds')->willThrowException(new \TypeError('bad row'));
-		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger), $this->logger);
+		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class)), $this->logger);
 		$this->logger->expects($this->once())->method('error')
 			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['rows'] === 'tokens' && $context['fileId'] === 42 && $context['exception'] instanceof \TypeError));
 

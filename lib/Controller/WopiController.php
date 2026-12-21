@@ -121,7 +121,7 @@ class WopiController extends Controller {
 		try {
 			$locks = $this->lockManager->getLocks($wopi->getFileid());
 			foreach ($locks as $lock) {
-				if (FilesLockMirror::stopsSaves($lock, $wopi->getEditorUid())) {
+				if ($this->filesLock->stopsSavesNow($lock)) {
 					$canWrite = false;
 					break;
 				}
@@ -588,7 +588,7 @@ class WopiController extends Controller {
 		if ($holder !== null) {
 			return $this->lockConflict($holder, 'File is locked by another client');
 		}
-		if (!$this->filesLock->hold($file, $this->context()->token->getEditorUid())) {
+		if (!$this->filesLock->hold($file)) {
 			$this->wopiLockMapper->unlock($fileId, $lockId);
 			return $this->lockConflict('', 'File is locked in Files by another user or app');
 		}
@@ -637,7 +637,7 @@ class WopiController extends Controller {
 	 * editor learns of it.
 	 */
 	private function holdInFiles(File $file): void {
-		if (!$this->filesLock->hold($file, $this->context()->token->getEditorUid())) {
+		if (!$this->filesLock->hold($file)) {
 			$this->logger->warning('File {fileId} is locked in Files by another user or app while an editing session holds its WOPI lock', ['fileId' => $file->getId()]);
 		}
 	}

@@ -57,6 +57,10 @@ use Psr\Log\LoggerInterface;
  * Each right-shaped CheckFileInfo key follows its own right, and nothing else.
  */
 final class WopiCheckFileInfoTest extends TestCase {
+	/** @var list<ILock> the file's locks in Files */
+	private array $filesLocks = [];
+	private ?string $actingUid = 'alice';
+
 	private const KEYS = [
 		'UserCanWrite', 'EnableOwnerTermination', 'SupportsRename', 'UserCanRename',
 		'HideExportOption', 'DisableExport', 'DisablePrint', 'HidePrintOption', 'DisableCopy', 'CopyPasteRestrictions',
@@ -97,6 +101,41 @@ final class WopiCheckFileInfoTest extends TestCase {
 			$actual[$key] = $data[$key] ?? null;
 		}
 		$this->assertSame(array_merge(self::EVERYTHING, $changed), $actual);
+	}
+
+	public function testTheEditorsOwnFilesLockLeavesWrite(): void {
+		$this->filesLocks = [$this->filesLock(ILock::TYPE_USER, 'alice')];
+
+		$this->assertTrue($this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken())['UserCanWrite']);
+	}
+
+	/** Saves are checked against the user the request acts as; with per-user encryption keys there is none. */
+	public function testTheEditorsOwnFilesLockTakesWriteAwayWhenTheRequestDoesNotActAsThem(): void {
+		$this->filesLocks = [$this->filesLock(ILock::TYPE_USER, 'alice')];
+		$this->actingUid = null;
+
+		$this->assertFalse($this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken())['UserCanWrite']);
+	}
+
+	private function filesLock(int $type, string $owner): ILock {
+		$lock = $this->createMock(ILock::class);
+		$lock->method('getType')->willReturn($type);
+		$lock->method('getOwner')->willReturn($owner);
+		return $lock;
+	}
+
+	/** The session's user: the one the request acts as, which files_lock checks saves against. */
+	private function actingAs(): IUserSession {
+		$session = $this->createMock(IUserSession::class);
+		$session->method('getUser')->willReturnCallback(function (): ?IUser {
+			if ($this->actingUid === null) {
+				return null;
+			}
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($this->actingUid);
+			return $user;
+		});
+		return $session;
 	}
 
 	public function testAShareSessionNeverOffersOwnerTermination(): void {
@@ -229,11 +268,9 @@ final class WopiCheckFileInfoTest extends TestCase {
 
 	#[DataProvider('filesLocks')]
 	public function testAFilesLockHeldElsewhereTakesWriteAway(int $type, string $owner, bool $canWrite): void {
-		$lock = $this->createMock(ILock::class);
-		$lock->method('getType')->willReturn($type);
-		$lock->method('getOwner')->willReturn($owner);
+		$this->filesLocks = [$this->filesLock($type, $owner)];
 
-		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken(), locks: [$lock]);
+		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken());
 
 		$this->assertSame($canWrite, $data['UserCanWrite']);
 	}
@@ -276,10 +313,9 @@ final class WopiCheckFileInfoTest extends TestCase {
 	}
 
 	/**
-	 * @param list<ILock> $locks the Files locks on the file
 	 * @return array<string, mixed>
 	 */
-	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx', ?LoggerInterface $logger = null, ?LogThrottle $logThrottle = null, array $locks = []): array {
+	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx', ?LoggerInterface $logger = null, ?LogThrottle $logThrottle = null): array {
 		$file = $this->createMock(File::class);
 		$file->method('getId')->willReturn(82);
 		$file->method('getName')->willReturn($name);
@@ -291,7 +327,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$editor = $this->createMock(IUser::class);
 		$editor->method('getDisplayName')->willReturn('Alice');
 		$lockManager = $this->createMock(ILockManager::class);
-		$lockManager->method('getLocks')->willReturn($locks);
+		$lockManager->method('getLocks')->willReturnCallback(fn (): array => $this->filesLocks);
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
 		$urlGenerator->method('getWebroot')->willReturn('');
@@ -304,7 +340,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$rootFolder->method('getUserFolder')->willReturn($userFolder);
 		$location = new WopiFileLocation($urlGenerator, $rootFolder);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->createMock(LoggerInterface::class)));
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->createMock(LoggerInterface::class), $this->actingAs()));
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();

@@ -80,6 +80,12 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class WopiControllerLockTest extends TestCase {
+	private IUserSession&MockObject $userSession;
+	/** Who the request acts as: files_lock checks saves against them. */
+	private ?IUser $actingUser = null;
+	/** Encryption with per-user keys: the request then acts as no one. */
+	private bool $perUserKeys = false;
+
 	use FilesLockTable;
 
 	private IRootFolder&MockObject $rootFolder;
@@ -184,11 +190,17 @@ final class WopiControllerLockTest extends TestCase {
 			$user->method('isEnabled')->willReturn(!in_array($uid, $this->disabledUids, true));
 			return $user;
 		});
-		$userSession = $this->createMock(IUserSession::class);
-		$userSession->method('setVolatileActiveUser')->willReturnCallback(function (?IUser $user): void {
+		$this->userSession = $this->createMock(IUserSession::class);
+		$this->userSession->method('setVolatileActiveUser')->willReturnCallback(function (?IUser $user): void {
 			$this->scopeEvents[] = 'actAs:' . ($user?->getUID() ?? 'none');
+			$this->actingUser = $user;
 		});
-		$this->userScope = new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class)));
+		$this->userSession->method('getUser')->willReturnCallback(fn (): ?IUser => $this->actingUser);
+		$encryption = $this->createMock(IEncryptionManager::class);
+		$encryption->method('isEnabled')->willReturnCallback(fn (): bool => $this->perUserKeys);
+		$encryptionConfig = $this->createMock(IAppConfig::class);
+		$encryptionConfig->method('getValueBool')->willReturnCallback(fn (string $app, string $key, bool $default = false): bool => $app === 'encryption' && $key === 'useMasterKey' ? !$this->perUserKeys : $default);
+		$this->userScope = new WopiUserScope($this->userSession, new EncryptionMode($encryption, $encryptionConfig));
 
 		// Behaves like the server's validator for what these tests touch: '/' and '\\' are always
 		// forbidden, as are control characters, plus whatever the admin forbade.
@@ -1420,6 +1432,21 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 	}
 
+	/** files_lock checks a save against the user the request acts as; with per-user keys there is none. */
+	public function testWithPerUserKeysTheEditorsOwnFilesLockRefusesTheLock(): void {
+		$this->perUserKeys = true;
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('refresh')->willReturn('');
+		$this->wopiLockMapper->method('lock')->willReturn(null);
+		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($this->userLock('admin')));
+		$this->wopiLockMapper->expects($this->once())->method('unlock')->with(82, 'lock-1');
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+	}
+
 	public function testALockFilesCannotTakeIsGrantedAndLogged(): void {
 		$this->withFilesLock();
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
@@ -1532,6 +1559,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->withFilesLock();
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->method('expire')->willReturn(null);
+		$this->modelFilesLocks($this->lockManager);
 		$this->wopiLockMapper->expects($this->once())->method('deleteExpiredByFileId')->with(82);
 
 		$this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
@@ -1542,7 +1570,8 @@ final class WopiControllerLockTest extends TestCase {
 		$this->withFilesLock();
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->method('expire')->willReturn(null);
-		$this->wopiLockMapper->method('deleteExpiredByFileId')->willThrowException(new \RuntimeException('database gone'));
+		$this->modelFilesLocks($this->lockManager);
+		$this->wopiLockMapper->expects($this->once())->method('deleteExpiredByFileId')->willThrowException(new \RuntimeException('database gone'));
 		$this->logger->expects($this->once())->method('warning');
 
 		$response = $this->controller(['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
@@ -1967,7 +1996,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
 	private function filesLock(): FilesLockMirror {
-		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger);
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->userSession);
 	}
 
 	/** files_lock is enabled, and the token's file is the one it finds by id. */
