@@ -54,6 +54,7 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 		if ($editorUrl === '') {
 			return SetupResult::info($this->l10n->t('No editor server is set up.'));
 		}
+		$shownUrl = UrlForDisplay::withoutCredentials($editorUrl);
 
 		$state = $this->fetchLog->forEditor($editorUrl);
 		$stored = $this->discovery->isAvailable();
@@ -71,7 +72,7 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 				? $this->l10n->t('Office keeps using the copy read at %s.', [$this->time($state->succeededAt)])
 				: $this->l10n->t('Documents can\'t be opened until it is read.');
 			return SetupResult::error(
-				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s.', [$editorUrl . '/hosting/discovery', $this->time($failedAt), $why])
+				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s.', [$shownUrl . '/hosting/discovery', $this->time($failedAt), $why])
 				. ' ' . $fallback
 				. ' ' . $this->l10n->t('The Nextcloud log has the details.')
 				. ' ' . $this->l10n->t('Run "occ office:check" to try again now.'),
@@ -81,15 +82,15 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 		$succeededAt = $state?->succeededAt;
 		if ($succeededAt === null) {
 			return $stored
-				? SetupResult::info($this->l10n->t('Discovery from %s is stored, but when it was last read is not recorded yet. The background job records it within 15 minutes; "occ office:check" reads it now.', [$editorUrl]))
-				: SetupResult::error($this->l10n->t('Discovery has not been read from %s yet. Run "occ office:check" or save the Office admin settings.', [$editorUrl]));
+				? SetupResult::info($this->l10n->t('Discovery from %s is stored, but when it was last read is not recorded yet. The background job records it within 15 minutes; "occ office:check" reads it now.', [$shownUrl]))
+				: SetupResult::error($this->l10n->t('Discovery has not been read from %s yet. Run "occ office:check" or save the Office admin settings.', [$shownUrl]));
 		}
 
 		if ($succeededAt < $this->timeFactory->getTime() - self::STALE_AFTER) {
-			return SetupResult::warning($this->l10n->t('Discovery was last read from %1$s at %2$s. It is read every 15 minutes in the background; check that background jobs run.', [$editorUrl, $this->time($succeededAt)]));
+			return SetupResult::warning($this->l10n->t('Discovery was last read from %1$s at %2$s. It is read every 15 minutes in the background; check that background jobs run.', [$shownUrl, $this->time($succeededAt)]));
 		}
 
-		return SetupResult::success($this->l10n->t('Discovery read from %1$s at %2$s.', [$editorUrl, $this->time($succeededAt)]));
+		return SetupResult::success($this->l10n->t('Discovery read from %1$s at %2$s.', [$shownUrl, $this->time($succeededAt)]));
 	}
 
 	private function time(int $timestamp): string {

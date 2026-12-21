@@ -79,6 +79,16 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertStringContainsString('is not an http or https URL without a user name or password', (string)$result->getDescription());
 	}
 
+	public function testDoesNotRepeatTheCredentialsOfTheCallbackUrl(): void {
+		$this->appConfigValues['callback_url'] = 'https://admin:s3cret@nc.example.com/path';
+
+		$description = (string)$this->check->run()->getDescription();
+
+		$this->assertStringNotContainsString('s3cret', $description);
+		$this->assertStringNotContainsString('admin:', $description);
+		$this->assertStringContainsString('"https://nc.example.com/path"', $description);
+	}
+
 	public function testWarnsWhenTheCallbackHostIsNotATrustedDomain(): void {
 		$this->appConfigValues['callback_url'] = 'http://nextcloud-internal:8080';
 

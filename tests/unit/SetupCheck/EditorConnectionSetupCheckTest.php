@@ -77,6 +77,18 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		);
 	}
 
+	public function testDoesNotRepeatCredentialsInTheEditorUrl(): void {
+		// occ config:app:set skips the admin settings' refusal of them.
+		$this->appConfigValues['wopi_url'] = 'http://admin:s3cret@eo';
+		$this->storedDiscovery(false);
+		$this->fetchLog->recordFailure('http://admin:s3cret@eo', DiscoveryFetchProblem::Unreachable, new \Exception('refused'));
+
+		$description = (string)$this->check->run()->getDescription();
+
+		$this->assertStringNotContainsString('s3cret', $description);
+		$this->assertStringContainsString('from http://eo/hosting/discovery at', $description);
+	}
+
 	public function testFailsWhenTheAnswerWasNotDiscovery(): void {
 		$this->storedDiscovery(false);
 		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery, new \UnexpectedValueException('The answer is not a WOPI discovery document but <html>'));

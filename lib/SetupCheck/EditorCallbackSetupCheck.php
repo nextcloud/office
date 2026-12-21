@@ -50,13 +50,13 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		$callbackUrl = trim($this->appConfig->getValueString(Application::APP_ID, 'callback_url', ''));
 		// occ config:app:set bypasses the admin settings' own check of this value.
 		if ($callbackUrl !== '' && !self::isPlainHttpUrl($callbackUrl)) {
-			return SetupResult::error($this->l10n->t('The callback URL "%s" is not an http or https URL without a user name or password. The editor server calls Nextcloud at this URL, so no document can be opened or saved. Correct it in the Office admin settings.', [$callbackUrl]));
+			return SetupResult::error($this->l10n->t('The callback URL "%s" is not an http or https URL without a user name or password. The editor server calls Nextcloud at this URL, so no document can be opened or saved. Correct it in the Office admin settings.', [UrlForDisplay::withoutCredentials($callbackUrl)]));
 		}
 
 		$warnings = [];
 		// Nextcloud answers a request for any other host with an error page before office sees it.
 		if ($callbackUrl !== '' && !$this->trustedDomainHelper->isTrustedUrl($callbackUrl)) {
-			$warnings[] = $this->l10n->t('The host of the callback URL %s is not one of Nextcloud\'s trusted domains, so Nextcloud refuses the editor server\'s calls, unless a proxy in front of Nextcloud changes the host. Add it to "trusted_domains" in config.php.', [$callbackUrl]);
+			$warnings[] = $this->l10n->t('The host of the callback URL %s is not one of Nextcloud\'s trusted domains, so Nextcloud refuses the editor server\'s calls, unless a proxy in front of Nextcloud changes the host. Add it to "trusted_domains" in config.php.', [UrlForDisplay::withoutCredentials($callbackUrl)]);
 		}
 		$invalid = $this->invalidAllowlistEntries();
 		if ($invalid !== []) {
@@ -67,7 +67,7 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		}
 
 		return SetupResult::success($this->l10n->t('Nothing in Nextcloud\'s configuration blocks the editor server\'s calls. Whether the editor server reaches %s, and whether its address is in the WOPI allowlist, is not tested from here; refused saves are reported under "Saves from the Office editor server".', [
-			$callbackUrl !== '' ? $callbackUrl : $this->l10n->t('the address users open Nextcloud at'),
+			$callbackUrl !== '' ? UrlForDisplay::withoutCredentials($callbackUrl) : $this->l10n->t('the address users open Nextcloud at'),
 		]));
 	}
 
