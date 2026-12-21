@@ -14,6 +14,7 @@ use OCA\Office\Controller\WopiController;
 use OCA\Office\Exception\WopiCallerNotAllowedException;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiAllowlist;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Http;
 use OCP\IAppConfig;
@@ -42,7 +43,7 @@ final class WopiAllowlistMiddlewareTest extends TestCase {
 		$appConfig->method('getValueString')->willReturnCallback(fn (string $app, string $key): string => $key === 'wopi_allowlist' ? $this->allowlist : '');
 
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->middleware = new WopiAllowlistMiddleware($request, $appConfig, $this->ipFactory(), $this->logger, new LogThrottle($this->throttleCache()));
+		$this->middleware = new WopiAllowlistMiddleware($request, $appConfig, $ipFactory = $this->ipFactory(), new WopiAllowlist($ipFactory), $this->logger, new LogThrottle($this->throttleCache()));
 	}
 
 	/**
