@@ -50,11 +50,22 @@ final class DiscoveryFetchLogTest extends TestCase {
 	}
 
 	public function testAFailureInTheSameSecondAsASuccessCountsAsFailing(): void {
-		// Two nodes, one reaching the editor and one not: the overview says so rather than hide it.
+		// The latest write wins: here the failure, so a tie with the success can't hide it.
 		$this->log->recordSuccess('http://eo');
 		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable);
 
 		$this->assertTrue($this->log->forEditor('http://eo')?->isFailing());
+	}
+
+	/** A rerun of occ office:setup right after a refused discovery must not still fail. */
+	public function testASuccessInTheSameSecondAsAFailureEndsIt(): void {
+		$this->log->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped);
+		$this->log->recordSuccess('http://eo');
+
+		$state = $this->log->forEditor('http://eo');
+		$this->assertFalse($state?->isFailing());
+		$this->assertNull($state->failedAt);
+		$this->assertNull($state->problem);
 	}
 
 	public function testAnotherEditorsRecordReadsAsNone(): void {

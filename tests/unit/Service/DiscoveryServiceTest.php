@@ -881,7 +881,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$state = $this->fetchState();
 		$this->assertFalse($state?->isFailing());
-		$this->assertSame($this->now - 900, $state->failedAt, 'the failure is kept for the record');
+		$this->assertNull($state->failedAt, 'the Nextcloud log keeps the failure');
 	}
 
 	public function testRefreshCompletesARunThatStoppedBetweenItsWrites(): void {

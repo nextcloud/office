@@ -30,7 +30,8 @@ final class DiscoveryFetchLog {
 	}
 
 	public function recordSuccess(string $editorUrl): void {
-		$this->write($editorUrl, fn (array $record): array => ['succeeded_at' => $this->timeFactory->getTime()] + $record);
+		// Ends the failure rather than outdate it: within the same second, a timestamp couldn't.
+		$this->write($editorUrl, fn (array $record): array => ['succeeded_at' => $this->timeFactory->getTime()] + array_diff_key($record, array_flip(['failed_at', 'problem', 'detail'])));
 	}
 
 	/**
