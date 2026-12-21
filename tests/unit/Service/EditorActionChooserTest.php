@@ -46,6 +46,9 @@ final class EditorActionChooserTest extends TestCase {
 			'can write, Nextcloud Android app' => [true, self::NEXTCLOUD_ANDROID, self::EURO_OFFICE, 'mobileEdit'],
 			'read only, Nextcloud iOS app' => [false, self::NEXTCLOUD_IOS, self::EURO_OFFICE, 'mobileView'],
 			'no user agent' => [true, '', self::EURO_OFFICE, 'edit'],
+			'read only, iPhone, no mobile view' => [false, self::IPHONE, ['edit', 'view', 'mobileEdit'], 'view'],
+			'can write, Android phone, no mobile edit' => [true, self::ANDROID_PHONE, ['edit', 'view', 'mobileView'], 'edit'],
+			'read only, iPhone, edit only' => [false, self::IPHONE, ['edit'], 'edit'],
 			'nothing offered' => [true, self::DESKTOP, [], null],
 		];
 	}
