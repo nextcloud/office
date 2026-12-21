@@ -35,6 +35,8 @@ use Psr\Log\LoggerInterface;
 final class FilesLockMirror {
 	/** More locks of this app's than concurrent holds can leave on one file; one more unlock that succeeds means something keeps adding them. */
 	private const MAX_UNLOCKS = 5;
+	/** Sessions beginning and ending on one file faster than a hold can follow them: give up and say so. */
+	private const MAX_TAKE_BACKS = 3;
 
 	private const int BATCH_SIZE = 500;
 	/** Files named in a log line, which says how many there are in all. */
@@ -80,6 +82,14 @@ final class FilesLockMirror {
 	 * @return bool false when a Files lock on the file stops the editor's saves
 	 */
 	public function hold(File $file): bool {
+		return $this->holdAt($file, 0);
+	}
+
+	/**
+	 * @param int $depth how many take-backs this hold is into: each is a hold of its own, checked
+	 *                   the same way, and there are at most MAX_TAKE_BACKS
+	 */
+	private function holdAt(File $file, int $depth): bool {
 		if (!$this->lockManager->isLockProviderAvailable()) {
 			return true;
 		}
@@ -104,9 +114,12 @@ final class FilesLockMirror {
 					$this->logger->warning('The Files lock on file {fileId} is still there after {count} unlocks', ['fileId' => $file->getId(), 'count' => self::MAX_UNLOCKS + 1]);
 				}
 				// All office sessions on a file share the one Files lock: a session that began
-				// meanwhile had its LOCK extend the lock just removed. Take it back for that session.
-				if ($this->hasLiveLock($file->getId())) {
-					$this->takeBack($file);
+				// meanwhile had its LOCK extend the lock just removed. Take it back for that session,
+				// as a hold of its own, so that an UNLOCK ending that session too is seen as well.
+				if ($this->hasLiveLock($file->getId()) && ($depth >= self::MAX_TAKE_BACKS || !$this->holdAt($file, $depth + 1))) {
+					// Someone else locked the file in between, or sessions keep beginning and ending:
+					// the session goes on without this app's lock.
+					$this->logger->warning('Could not take back the Files lock on file {fileId} for a session that began meanwhile', ['fileId' => $file->getId()]);
 				}
 			}
 		} catch (\Throwable $e) {
@@ -190,15 +203,6 @@ final class FilesLockMirror {
 			}
 		}
 		return false;
-	}
-
-	private function takeBack(File $file): void {
-		try {
-			$this->lockManager->lock(new LockContext($file, ILock::TYPE_APP, Application::APP_ID));
-		} catch (\Throwable $e) {
-			// Someone else locked the file in between: the session goes on without this app's lock.
-			$this->logger->warning('Could not take back the Files lock on file {fileId} for a session that began meanwhile', ['fileId' => $file->getId(), 'exception' => $e]);
-		}
 	}
 
 	private function releaseFile(int $fileId, bool $keepForLiveLock, bool $logErrors = true): bool {
