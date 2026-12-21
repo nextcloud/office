@@ -11,13 +11,18 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Exception\RelativeTargetExistsException;
+use OCA\Office\Exception\RelativeTargetNotAllowedException;
 use OCA\Office\Exception\WopiRequestRefused;
+use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiFileName;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -31,12 +36,12 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\Files\File;
 use OCP\Files\IFilenameValidator;
-use OCP\Files\InvalidPathException;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
 use OCP\ITempManager;
@@ -64,6 +69,7 @@ class WopiController extends Controller {
 		private ITempManager $tempManager,
 		private LogThrottle $logThrottle,
 		private WopiFileLocation $fileLocation,
+		private RelativeFileCreator $relativeFiles,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -86,7 +92,7 @@ class WopiController extends Controller {
 	#[NoCSRFRequired]
 	#[PublicPage]
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
-	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export])]
+	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export, WopiRight::WriteRelative])]
 	public function checkFileInfo(): JSONResponse {
 		// Every right-shaped key comes from the rights the endpoints check. Another user's Files lock
 		// is the one thing on top: it takes UserCanWrite away, as before.
@@ -127,8 +133,8 @@ class WopiController extends Controller {
 			'UserFriendlyName' => $displayName,
 			'IsAnonymousUser' => $isAnonymous,
 			'UserCanWrite' => $canWrite,
-			// PutRelativeFile (Save As) deferred to Phase 6.
-			'UserCanNotWriteRelative' => true,
+			// Euro-Office offers Save As when this is false; it doesn't check it before sending PutRelativeFile.
+			'UserCanNotWriteRelative' => !$rights->has(WopiRight::WriteRelative),
 			'PostMessageOrigin' => $this->postMessageOrigin($wopi),
 			'LastModifiedTime' => $this->toISO8601($file->getMTime()),
 			'SupportsUpdate' => true,
@@ -250,62 +256,13 @@ class WopiController extends Controller {
 			return $refusal;
 		}
 
-		$content = $this->openRequestBody();
-		if ($content === false) {
-			// putContent(false) would store an empty file in place of the document.
-			$this->logger->error('Could not read the PutFile request body for file {fileId}', ['fileId' => $fileId]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
-
-		$spoolPath = null;
 		try {
-			try {
-				$freespace = $file->getStorage()->free_space($file->getInternalPath());
-				$header = $this->request->getHeader('Content-Length');
-				// Digits only: cast to an integer, 'abc' would read as a declared empty save.
-				if ($header !== '' && !ctype_digit($header)) {
-					return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
-				}
-				$declared = $header === '' ? null : (int)$header;
-				// free_space() answers a negative number when the space is unknown or unlimited, false on error.
-				// A float beyond the largest integer would cast to garbage: treat it as unlimited.
-				$room = $freespace !== false && $freespace >= 0 && $freespace < PHP_INT_MAX ? (int)$freespace : null;
-				if ($declared !== null && $room !== null && $declared > $room) {
-					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
-				}
-
-				// The body is copied to a temporary file and written only once it is complete, as DAV
-				// does with its part files: a body cut short or too large never reaches the document.
-				// The copy costs one temporary file the size of the body on every save.
-				$spoolPath = $this->tempManager->getTemporaryFile();
-				[$body, $received] = $this->spool($content, $spoolPath, $declared ?? $room);
-			} finally {
-				fclose($content);
+			$spooled = $this->receiveBody('PutFile', $fileId, $file->getStorage()->free_space($file->getInternalPath()));
+			if ($spooled instanceof JSONResponse) {
+				return $spooled;
 			}
 
 			try {
-				// A body cut short (the editor gave up, the connection dropped) would replace the
-				// document with a broken one.
-				if ($declared !== null && $received !== $declared) {
-					$this->logger->warning('PutFile body for file {fileId} has {received} bytes, not the {declared} it declared', [
-						'fileId' => $fileId, 'received' => $received, 'declared' => $declared,
-					]);
-					return new JSONResponse(['message' => 'Incomplete request body'], Http::STATUS_BAD_REQUEST);
-				}
-				if ($declared === null && $room !== null && $received > $room) {
-					return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
-				}
-				// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
-				// editor sent, so an empty body can't be told from a lost one, even for a document that is still
-				// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
-				if ($declared === null && $received === 0) {
-					// Behind a front end that drops the length, every save lands here: once per file in five minutes as a warning.
-					$this->logThrottle->allows('wopi-putfile-empty-without-length-' . $fileId, 300)
-						? $this->logger->warning('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId])
-						: $this->logger->debug('PutFile for file {fileId} arrived empty without a Content-Length; the document was kept', ['fileId' => $fileId]);
-					return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
-				}
-
 				// Everything that decides whether this save may land is checked again just before the
 				// write: another session can lock or change the file, or the right to write can go,
 				// while the body is copied. Where PHP streams the body to the script (one larger than
@@ -337,15 +294,12 @@ class WopiController extends Controller {
 					]);
 				}
 
+				$body = $spooled->stream;
 				$this->writeWithLock($file, static function () use ($file, $body): void {
 					$file->putContent($body);
 				});
 			} finally {
-				// putContent() may close the stream internally; guard to avoid a warning.
-				/** @psalm-suppress RedundantConditionGivenDocblockType psalm can't see putContent() closing it */
-				if (is_resource($body)) {
-					fclose($body);
-				}
+				$spooled->discard();
 			}
 		} catch (WopiRequestRefused $e) {
 			// The gate answers it, from its status table.
@@ -358,15 +312,86 @@ class WopiController extends Controller {
 		} catch (\Throwable $e) {
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		} finally {
-			if (is_string($spoolPath)) {
-				@unlink($spoolPath);
-			}
 		}
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
 		$response->addHeader('X-WOPI-ItemVersion', (string)$file->getMTime());
 		return $response;
+	}
+
+	/**
+	 * The request body, copied to a temporary file once it has arrived whole and fits $freeSpace, or the
+	 * answer refusing it. The caller discards the copy.
+	 *
+	 * @param string $operation the WOPI operation, for messages
+	 * @param int|float|false $freeSpace what free_space() answered for where the body will be written
+	 * @throws \RuntimeException if the temporary copy can't be made
+	 */
+	private function receiveBody(string $operation, int $fileId, int|float|false $freeSpace): SpooledBody|JSONResponse {
+		$content = $this->openRequestBody();
+		if ($content === false) {
+			// putContent(false) would store an empty file in place of the document.
+			$this->logger->error('Could not read the {operation} request body for file {fileId}', ['operation' => $operation, 'fileId' => $fileId]);
+			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+
+		$spoolPath = false;
+		try {
+			$header = $this->request->getHeader('Content-Length');
+			// Digits only: cast to an integer, 'abc' would read as a declared empty save.
+			if ($header !== '' && !ctype_digit($header)) {
+				return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
+			}
+			$declared = $header === '' ? null : (int)$header;
+			// free_space() answers a negative number when the space is unknown or unlimited, false on error.
+			// A float beyond the largest integer would cast to garbage: treat it as unlimited.
+			$room = $freeSpace !== false && $freeSpace >= 0 && $freeSpace < PHP_INT_MAX ? (int)$freeSpace : null;
+			if ($declared !== null && $room !== null && $declared > $room) {
+				return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+			}
+
+			// The body is copied to a temporary file and written only once it is complete, as DAV
+			// does with its part files: a body cut short or too large never reaches the document.
+			// The copy costs one temporary file the size of the body on every save.
+			$spoolPath = $this->tempManager->getTemporaryFile();
+			[$body, $received] = $this->spool($operation, $content, $spoolPath, $declared ?? $room);
+			\assert(is_string($spoolPath), 'spool() refuses a temporary file that could not be made');
+		} catch (\Throwable $e) {
+			if (is_string($spoolPath)) {
+				@unlink($spoolPath);
+			}
+			throw $e;
+		} finally {
+			fclose($content);
+		}
+		$spooled = new SpooledBody($body, $spoolPath);
+
+		// A body cut short (the editor gave up, the connection dropped) would replace the
+		// document with a broken one.
+		if ($declared !== null && $received !== $declared) {
+			$spooled->discard();
+			$this->logger->warning('{operation} body for file {fileId} has {received} bytes, not the {declared} it declared', [
+				'operation' => $operation, 'fileId' => $fileId, 'received' => $received, 'declared' => $declared,
+			]);
+			return new JSONResponse(['message' => 'Incomplete request body'], Http::STATUS_BAD_REQUEST);
+		}
+		if ($declared === null && $room !== null && $received > $room) {
+			$spooled->discard();
+			return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+		}
+		// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
+		// editor sent, so an empty body can't be told from a lost one, even for a document that is still
+		// empty: an editor saving into it would get 200 and keep nothing. A deliberate empty save says so.
+		if ($declared === null && $received === 0) {
+			$spooled->discard();
+			// Behind a front end that drops the length, every save lands here: once per file in five minutes as a warning.
+			$this->logThrottle->allows('wopi-' . strtolower($operation) . '-empty-without-length-' . $fileId, 300)
+				? $this->logger->warning('{operation} for file {fileId} arrived empty without a Content-Length; nothing was written', ['operation' => $operation, 'fileId' => $fileId])
+				: $this->logger->debug('{operation} for file {fileId} arrived empty without a Content-Length; nothing was written', ['operation' => $operation, 'fileId' => $fileId]);
+			return new JSONResponse(['message' => 'An empty save needs a Content-Length'], Http::STATUS_LENGTH_REQUIRED);
+		}
+
+		return $spooled;
 	}
 
 	/**
@@ -397,16 +422,16 @@ class WopiController extends Controller {
 	 * @return array{resource, int}
 	 * @throws \RuntimeException
 	 */
-	private function spool($content, string|false $path, ?int $limit): array {
+	private function spool(string $operation, $content, string|false $path, ?int $limit): array {
 		$body = $path === false ? false : fopen($path, 'w+b');
 		if ($body === false) {
-			throw new \RuntimeException('Could not create a temporary file for the PutFile body');
+			throw new \RuntimeException('Could not create a temporary file for the ' . $operation . ' body');
 		}
 		// A write that stops short, as on a full disk, makes the copy return false.
 		$copied = stream_copy_to_stream($content, $body, $limit === null ? null : min($limit, PHP_INT_MAX - 1) + 1);
 		if ($copied === false || !rewind($body)) {
 			fclose($body);
-			throw new \RuntimeException('Could not copy the PutFile body to a temporary file; is the temporary directory full?');
+			throw new \RuntimeException('Could not copy the ' . $operation . ' body to a temporary file; is the temporary directory full?');
 		}
 		return [$body, $copied];
 	}
@@ -422,6 +447,18 @@ class WopiController extends Controller {
 			throw WopiRequestRefused::forbidden('The session lost the Write right while the file was uploaded');
 		}
 		return $access->file;
+	}
+
+	/**
+	 * As fileStillWritable, for a Save As: the right can be lost while the body arrives.
+	 *
+	 * @throws WopiRequestRefused
+	 */
+	private function stillMaySaveACopy(): void {
+		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::WriteRelative));
+		if (!$access->rights->has(WopiRight::WriteRelative)) {
+			throw WopiRequestRefused::notImplemented('The session lost the right to save a copy while it was uploaded');
+		}
 	}
 
 	/**
@@ -447,7 +484,65 @@ class WopiController extends Controller {
 			WopiOverride::RefreshLock => $this->handleRefreshLock($fileId, $lockId),
 			WopiOverride::GetLock => $this->handleGetLock($fileId),
 			WopiOverride::RenameFile => $this->handleRenameFile($fileId, $context->file),
+			WopiOverride::PutRelative => $this->handlePutRelative($fileId, $context->file),
 		};
+	}
+
+	/**
+	 * PutRelativeFile: a new file from the request body, beside the document or in the user's own folder.
+	 * X-WOPI-SuggestedTarget (what editors send) gets a free name; X-WOPI-RelativeTarget is used as given
+	 * and never overwrites.
+	 */
+	private function handlePutRelative(int $fileId, File $source): Http\Response {
+		$suggested = $this->request->getHeader('X-WOPI-SuggestedTarget');
+		$exact = $this->request->getHeader('X-WOPI-RelativeTarget');
+		if (($suggested === '') === ($exact === '')) {
+			return new JSONResponse(['message' => 'Send one of X-WOPI-SuggestedTarget and X-WOPI-RelativeTarget'], Http::STATUS_BAD_REQUEST);
+		}
+		// Overwriting isn't supported; asking for it matters only when the exact target exists.
+		$overwrite = $exact !== '' && strcasecmp($this->request->getHeader('X-WOPI-OverwriteRelativeTarget'), 'true') === 0;
+
+		// An empty name, a path separator or '..' is refused, not rewritten into something else.
+		$name = $exact !== '' ? WopiFileName::decode($exact) : WopiFileName::suggested($suggested, $source->getName());
+		if ($name === null || trim($name) === '' || !WopiFileName::isAllowed($this->filenameValidator, $name)) {
+			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
+		}
+
+		$creator = $this->context()->token;
+		try {
+			$folder = $this->relativeFiles->folderFor($source, (string)$creator->getEditorUid());
+			$spooled = $this->receiveBody('PutRelativeFile', $fileId, $folder->getStorage()->free_space($folder->getInternalPath()));
+			if ($spooled instanceof JSONResponse) {
+				return $spooled;
+			}
+			try {
+				$this->stillMaySaveACopy();
+				$copy = $this->relativeFiles->create($folder, $name, $exact !== '', $spooled->stream);
+			} finally {
+				$spooled->discard();
+			}
+
+			return new JSONResponse($this->relativeFiles->describe($copy, $creator));
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
+		} catch (RelativeTargetExistsException $e) {
+			if ($overwrite) {
+				return new JSONResponse(['message' => 'Overwriting a file is not supported'], Http::STATUS_NOT_IMPLEMENTED);
+			}
+			$response = new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
+			$response->addHeader('X-WOPI-Lock', $this->currentLockId($e->fileId));
+			return $response;
+		} catch (RelativeTargetNotAllowedException) {
+			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
+		} catch (NotPermittedException) {
+			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
+		} catch (LockedException|StorageNotAvailableException $e) {
+			throw WopiRequestRefused::unavailable('The folder for the new file is busy or unavailable', $e);
+		} catch (\Throwable $e) {
+			$this->logger->error('PutRelativeFile for file {fileId} failed', ['fileId' => $fileId, 'exception' => $e]);
+			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
 	}
 
 	private function handleLock(int $fileId, string $lockId): Http\Response {
@@ -485,12 +580,15 @@ class WopiController extends Controller {
 	}
 
 	private function handleGetLock(int $fileId): Http\Response {
-		$existing = $this->wopiLockMapper->findByFileId($fileId);
-		$current = ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
-
 		$response = new JSONResponse([]);
-		$response->addHeader('X-WOPI-Lock', $current);
+		$response->addHeader('X-WOPI-Lock', $this->currentLockId($fileId));
 		return $response;
+	}
+
+	/** The WOPI lock on $fileId, or '' when it has none or it has expired. */
+	private function currentLockId(int $fileId): string {
+		$existing = $this->wopiLockMapper->findByFileId($fileId);
+		return ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
 	}
 
 	/**
@@ -508,10 +606,7 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-RequestedName is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		// X-WOPI-RequestedName is UTF-7 encoded; decode to UTF-8. Invalid UTF-7 is refused, as
-		// decoding would turn it into '?' characters instead of failing.
-		$isUtf7 = mb_check_encoding($requestedName, 'UTF-7');
-		$newBaseName = (string)mb_convert_encoding($requestedName, 'UTF-8', 'UTF-7');
+		$newBaseName = (string)WopiFileName::decode($requestedName);
 
 		// Euro-Office cuts a name to FileNameMaxLength in UTF-16 code units, which in UTF-8 can be
 		// up to three times as many bytes. Keep the longest start that fits, on a character
@@ -519,7 +614,8 @@ class WopiController extends Controller {
 		$newBaseName = mb_strcut($newBaseName, 0, max(0, self::nameMaxLength($file->getName())), 'UTF-8');
 		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
-		if (!$isUtf7 || !$this->isAllowedName($newBaseName, $newName)) {
+		// A name that isn't valid UTF-7 decodes to null, refused here as an empty one.
+		if ($newBaseName === '' || !WopiFileName::isAllowed($this->filenameValidator, $newName)) {
 			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
 			$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
 			return $response;
@@ -571,18 +667,6 @@ class WopiController extends Controller {
 	 * The admin's file name rules (forbidden characters, names and extensions) apply to the
 	 * full name, extension included. They also cover path separators and control characters.
 	 */
-	private function isAllowedName(string $newBaseName, string $newName): bool {
-		if ($newBaseName === '') {
-			return false;
-		}
-		try {
-			$this->filenameValidator->validateFilename($newName);
-			return true;
-		} catch (InvalidPathException) {
-			return false;
-		}
-	}
-
 	private function lockOkResponse(): JSONResponse {
 		return new JSONResponse([]);
 	}

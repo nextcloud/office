@@ -15,6 +15,7 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
@@ -166,6 +167,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(ITempManager::class),
 			Server::get(LogThrottle::class),
 			Server::get(WopiFileLocation::class),
+			Server::get(RelativeFileCreator::class),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(

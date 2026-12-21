@@ -41,6 +41,16 @@ final class WopiSession {
 		return new self($http, $profile, (string)parse_url($wopiSrc, PHP_URL_PATH), $token);
 	}
 
+	/** The session a WOPI URL names: what PutRelativeFile answers with in Url. */
+	public static function fromWopiUrl(Client $http, EditorProfile $profile, string $url): self {
+		parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+		$token = $query['access_token'] ?? null;
+		if (!is_string($token)) {
+			throw new \RuntimeException('The WOPI URL carries no access_token');
+		}
+		return new self($http, $profile, (string)parse_url($url, PHP_URL_PATH), $token);
+	}
+
 	public function fileId(): string {
 		return basename($this->wopiPath);
 	}

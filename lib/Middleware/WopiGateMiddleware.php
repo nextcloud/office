@@ -102,6 +102,11 @@ final class WopiGateMiddleware extends Middleware {
 		}
 
 		if (!$access->rights->has($required)) {
+			// CheckFileInfo reports a missing WriteRelative as UserCanNotWriteRelative, which the spec
+			// pairs with 501 for PutRelativeFile.
+			if ($required === WopiRight::WriteRelative) {
+				throw WopiRequestRefused::notImplemented('The session may not save a copy');
+			}
 			throw WopiRequestRefused::forbidden('The session lacks the ' . $required->name . ' right');
 		}
 

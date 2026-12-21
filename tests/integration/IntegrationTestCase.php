@@ -139,7 +139,7 @@ abstract class IntegrationTestCase extends TestCase {
 			ownerUid: static::TEST_USER,
 			editorUid: static::TEST_USER,
 			version: (string)$file->getMTime(),
-			ceiling: WopiTokenIssuer::ceiling($canWrite, hideDownload: false),
+			ceiling: WopiTokenIssuer::ceiling($canWrite, hideDownload: false, throughLink: false),
 			serverHost: self::baseUrl(),
 		);
 	}

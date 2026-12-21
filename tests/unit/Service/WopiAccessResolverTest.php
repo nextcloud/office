@@ -212,6 +212,13 @@ final class WopiAccessResolverTest extends TestCase {
 		$this->assertSame([WopiRight::Read, WopiRight::Write, WopiRight::Rename], $rights);
 	}
 
+	/** Saving a copy needs no write on the file: the copy goes where the user can create files. */
+	public function testAUserWhoCanOnlyReadMaySaveACopy(): void {
+		$this->bobReaches([$this->file(o: ['updateable' => false])]);
+
+		$this->assertSame([WopiRight::Read, ...self::DOWNLOAD_RIGHTS, WopiRight::WriteRelative], $this->rights($this->token(null, 'bob')));
+	}
+
 	public function testShareWhoseContentCannotBeSeenGivesNoRights(): void {
 		$this->bobReaches([$this->file(o: ['share' => $this->userShare(canDownload: false, canSeeContent: false)])]);
 

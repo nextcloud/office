@@ -44,32 +44,48 @@ class WopiTokenIssuer {
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
 	public function forUser(int $fileId): IssuedToken {
-		$nodes = $this->rootFolder->getUserFolder((string)$this->userId)->getById($fileId);
+		return $this->openForUser((string)$this->userId, $fileId, null);
+	}
+
+	/**
+	 * Open a session on a file a session just created from its document (PutRelativeFile), for the same
+	 * editor. It has the editor's own rights on the copy, as if opened from Files, and ends no later
+	 * than the session that created it.
+	 *
+	 * @throws NotPermittedException if the editor can't reach the new file
+	 */
+	public function forCopy(Wopi $creator, File $copy): IssuedToken {
+		return $this->openForUser((string)$creator->getEditorUid(), $copy->getId(), $creator);
+	}
+
+	/**
+	 * @param ?Wopi $creator the session this one must end no later than, if any
+	 * @throws NotPermittedException
+	 */
+	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator): IssuedToken {
+		$nodes = $this->rootFolder->getUserFolder($editorUid)->getById($fileId);
 
 		$file = PreferredFileNode::among($nodes);
 		if ($file === null) {
 			throw new NotPermittedException();
 		}
 
-		$canWrite = $file->isUpdateable();
-		$hideDownload = $this->isDownloadDisabled($nodes);
+		$ceiling = self::ceiling($file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
 
 		$owner = $file->getOwner();
-		$ownerUid = $owner !== null ? $owner->getUID() : (string)$this->userId;
+		$ownerUid = $owner !== null ? $owner->getUID() : $editorUid;
 
 		// Fire the read event so audit logging picks it up.
 		$this->eventDispatcher->dispatchTyped(new BeforeNodeReadEvent($file));
 
-		$serverHost = $this->urlGenerator->getAbsoluteURL('/');
-		$version = (string)$file->getMtime();
-
 		return $this->wopiMapper->generateFileToken(
 			fileId: $fileId,
 			ownerUid: $ownerUid,
-			editorUid: (string)$this->userId,
-			version: $version,
-			ceiling: self::ceiling($canWrite, $hideDownload),
-			serverHost: $serverHost,
+			editorUid: $editorUid,
+			version: (string)$file->getMtime(),
+			ceiling: $ceiling,
+			serverHost: $this->urlGenerator->getAbsoluteURL('/'),
+			expiresBy: $creator?->getExpiry(),
 		);
 	}
 
@@ -139,7 +155,7 @@ class WopiTokenIssuer {
 			editorUid: $editorUid,
 			guestDisplayname: $guestName,
 			version: $version,
-			ceiling: self::ceiling($canWrite, $hideDownload),
+			ceiling: self::ceiling($canWrite, $hideDownload, throughLink: true),
 			serverHost: $serverHost,
 			linkPasswordFp: Wopi::linkPasswordFingerprint($sharePassword),
 		);
@@ -149,7 +165,7 @@ class WopiTokenIssuer {
 	 * The most a session may ever do, fixed when it opens: the access checked on each
 	 * request can take rights away from it but never add any.
 	 */
-	public static function ceiling(bool $canWrite, bool $hideDownload): Rights {
+	public static function ceiling(bool $canWrite, bool $hideDownload, bool $throughLink): Rights {
 		// Built up from named rights, so a right added to WopiRight is in no session until it is placed here.
 		$ceiling = Rights::of(WopiRight::Read);
 		if ($canWrite) {
@@ -157,6 +173,11 @@ class WopiTokenIssuer {
 		}
 		if (!$hideDownload) {
 			$ceiling = $ceiling->with(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
+			// A copy saved from the document is a download too. Not through a link: where a guest's
+			// copy would go is the form-submit design's to settle.
+			if (!$throughLink) {
+				$ceiling = $ceiling->with(WopiRight::WriteRelative);
+			}
 		}
 		return $ceiling;
 	}

@@ -77,7 +77,7 @@ final class RowsByFileIdTest extends TestCase {
 	}
 
 	private function token(int $fileId, ?int $expiry): void {
-		$issued = Server::get(WopiMapper::class)->generateFileToken($fileId, 'rows-owner', 'rows-editor', '1', WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false), 'http://localhost');
+		$issued = Server::get(WopiMapper::class)->generateFileToken($fileId, 'rows-owner', 'rows-editor', '1', WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false, throughLink: false), 'http://localhost');
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->update('office_wopi')
 			->set('expiry', $qb->createNamedParameter($expiry, $expiry === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_INT))

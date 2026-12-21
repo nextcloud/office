@@ -43,7 +43,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 			ownerUid: static::TEST_USER,
 			editorUid: static::TEST_USER,
 			version: (string)$file->getMTime(),
-			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false),
 			serverHost: 'https://cloud.example/nc/',
 		);
 
@@ -431,7 +431,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 			ownerUid: static::TEST_USER,
 			editorUid: static::TEST_USER,
 			version: (string)$file->getMTime(),
-			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false),
 			serverHost: 'https://browser-facing.example/',
 		);
 

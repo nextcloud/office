@@ -50,7 +50,7 @@ $issued = Server::get(WopiMapper::class)->generateFileToken(
 	ownerUid: $uid,
 	editorUid: $uid,
 	version: (string)$file->getMTime(),
-	ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+	ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false),
 	serverHost: getenv('OFFICE_TEST_BASE_URL') ?: 'http://localhost',
 );
 

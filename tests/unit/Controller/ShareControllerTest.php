@@ -215,7 +215,7 @@ final class ShareControllerTest extends TestCase {
 	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, bool $phone, string $page): void {
 		$this->phone = $phone;
 		$issued = $this->wopi();
-		$issued->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
+		$issued->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false, throughLink: false)->names());
 		$this->tokenIssuer->method('forShareLink')->willReturn($issued);
 		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
 			->with('http://eo-internal/hosting/wopi/word/' . $page . '<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())

@@ -18,10 +18,15 @@ use OCA\Office\Exception\ExpiredTokenException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\RelativeFileCreator;
+use OCA\Office\Service\Sleeper;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\ArrivingBody;
@@ -33,13 +38,17 @@ use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
+use OCP\Files\FileNameTooLongException;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\InvalidCharacterInPathException;
+use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
 use OCP\Files\ReservedWordException;
+use OCP\Files\Storage\ISharedStorage;
 use OCP\Files\Storage\IStorage;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IAppConfig;
@@ -50,7 +59,10 @@ use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
+use OCP\Lock\ILockingProvider;
+use OCP\Lock\LockedException;
 use OCP\Share\IManager as IShareManager;
+use OCP\Share\IShare;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -63,6 +75,21 @@ final class WopiControllerLockTest extends TestCase {
 	private ILockManager&MockObject $lockManager;
 	private LoggerInterface&MockObject $logger;
 	private LogThrottle $logThrottle;
+	private RelativeFileCreator $relativeFiles;
+	private Folder&MockObject $homeFolder;
+	/** @var array<string, string> What PutRelativeFile created, by name, in the order it did. */
+	private array $created = [];
+	private ?\Throwable $createThrows = null;
+	/** @var list<string> Names nodeExists() reports that are gone by the time get() asks. */
+	private array $vanishing = [];
+	/** @var list<int> The waits between tries for a held folder, in microseconds. */
+	private array $sleeps = [];
+	private Sleeper&MockObject $sleeper;
+	/** New files can be created with content but not written or deleted after: a share with Create and no Edit or Delete. */
+	private bool $newFilesCreateOnly = false;
+	private ?\Throwable $freeNameThrows = null;
+	private ILockingProvider&MockObject $lockingProvider;
+	private WopiTokenIssuer&MockObject $tokenIssuer;
 	private MemoryCache $throttleCache;
 	private IShareManager&MockObject $shareManager;
 	/** @var list<File> What the editor's user folder returns for the token's file id. */
@@ -103,6 +130,12 @@ final class WopiControllerLockTest extends TestCase {
 		$throttleCaches->method('createLocal')->willReturn($this->throttleCache = new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->lockingProvider = $this->createMock(ILockingProvider::class);
+		$this->tokenIssuer = $this->createMock(WopiTokenIssuer::class);
+		$urlGenerator = $this->createMock(IURLGenerator::class);
+		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(static fn (string $route, array $params): string => 'http://nc.local/' . $route . '/' . $params['fileId']);
+		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('editorReachableUrl')->willReturnArgument(0);
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->wopiLockMapper = $this->createMock(WopiLockMapper::class);
 		$this->userManager = $this->createMock(IUserManager::class);
@@ -112,7 +145,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		// Every user token resolves through the editor's folder; by default it holds an ordinary file.
 		$this->userFolderNodes = [$this->fileForRename('report.docx', $this->creatableFolder())];
-		$userFolder = $this->createMock(Folder::class);
+		$userFolder = $this->homeFolder = $this->createMock(Folder::class);
 		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => $id === 82 ? $this->userFolderNodes : []);
 		$this->rootFolder->method('getUserFolder')->willReturnCallback(function (string $uid) use ($userFolder): Folder {
 			$this->lookedUpUid = $uid;
@@ -145,10 +178,23 @@ final class WopiControllerLockTest extends TestCase {
 			if (strpbrk($name, Constants::FILENAME_INVALID_CHARS) !== false || preg_match('/[\x00-\x1f]/', $name) === 1) {
 				throw new InvalidCharacterInPathException();
 			}
+			// As core: the folder itself and its parent are no file's name.
+			if (in_array(trim($name), ['.', '..'], true)) {
+				throw new InvalidPathException();
+			}
 			if (in_array($name, $this->forbiddenNames, true)) {
 				throw new ReservedWordException();
 			}
+			// As core: more than 250 bytes doesn't fit the file cache.
+			if (strlen($name) > 250) {
+				throw new FileNameTooLongException();
+			}
 		});
+		$this->sleeper = $this->createMock(Sleeper::class);
+		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
+			$this->sleeps[] = $microseconds;
+		});
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator, $this->sleeper);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -176,7 +222,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation());
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -365,7 +411,7 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param \Closure(): (resource|false) $openBody
 	 */
 	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
-		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $openBody) extends WopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $openBody) extends WopiController {
 			/** @param \Closure(): (resource|false) $openBody */
 			public function __construct(
 				string $appName,
@@ -378,9 +424,10 @@ final class WopiControllerLockTest extends TestCase {
 				ITempManager $tempManager,
 				LogThrottle $logThrottle,
 				WopiFileLocation $fileLocation,
+				RelativeFileCreator $relativeFiles,
 				private \Closure $openBody,
 			) {
-				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation);
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles);
 			}
 
 			#[\Override]
@@ -581,7 +628,7 @@ final class WopiControllerLockTest extends TestCase {
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
 		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation()) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://memory', 'w+b');
@@ -597,7 +644,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation()) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -1536,5 +1583,427 @@ final class WopiControllerLockTest extends TestCase {
 		$rootFolder = $this->createMock(IRootFolder::class);
 		$rootFolder->method('getUserFolder')->willReturn($this->createMock(Folder::class));
 		return new WopiFileLocation($this->createMock(IURLGenerator::class), $rootFolder);
+	}
+
+	// --- PutRelativeFile ---
+
+	/**
+	 * A folder that creates files as Folder::newFile() does, and picks a free name as core's
+	 * getNonExistingName() does: "name (2).ext".
+	 *
+	 * @param list<string> $existing
+	 */
+	private function folderTakingNewFiles(int $id, array $existing = [], bool $creatable = true, int|float|false $freeSpace = -3): Folder&MockObject {
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getId')->willReturn($id);
+		$folder->method('isCreatable')->willReturn($creatable);
+		$folder->method('getInternalPath')->willReturn('');
+		$storage = $this->createMock(IStorage::class);
+		$storage->method('free_space')->willReturn($freeSpace);
+		$folder->method('getStorage')->willReturn($storage);
+		$taken = fn (string $name): bool => in_array($name, $existing, true) || array_key_exists($name, $this->created);
+		$folder->method('nodeExists')->willReturnCallback(fn (string $name): bool => $taken($name) || in_array($name, $this->vanishing, true));
+		// A name that is taken is a file of its own: 900, 901, … in the order of $existing.
+		$folder->method('get')->willReturnCallback(function (string $name) use ($existing): File {
+			$index = array_search($name, $existing, true);
+			if ($index === false) {
+				throw new NotFoundException();
+			}
+			$file = $this->createMock(File::class);
+			$file->method('getId')->willReturn(900 + $index);
+			return $file;
+		});
+		$folder->method('getNonExistingName')->willReturnCallback(function (string $name) use ($taken): string {
+			if ($this->freeNameThrows !== null) {
+				throw $this->freeNameThrows;
+			}
+			$base = pathinfo($name, PATHINFO_FILENAME);
+			$extension = pathinfo($name, PATHINFO_EXTENSION);
+			for ($n = 2, $candidate = $name; $taken($candidate); $n++) {
+				$candidate = $base . ' (' . $n . ')' . ($extension !== '' ? '.' . $extension : '');
+			}
+			return $candidate;
+		});
+		$folder->method('newFile')->willReturnCallback(function (string $name, $content) use ($id): File {
+			if ($this->createThrows !== null) {
+				throw $this->createThrows;
+			}
+			$this->created[$name] = is_resource($content) ? (string)stream_get_contents($content) : (string)$content;
+			$file = $this->createMock(File::class);
+			$file->method('getId')->willReturn($id * 100 + count($this->created));
+			$file->method('getName')->willReturn($name);
+			if ($this->newFilesCreateOnly) {
+				$file->method('putContent')->willThrowException(new NotPermittedException('Could not write to file: no update permission'));
+				$file->method('delete')->willThrowException(new NotPermittedException('Could not delete file: no delete permission'));
+			}
+			return $file;
+		});
+		return $folder;
+	}
+
+	/** The session's document, report.docx, in $folder; it must never be written. */
+	private function sourceIn(Folder $folder, bool $updateable = true, string $name = 'report.docx', ?IStorage $storage = null): File&MockObject {
+		$file = $this->createMock(File::class);
+		$file->method('getParent')->willReturn($folder);
+		$file->method('getStorage')->willReturn($storage ?? $this->createMock(IStorage::class));
+		$file->method('getName')->willReturn($name);
+		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('isUpdateable')->willReturn($updateable);
+		$file->expects($this->never())->method('putContent');
+		$this->mockFileLookup($file);
+		return $file;
+	}
+
+	/** @param array<string, string> $headers */
+	private function putRelative(array $headers, string $body = 'converted bytes'): Http\Response {
+		$headers = ['X-WOPI-Override' => 'PUT_RELATIVE', 'Content-Length' => (string)strlen($body), ...$headers];
+		return $this->controllerReading($headers, fn () => self::body($body))->executeOperation(82);
+	}
+
+	private function copiesGetATokenOfTheirOwn(): void {
+		$this->tokenIssuer->method('forCopy')->willReturnCallback(fn (Wopi $creator, File $copy): IssuedToken => new IssuedToken($this->wopi(['fileid' => $copy->getId()]), 'copy-token-' . $copy->getId()));
+	}
+
+	/** As PutFile: the right is checked again once the body is in, before anything is created. */
+	public function testASaveAsWhoseShareStopsDownloadsWhileTheBodyIsCopiedCreatesNothing(): void {
+		$downloadable = true;
+		$share = $this->createMock(IShare::class);
+		$share->method('canSeeContent')->willReturn(true);
+		$share->method('canDownload')->willReturnCallback(static function () use (&$downloadable): bool {
+			return $downloadable;
+		});
+		$storage = $this->createMock(ISharedStorage::class);
+		$storage->method('instanceOfStorage')->willReturnCallback(static fn (string $class): bool => $class === ISharedStorage::class);
+		$storage->method('getShare')->willReturn($share);
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']), storage: $storage);
+		$this->copiesGetATokenOfTheirOwn();
+
+		// Outside the arrow function, which would capture $downloadable by value.
+		$stopDownloads = function () use (&$downloadable): void {
+			$downloadable = false;
+		};
+		$response = $this->controllerReading(
+			['X-WOPI-Override' => 'PUT_RELATIVE', 'X-WOPI-SuggestedTarget' => 'Copy.docx', 'Content-Length' => '11'],
+			fn () => ArrivingBody::open('new content', $stopDownloads),
+		)->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $response->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	/** Save As twice under one name: two files, the document itself untouched. */
+	public function testSaveAsTwiceUnderOneNameMakesASecondFile(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$first = $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'], 'first');
+		$second = $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'], 'second');
+
+		$this->assertSame(['Copy.docx' => 'first', 'Copy (2).docx' => 'second'], $this->created);
+		$this->assertSame(Http::STATUS_OK, $first->getStatus());
+		$this->assertSame([
+			'Name' => 'Copy.docx',
+			'Url' => 'http://nc.local/office.wopi.checkFileInfo/701?access_token=copy-token-701',
+			'HostEditUrl' => 'http://nc.local/office.editor.open/701',
+			'HostViewUrl' => 'http://nc.local/office.editor.open/701',
+		], $first->getData());
+		$this->assertSame('Copy (2).docx', $second->getData()['Name']);
+	}
+
+	public function testATargetThatIsOnlyAnExtensionTakesTheDocumentsName(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$response = $this->putRelative(['X-WOPI-SuggestedTarget' => '.pdf']);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['report.pdf'], array_keys($this->created));
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function targetsThatAreAnExtension(): array {
+		return [
+			'one extension' => ['.pdf', 'report.pdf'],
+			'a double extension' => ['.tar.gz', 'report.tar.gz'],
+			'an extension starting with a dot' => ['..pdf', 'report..pdf'],
+		];
+	}
+
+	/** As the spec: a suggested target that begins with a period is an extension for the document's name. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('targetsThatAreAnExtension')]
+	public function testASuggestedTargetBeginningWithAPeriodIsAnExtension(string $target, string $name): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => $target])->getStatus());
+		$this->assertSame([$name], array_keys($this->created));
+	}
+
+	public function testATargetNameIsDecodedFromUtf7(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$this->putRelative(['X-WOPI-SuggestedTarget' => 'Caf+AOk-.docx']);
+
+		$this->assertSame(['Café.docx'], array_keys($this->created));
+	}
+
+	/** The editor's own folder, not the owner's: a recipient who can only read keeps their copy. */
+	public function testACopyThatCantGoBesideTheDocumentGoesToTheEditorsOwnFolder(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['ownerUid' => 'alice', 'editorUid' => 'bob']));
+		$this->sourceIn($this->folderTakingNewFiles(7, creatable: false), updateable: false);
+		$home = $this->folderTakingNewFiles(3);
+		$this->homeFolder->method('isCreatable')->willReturn(true);
+		$this->homeFolder->method('getId')->willReturn(3);
+		$this->homeFolder->method('getInternalPath')->willReturn('');
+		$this->homeFolder->method('getStorage')->willReturn($home->getStorage());
+		$this->homeFolder->method('getNonExistingName')->willReturnCallback($home->getNonExistingName(...));
+		$this->homeFolder->method('newFile')->willReturnCallback($home->newFile(...));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$response = $this->putRelative(['X-WOPI-SuggestedTarget' => 'Mine.docx']);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['Mine.docx'], array_keys($this->created));
+		$this->assertSame('http://nc.local/office.editor.open/301', $response->getData()['HostEditUrl']);
+		$this->assertSame(['folder:bob'], array_values(array_unique(array_filter($this->scopeEvents, static fn (string $event): bool => str_starts_with($event, 'folder:')))));
+	}
+
+	/** @return array<string, array{array<string, string>, int}> */
+	public static function targetsThatAreRefused(): array {
+		return [
+			'a path up' => [['X-WOPI-SuggestedTarget' => '../x.docx'], Http::STATUS_BAD_REQUEST],
+			'a path down' => [['X-WOPI-SuggestedTarget' => 'a/b.docx'], Http::STATUS_BAD_REQUEST],
+			'a backslash path' => [['X-WOPI-SuggestedTarget' => '..\\x.docx'], Http::STATUS_BAD_REQUEST],
+			'the parent folder' => [['X-WOPI-SuggestedTarget' => '..'], Http::STATUS_BAD_REQUEST],
+			'the folder itself' => [['X-WOPI-SuggestedTarget' => '.'], Http::STATUS_BAD_REQUEST],
+			'blank' => [['X-WOPI-SuggestedTarget' => '   '], Http::STATUS_BAD_REQUEST],
+			'not UTF-7' => [['X-WOPI-SuggestedTarget' => 'Report+ZZZZ-.docx'], Http::STATUS_BAD_REQUEST],
+			'no target' => [[], Http::STATUS_BAD_REQUEST],
+			'both targets' => [['X-WOPI-SuggestedTarget' => 'a.docx', 'X-WOPI-RelativeTarget' => 'b.docx'], Http::STATUS_BAD_REQUEST],
+			'an exact target that exists' => [['X-WOPI-RelativeTarget' => 'Taken.docx'], Http::STATUS_CONFLICT],
+			'an exact target to overwrite' => [['X-WOPI-RelativeTarget' => 'Taken.docx', 'X-WOPI-OverwriteRelativeTarget' => 'true'], Http::STATUS_NOT_IMPLEMENTED],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('targetsThatAreRefused')]
+	public function testARefusedTargetCreatesNoFile(array $headers, int $status): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx', 'Taken.docx']));
+
+		$this->assertSame($status, $this->putRelative($headers)->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	/**
+	 * A free name is the requested one plus " (2)": at the length limit, that no longer fits.
+	 *
+	 * @return array<string, array{string, list<string>, string, int, list<string>}>
+	 */
+	public static function freeNamesAtTheLengthLimit(): array {
+		$atLimit = str_repeat('a', 245) . '.docx';
+		$fourShort = str_repeat('c', 241) . '.docx';
+		return [
+			'a taken name at the limit' => [$atLimit, [$atLimit], 'report.docx', Http::STATUS_BAD_REQUEST, []],
+			'an extension giving a taken name at the limit' => ['.docx', [$atLimit], $atLimit, Http::STATUS_BAD_REQUEST, []],
+			'a taken name that " (2)" takes one over' => [str_repeat('b', 242) . '.docx', [str_repeat('b', 242) . '.docx'], 'report.docx', Http::STATUS_BAD_REQUEST, []],
+			'a taken name that " (2)" takes to the limit' => [$fourShort, [$fourShort], 'report.docx', Http::STATUS_OK, [str_repeat('c', 241) . ' (2).docx']],
+		];
+	}
+
+	/**
+	 * @param list<string> $existing
+	 * @param list<string> $created
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('freeNamesAtTheLengthLimit')]
+	public function testAFreeNameOverTheLengthLimitIsRefused(string $target, array $existing, string $source, int $status, array $created): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, $existing), name: $source);
+		$this->copiesGetATokenOfTheirOwn();
+		$released = [];
+		$this->lockingProvider->method('releaseLock')->willReturnCallback(function (string $key) use (&$released): void {
+			$released[] = $key;
+		});
+
+		$this->assertSame($status, $this->putRelative(['X-WOPI-SuggestedTarget' => $target])->getStatus());
+		$this->assertSame($created, array_keys($this->created));
+		$this->assertSame(['office/put-relative/7'], $released, 'the folder is let go');
+	}
+
+	/** @return array<string, array{string}> */
+	public static function stepsWhereCoreRefusesThePath(): array {
+		return [
+			'picking the free name' => ['freeName'],
+			'writing the file' => ['create'],
+		];
+	}
+
+	/** Only the free name's own check is a 400: core refusing the path for another reason stays a logged failure. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('stepsWhereCoreRefusesThePath')]
+	public function testAPathCoreRefusesForAnotherReasonIsAFailureNotARefusedName(string $step): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		if ($step === 'freeName') {
+			$this->freeNameThrows = new InvalidPathException('Path too long');
+		} else {
+			$this->createThrows = new InvalidPathException('Path too long');
+		}
+		$this->logger->expects($this->once())->method('error');
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	/** As the spec: a 409 always says who holds the target, empty when nobody does. */
+	public function testAnExactTargetThatExistsAnswersWithItsLock(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx', 'Taken.docx', 'Held.docx']));
+		$this->wopiLockMapper->method('findByFileId')->willReturnCallback(fn (int $fileId): ?WopiLock => $fileId === 902 ? $this->lock('editing-elsewhere') : null);
+
+		$unlocked = $this->putRelative(['X-WOPI-RelativeTarget' => 'Taken.docx']);
+		$locked = $this->putRelative(['X-WOPI-RelativeTarget' => 'Held.docx']);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $unlocked->getStatus());
+		$this->assertSame('', $this->header($unlocked, 'X-WOPI-Lock'));
+		$this->assertSame(Http::STATUS_CONFLICT, $locked->getStatus());
+		$this->assertSame('editing-elsewhere', $this->header($locked, 'X-WOPI-Lock'));
+		$this->assertSame([], $this->created);
+	}
+
+	/** Overwriting is refused only where there is something to overwrite. */
+	public function testAnExactTargetToOverwriteThatDoesNotExistIsCreated(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$response = $this->putRelative(['X-WOPI-RelativeTarget' => 'Fresh.docx', 'X-WOPI-OverwriteRelativeTarget' => 'true']);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['Fresh.docx'], array_keys($this->created));
+	}
+
+	public function testAnExactTargetIsUsedAsGiven(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$response = $this->putRelative(['X-WOPI-RelativeTarget' => 'Exact.docx']);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame(['Exact.docx'], array_keys($this->created));
+	}
+
+	/** Saving a copy needs no write on the document. */
+	public function testAUserWhoCanOnlyReadMaySaveACopy(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7), updateable: false);
+		$this->copiesGetATokenOfTheirOwn();
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+	}
+
+	public function testALinkSessionCannotSaveACopy(): void {
+		$wopi = $this->wopi(['editorUid' => null, 'guestDisplayname' => 'Guest User', 'shareToken' => 'shareTok']);
+		$this->wopiMapper->method('getWopiForToken')->willReturn($wopi);
+		$this->shareManager->method('getShareByToken')->willReturn($this->linkShare(Constants::PERMISSION_ALL));
+		$this->folderTakingNewFiles(7);
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	public function testASessionThatMayNotDownloadCannotSaveACopy(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn(StoredSession::issuedWith($this->wopi(), hideDownload: true));
+		$this->sourceIn($this->folderTakingNewFiles(7));
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame([], $this->created);
+	}
+
+	/** Picking the name and creating the file hold the folder: another request's turn comes after. */
+	public function testTheFolderIsHeldWhileTheNameIsPickedAndTheFileCreated(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		$this->copiesGetATokenOfTheirOwn();
+		$events = [];
+		$attempts = 0;
+		$this->lockingProvider->method('acquireLock')->willReturnCallback(function (string $key, int $type) use (&$events, &$attempts): void {
+			$this->assertSame(['office/put-relative/7', ILockingProvider::LOCK_EXCLUSIVE], [$key, $type]);
+			if (++$attempts === 1) {
+				throw new LockedException($key);
+			}
+			$events[] = 'held';
+		});
+		$this->lockingProvider->method('releaseLock')->willReturnCallback(function (string $key) use (&$events): void {
+			$events[] = 'released:' . implode(',', array_keys($this->created));
+		});
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(['held', 'released:Copy.docx'], $events);
+		$this->assertSame([250_000], $this->sleeps, 'one wait before the second try');
+	}
+
+	/**
+	 * The copy is written by newFile() alone, with no putContent() or delete() after it, which a share with
+	 * Create but not Edit or Delete would refuse. That core accepts the write itself rests on the rights-matrix row.
+	 */
+	public function testASaveAsIntoAFolderThatTakesNewFilesButNoEditsMakesTheCopy(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7), updateable: false);
+		$this->copiesGetATokenOfTheirOwn();
+		$this->newFilesCreateOnly = true;
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame(['Copy.docx' => 'converted bytes'], $this->created);
+	}
+
+	/** A target removed between being found and being looked up is free, not a failure. */
+	public function testAnExactTargetThatGoesAwayWhileItIsCheckedIsCreated(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+		$this->vanishing = ['Gone.docx'];
+
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-RelativeTarget' => 'Gone.docx'])->getStatus());
+		$this->assertSame(['Gone.docx' => 'converted bytes'], $this->created);
+	}
+
+	/** Another copy's write holds the folder: a request tries 120 times, 250 ms apart, then gets 503. */
+	public function testAFolderHeldTooLongIs503(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		$this->lockingProvider->expects($this->exactly(120))->method('acquireLock')->willThrowException(new LockedException('office/put-relative/7'));
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
+		$this->assertSame([], $this->created);
+		$this->assertSame(array_fill(0, 119, 250_000), $this->sleeps, 'a 250 ms wait between tries');
+		$this->assertSame(29_750_000, array_sum($this->sleeps));
+	}
+
+	/** @return array<string, array{array<string, string>, string, int}> */
+	public static function bodiesThatAreRefused(): array {
+		return [
+			'empty without a length' => [['Content-Length' => ''], '', Http::STATUS_LENGTH_REQUIRED],
+			'shorter than its length' => [['Content-Length' => '8'], 'short', Http::STATUS_BAD_REQUEST],
+			'larger than the folder has room for' => [['Content-Length' => '20'], str_repeat('x', 20), Http::STATUS_INSUFFICIENT_STORAGE],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('bodiesThatAreRefused')]
+	public function testABodyThatDidNotArriveWholeOrDoesNotFitCreatesNoFile(array $headers, string $body, int $status): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		// The folder the copy goes to has room for 10 bytes, whatever the document's own storage has.
+		$this->sourceIn($this->folderTakingNewFiles(7, freeSpace: 10));
+
+		$this->assertSame($status, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx', ...$headers], $body)->getStatus());
+		$this->assertSame([], $this->created);
 	}
 }

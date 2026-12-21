@@ -40,7 +40,7 @@ final class WopiMapperTest extends TestCase {
 	}
 
 	public function testTheAccessTokenIsStoredOnlyAsItsHash(): void {
-		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false));
 
 		$row = $this->row($issued);
 
@@ -50,6 +50,20 @@ final class WopiMapperTest extends TestCase {
 		}
 	}
 
+	/** A copy's session ends with the one that saved it; it is never longer than a fresh session. */
+	public function testASessionEndsNoLaterThanTheOneItIsBoundBy(): void {
+		$ceiling = WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false);
+		$soon = time() + 60;
+
+		$fresh = (int)$this->row($this->forUser($ceiling))['expiry'];
+		$bound = (int)$this->row($this->forUser($ceiling, expiresBy: $soon))['expiry'];
+		$boundLate = (int)$this->row($this->forUser($ceiling, expiresBy: $soon + 365 * 86400))['expiry'];
+
+		$this->assertSame($soon, $bound);
+		$this->assertGreaterThan($soon, $fresh);
+		$this->assertLessThanOrEqual($fresh + 5, $boundLate, 'no longer than a fresh session');
+	}
+
 	public function testTheTokenFindsItsSession(): void {
 		$issued = $this->forShareLink();
 
@@ -57,19 +71,19 @@ final class WopiMapperTest extends TestCase {
 	}
 
 	public function testTheStoredHashIsNotAToken(): void {
-		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false));
 
 		$this->expectException(UnknownTokenException::class);
 		$this->sessions->getWopiForToken($this->row($issued)['token_hash']);
 	}
 
 	public function testWhatASessionMayDoIsStoredAsIssued(): void {
-		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false));
+		$issued = $this->forUser(WopiTokenIssuer::ceiling(canWrite: false, hideDownload: false, throughLink: false));
 
 		$row = $this->row($issued);
 
 		$this->assertSame('user', $row['principal']);
-		$this->assertSame('Read,Download,Print,Copy,Export', $row['rights_ceiling']);
+		$this->assertSame('Read,Download,Print,Copy,Export,WriteRelative', $row['rights_ceiling']);
 		$this->assertSame('default', $row['connection_id']);
 		$this->assertNull($row['link_password_fp']);
 		$link = $this->row($this->forShareLink());
@@ -91,7 +105,7 @@ final class WopiMapperTest extends TestCase {
 	/** A row that doesn't say consistently who opened it opens no session. */
 	#[DataProvider('principalsThatContradictTheRow')]
 	public function testASessionThatContradictsItsPrincipalIsUnknown(bool $throughLink, ?string $principal): void {
-		$issued = $throughLink ? $this->forShareLink() : $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false));
+		$issued = $throughLink ? $this->forShareLink() : $this->forUser(WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false));
 		$this->sessions->getWopiForToken($issued->token());
 		$this->setPrincipal($issued, $principal);
 
@@ -99,7 +113,7 @@ final class WopiMapperTest extends TestCase {
 		$this->sessions->getWopiForToken($issued->token());
 	}
 
-	private function forUser(Rights $ceiling): IssuedToken {
+	private function forUser(Rights $ceiling, ?int $expiresBy = null): IssuedToken {
 		return $this->sessions->generateFileToken(
 			fileId: self::FILE_ID,
 			ownerUid: 'owner',
@@ -107,6 +121,7 @@ final class WopiMapperTest extends TestCase {
 			version: '1',
 			ceiling: $ceiling,
 			serverHost: 'http://nc.local/',
+			expiresBy: $expiresBy,
 		);
 	}
 

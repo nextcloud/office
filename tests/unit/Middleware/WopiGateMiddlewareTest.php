@@ -24,10 +24,13 @@ use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\RelativeFileCreator;
+use OCA\Office\Service\Sleeper;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiProofVerifier;
 use OCA\Office\Service\WopiSessionAccess;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
@@ -59,6 +62,7 @@ use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
+use OCP\Lock\ILockingProvider;
 use OCP\Share\IManager as IShareManager;
 use OCP\User\Exceptions\UserNotFoundException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -158,7 +162,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	}
 
 	private function controller(): WopiController {
-		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation());
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles());
 	}
 
 	/**
@@ -377,7 +381,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 				$method = 'putFile';
 				break;
 			case 'unsupported override':
-				$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+				$this->headers = ['X-WOPI-Override' => 'PUT_USER_INFO'];
 				$this->token();
 				$method = 'executeOperation';
 				break;
@@ -573,7 +577,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('downloadByToken')]
 	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
 		$this->token(['hideDownload' => $hideDownload]);
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation()) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles()) extends WopiController {
 			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
 			public function reportsDownload(int $fileId): JSONResponse {
 				return new JSONResponse([]);
@@ -604,6 +608,14 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame($status, $this->gateStatus('executeOperation'));
 	}
 
+	/** As the spec: where CheckFileInfo says UserCanNotWriteRelative, PutRelativeFile is 501, not 403. */
+	public function testASessionThatMayNotSaveACopyGets501(): void {
+		$this->token(['hideDownload' => true]);
+		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->gateStatus('executeOperation'));
+	}
+
 	public function testTheContextCarriesTheOverride(): void {
 		$this->token();
 		$this->headers = ['X-WOPI-Override' => 'GET_LOCK'];
@@ -615,13 +627,13 @@ final class WopiGateMiddlewareTest extends TestCase {
 	}
 
 	public function testAnUnsupportedOverrideIs501OnceTheTokenChecksOut(): void {
-		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+		$this->headers = ['X-WOPI-Override' => 'PUT_USER_INFO'];
 		$this->token();
 		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->gateStatus('executeOperation'));
 	}
 
 	public function testAnUnsupportedOverrideWithAnUnknownTokenIs401(): void {
-		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+		$this->headers = ['X-WOPI-Override' => 'PUT_USER_INFO'];
 		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
 		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus('executeOperation'));
 	}
@@ -630,7 +642,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
 		$this->token();
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation()) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles()) extends WopiController {
 			public function unguarded(int $fileId): JSONResponse {
 				return new JSONResponse(['reached' => $fileId]);
 			}
@@ -710,5 +722,18 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$rootFolder = $this->createMock(IRootFolder::class);
 		$rootFolder->method('getUserFolder')->willReturn($this->createMock(Folder::class));
 		return new WopiFileLocation($this->createMock(IURLGenerator::class), $rootFolder);
+	}
+
+	/** A creator for tests that never reach PutRelativeFile. */
+	private function relativeFiles(): RelativeFileCreator {
+		return new RelativeFileCreator(
+			$this->createMock(IRootFolder::class),
+			$this->createMock(ILockingProvider::class),
+			$this->createMock(WopiTokenIssuer::class),
+			$this->createMock(IURLGenerator::class),
+			$this->createMock(DiscoveryService::class),
+			$this->createMock(IFilenameValidator::class),
+			$this->createMock(Sleeper::class),
+		);
 	}
 }

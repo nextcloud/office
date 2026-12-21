@@ -21,4 +21,6 @@ enum WopiRight {
 	case Print;
 	case Copy;
 	case Export;
+	/** Create a new file from the session's document (PutRelativeFile: Save As, export, convert). */
+	case WriteRelative;
 }

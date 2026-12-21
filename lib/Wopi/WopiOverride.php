@@ -20,6 +20,7 @@ enum WopiOverride: string {
 	case RefreshLock = 'REFRESH_LOCK';
 	case GetLock = 'GET_LOCK';
 	case RenameFile = 'RENAME_FILE';
+	case PutRelative = 'PUT_RELATIVE';
 
 	public function requiredRight(): WopiRight {
 		return match ($this) {
@@ -29,6 +30,8 @@ enum WopiOverride: string {
 			// The validator and Collabora send it from read-only sessions too.
 			self::GetLock => WopiRight::Read,
 			self::RenameFile => WopiRight::Rename,
+			// A new file from the document, not a write to it.
+			self::PutRelative => WopiRight::WriteRelative,
 		};
 	}
 }

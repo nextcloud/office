@@ -46,6 +46,7 @@ class WopiMapper extends QBMapper {
 		string $version,
 		Rights $ceiling,
 		string $serverHost,
+		?int $expiresBy = null,
 	): IssuedToken {
 		$token = $this->newToken();
 
@@ -58,7 +59,7 @@ class WopiMapper extends QBMapper {
 			'rightsCeiling' => $ceiling->names(),
 			'serverHost' => $serverHost,
 			'tokenHash' => self::hash($token),
-			'expiry' => $this->newExpiry(),
+			'expiry' => $expiresBy === null ? $this->newExpiry() : min($expiresBy, $this->newExpiry()),
 		]));
 
 		return new IssuedToken($wopi, $token);

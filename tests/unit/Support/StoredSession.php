@@ -25,7 +25,7 @@ final class StoredSession {
 		$throughLink = $wopi->getShareToken() !== null;
 		$wopi->setPrincipal($throughLink ? Wopi::PRINCIPAL_LINK : Wopi::PRINCIPAL_USER);
 		$wopi->setLinkPasswordFp($throughLink ? Wopi::linkPasswordFingerprint(null) : null);
-		$wopi->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, $hideDownload)->names());
+		$wopi->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, $hideDownload, $throughLink)->names());
 		$wopi->setTokenHash(WopiMapper::hash($token));
 		return $wopi;
 	}
