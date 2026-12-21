@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Runs Microsoft's WOPI validator against a running Nextcloud with this app enabled
-# and no editor server configured, then compares the result with known-failures.txt.
+# Runs Microsoft's WOPI validator against a running Nextcloud with this app enabled,
+# then compares the result with known-failures.txt. Use an instance without an editor
+# server: setup.php turns editing on there with a placeholder wopi_url, and leaves it so.
 # Needs Docker. Same environment as tests/run-integration.sh:
 #   OFFICE_IT_CONTAINER   run against the Nextcloud in this container instead of
 #                         this host
