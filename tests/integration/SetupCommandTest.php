@@ -149,7 +149,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 			'wopi_allowlist' => '192.0.2.10',
 		], $report['settings']);
 		// office's setup checks, as office:check reports them.
-		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys'], array_column($report['checks'], 'id'));
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys', 'editing'], array_column($report['checks'], 'id'));
 		$this->assertSame(['success'], array_values(array_unique(array_column($report['checks'], 'severity'))), $this->tester->getDisplay());
 		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
 	}
