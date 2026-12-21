@@ -22,8 +22,9 @@ final class SaveFailureLog {
 	// Not lazy: a few dozen bytes, and the WOPI request that records a failure then reads and
 	// writes it without loading every app's lazy values.
 	private const string CONFIG = 'last_save_failure';
-	// The same failure again within this time is not written again: an editor retrying, or
-	// every session of an outage, costs one write a minute.
+	// No failure is written within this time of the last one, whatever its status: a session can
+	// make its saves fail with one status or another, and every app config write makes each web
+	// server reload app config. An outage, or a session doing that, costs one write a minute.
 	private const int REWRITE_AFTER = 60;
 
 	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
@@ -34,8 +35,8 @@ final class SaveFailureLog {
 	}
 
 	/**
-	 * Remember a refused save as the last one. Never throws: recording must not change the
-	 * answer the editor gets.
+	 * Remember a refused save as the last one, unless one was recorded within the last minute.
+	 * Never throws: recording must not change the answer the editor gets.
 	 *
 	 * @param SaveFailure::PUT_FILE|SaveFailure::PUT_RELATIVE_FILE $operation
 	 */
@@ -43,8 +44,7 @@ final class SaveFailureLog {
 		try {
 			$now = $this->timeFactory->getTime();
 			$last = $this->last();
-			if ($last !== null && $last->operation === $operation && $last->status === $status
-				&& $last->at > $now - self::REWRITE_AFTER && $last->at <= $now) {
+			if ($last !== null && $last->at > $now - self::REWRITE_AFTER && $last->at <= $now) {
 				return;
 			}
 			$this->appConfig->setValueArray(Application::APP_ID, self::CONFIG, (new SaveFailure($operation, $status, $now))->toArray());

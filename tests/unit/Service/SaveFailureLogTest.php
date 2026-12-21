@@ -66,12 +66,17 @@ final class SaveFailureLogTest extends TestCase {
 		$this->assertSame($this->now, $this->log->last()?->at);
 	}
 
-	public function testAnotherStatusWithinTheMinuteReplacesTheRecord(): void {
+	public function testNoOtherFailureIsWrittenWithinAMinuteOfTheLast(): void {
+		// Any session can make its saves fail with one status or another; alternating them must not
+		// turn every request into an app config write.
 		$this->log->record(SaveFailure::PUT_FILE, 409);
-		$this->now += 5;
-		$this->log->record(SaveFailure::PUT_FILE, 404);
+		foreach ([403, 401, 403, 401] as $status) {
+			$this->now += 10;
+			$this->log->record(SaveFailure::PUT_FILE, $status);
+		}
 
-		$this->assertEquals(new SaveFailure(SaveFailure::PUT_FILE, 404, $this->now), $this->log->last());
+		$this->assertSame(1, $this->appConfigWrites);
+		$this->assertEquals(new SaveFailure(SaveFailure::PUT_FILE, 409, $this->now - 40), $this->log->last());
 	}
 
 	public function testARecordFromTheFutureDoesNotStopNewOnes(): void {
