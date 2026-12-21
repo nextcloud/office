@@ -814,15 +814,28 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertStringStartsWith('http://eo/edit?ui=de%26x%3D1&wopisrc=', $url);
 	}
 
-	public function testBuildEditorUrlAddsNoLaunchSettingsWithoutPlaceholdersForThem(): void {
+	public function testBuildEditorUrlSendsTheLanguageAsLangWhenTheUrlsrcHasNoPlaceholders(): void {
 		$this->mockAppConfig([]);
 
-		// Collabora's urlsrc has no placeholders.
+		// Collabora's urlsrc has no placeholders; it reads lang from the URL.
 		$url = $this->service->buildEditorUrl(
 			'http://code/browser/dist/cool.html?',
 			'http://nc.local/w',
 			'tok',
 			new EditorLaunchSettings('de-DE', 'de-AT', '2'),
+		);
+
+		$this->assertSame('http://code/browser/dist/cool.html?WOPISrc=' . urlencode('http://nc.local/w') . '&access_token=tok&lang=de-DE', $url);
+	}
+
+	public function testBuildEditorUrlSendsNoLangWithoutALanguage(): void {
+		$this->mockAppConfig([]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://code/browser/dist/cool.html?',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings(null, 'de-AT', '2'),
 		);
 
 		$this->assertSame('http://code/browser/dist/cool.html?WOPISrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
@@ -847,6 +860,22 @@ final class DiscoveryServiceTest extends TestCase {
 		$url = $this->service->buildEditorUrl('http://eo/edit<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', 'http://nc.local/w', 'tok');
 
 		$this->assertSame('http://eo/edit?wopisrc=' . urlencode('http://nc.local/w') . '&access_token=tok', $url);
+	}
+
+	public function testBuildEditorUrlSendsNoLangWhenTheUrlsrcHasPlaceholders(): void {
+		$this->mockAppConfig([]);
+
+		// Euro-Office's urlsrc offers UI_LLCC instead, and lang would override it.
+		$url = $this->service->buildEditorUrl(
+			'http://eo/hosting/wopi/word/edit?<ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>&',
+			'http://nc.local/w',
+			'tok',
+			new EditorLaunchSettings('de-DE', null, null),
+		);
+
+		parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+		$this->assertSame('de-DE', $query['ui'] ?? null);
+		$this->assertArrayNotHasKey('lang', $query);
 	}
 
 	public function testBuildEditorUrlNamesWopiSrcAsTheWopiSourcePlaceholderDoes(): void {
