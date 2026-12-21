@@ -10,8 +10,8 @@ declare(strict_types=1);
 namespace OCA\Office\Controller;
 
 use OCA\Office\AppInfo\Application;
-use OCA\Office\Service\DiscoveryService;
-use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCA\Office\Exception\InvalidEditorSettingException;
+use OCA\Office\Service\EditorSettingsWriter;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -25,8 +25,7 @@ class SettingsController extends Controller {
 		string $appName,
 		IRequest $request,
 		private IAppConfig $appConfig,
-		private DiscoveryService $discoveryService,
-		private EditorCapabilitiesRefresher $capabilitiesRefresher,
+		private EditorSettingsWriter $settingsWriter,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -53,41 +52,16 @@ class SettingsController extends Controller {
 	 */
 	#[FrontpageRoute(verb: 'POST', url: '/settings/admin')]
 	public function setAdmin(string $wopi_url, string $public_wopi_url = '', string $callback_url = '', string $disable_certificate_verification = 'no'): DataResponse {
-		foreach (['wopi_url' => $wopi_url, 'public_wopi_url' => $public_wopi_url, 'callback_url' => $callback_url] as $field => $value) {
-			if ($value !== '') {
-				$parsed = parse_url($value);
-				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
-					return new DataResponse(['error' => "$field must use the http or https scheme"], Http::STATUS_BAD_REQUEST);
-				}
-				if (isset($parsed['user']) || isset($parsed['pass'])) {
-					return new DataResponse(['error' => "$field must not contain credentials"], Http::STATUS_BAD_REQUEST);
-				}
-			}
+		try {
+			$reached = $this->settingsWriter->save($wopi_url, $public_wopi_url, $callback_url, $disable_certificate_verification === 'yes');
+		} catch (InvalidEditorSettingException $e) {
+			return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
-
-		$wopiUrl = rtrim($wopi_url, '/');
-		$editorChanged = $wopiUrl !== $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
-		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
-		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($public_wopi_url, '/'));
-		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callback_url, '/'));
-		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disable_certificate_verification === 'yes' ? 'yes' : 'no');
-
-		// The discovery document and proof keys belong to the editor at wopi_url: forget the
-		// previous editor's, but keep a working copy when the save fails to fetch from the same one.
-		if ($editorChanged) {
-			$this->discoveryService->resetCache();
-		}
-		// Fetch now, so the file actions don't wait for the background job and the admin sees
-		// whether Nextcloud reaches the editor server.
-		if ($wopiUrl !== '' && !$this->discoveryService->refresh(force: true, acceptUnsigned: true)) {
+		if (!$reached) {
+			$wopiUrl = rtrim($wopi_url, '/');
 			return new DataResponse([
 				'error' => "Settings saved, but the editor server's discovery could not be read from $wopiUrl/hosting/discovery. The Nextcloud log has the details.",
 			], Http::STATUS_BAD_GATEWAY);
-		}
-		// The capabilities too, once discovery shows the editor answers, so an unreachable one
-		// costs one timeout. They are stored by URL, so the previous editor's no longer read.
-		if ($wopiUrl !== '') {
-			$this->capabilitiesRefresher->refresh();
 		}
 
 		return new DataResponse([]);

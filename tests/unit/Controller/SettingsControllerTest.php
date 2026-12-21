@@ -14,6 +14,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\Service\EditorCapabilitiesStore;
 use OCA\Office\Service\EditorServerClient;
+use OCA\Office\Service\EditorSettingsWriter;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\AuthorizedAdminSetting;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -93,7 +94,7 @@ final class SettingsControllerTest extends TestCase {
 			$logger,
 		);
 
-		return new SettingsController('office', $this->createMock(IRequest::class), $appConfig, $discovery, $refresher);
+		return new SettingsController('office', $this->createMock(IRequest::class), $appConfig, new EditorSettingsWriter($appConfig, $discovery, $refresher));
 	}
 
 	public function testSavingANewEditorUrlFetchesItsDiscoveryRightAway(): void {

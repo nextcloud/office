@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Service;
+
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Exception\InvalidEditorSettingException;
+use OCP\IAppConfig;
+
+/**
+ * Saves the editor server settings, then reads discovery and capabilities from the editor they
+ * name, as the admin page and occ both do.
+ */
+final class EditorSettingsWriter {
+	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
+	public function __construct(
+		private IAppConfig $appConfig,
+		private DiscoveryService $discoveryService,
+		private EditorCapabilitiesRefresher $capabilitiesRefresher,
+	) {
+	}
+
+	/**
+	 * @return bool false when an editor is set and its discovery could not be read; the settings
+	 *              are saved either way
+	 * @throws InvalidEditorSettingException before anything is saved
+	 */
+	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification): bool {
+		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
+			if ($value !== '') {
+				$parsed = parse_url($value);
+				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
+					throw new InvalidEditorSettingException("$field must use the http or https scheme");
+				}
+				if (isset($parsed['user']) || isset($parsed['pass'])) {
+					throw new InvalidEditorSettingException("$field must not contain credentials");
+				}
+			}
+		}
+
+		$wopiUrl = rtrim($wopiUrl, '/');
+		$editorChanged = $wopiUrl !== $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
+		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
+		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
+		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));
+		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disableCertificateVerification ? 'yes' : 'no');
+
+		// The discovery document and proof keys belong to the editor at wopi_url: forget the
+		// previous editor's, but keep a working copy when the save fails to fetch from the same one.
+		if ($editorChanged) {
+			$this->discoveryService->resetCache();
+		}
+		if ($wopiUrl === '') {
+			return true;
+		}
+		// Fetch now, so the file actions don't wait for the background job and the admin sees
+		// whether Nextcloud reaches the editor server.
+		if (!$this->discoveryService->refresh(force: true, acceptUnsigned: true)) {
+			return false;
+		}
+		// The capabilities too, once discovery shows the editor answers, so an unreachable one
+		// costs one timeout. They are stored by URL, so the previous editor's no longer read.
+		$this->capabilitiesRefresher->refresh();
+		return true;
+	}
+}
