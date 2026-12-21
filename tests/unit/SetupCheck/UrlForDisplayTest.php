@@ -24,7 +24,11 @@ final class UrlForDisplayTest extends TestCase {
 			'an @ in the path only' => ['https://nc.example.com/@x', 'https://nc.example.com/@x'],
 			'a URL with credentials in its query only' => ['https://nc.example.com/?next=http://a:b@x', 'https://nc.example.com/?next=http://a:b@x'],
 			'no credentials' => ['http://eo', 'http://eo'],
-			'no scheme' => ['admin:x@nc.example.com', 'admin:x@nc.example.com'],
+			// occ takes any string; the checks quote it on the invalid-URL path too.
+			'no scheme' => ['admin:x@nc.example.com', 'nc.example.com'],
+			'no scheme, a user name' => ['admin@nc.example.com:8080/x', 'nc.example.com:8080/x'],
+			'no scheme, an @ in the path only' => ['nc.example.com/@x', 'nc.example.com/@x'],
+			'scheme-relative' => ['//admin:x@nc.example.com', '//nc.example.com'],
 		];
 	}
 

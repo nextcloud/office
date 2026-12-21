@@ -79,14 +79,23 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertStringContainsString('is not an http or https URL without a user name or password', (string)$result->getDescription());
 	}
 
-	public function testDoesNotRepeatTheCredentialsOfTheCallbackUrl(): void {
-		$this->appConfigValues['callback_url'] = 'https://admin:s3cret@nc.example.com/path';
+	/** @return array<string, array{string, string}> */
+	public static function callbackUrlsWithCredentials(): array {
+		return [
+			'with a scheme' => ['https://admin:s3cret@nc.example.com/path', '"https://nc.example.com/path"'],
+			'without a scheme' => ['admin:s3cret@nc.example.com/path', '"nc.example.com/path"'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('callbackUrlsWithCredentials')]
+	public function testDoesNotRepeatTheCredentialsOfTheCallbackUrl(string $callbackUrl, string $shown): void {
+		$this->appConfigValues['callback_url'] = $callbackUrl;
 
 		$description = (string)$this->check->run()->getDescription();
 
 		$this->assertStringNotContainsString('s3cret', $description);
 		$this->assertStringNotContainsString('admin:', $description);
-		$this->assertStringContainsString('"https://nc.example.com/path"', $description);
+		$this->assertStringContainsString($shown, $description);
 	}
 
 	public function testWarnsWhenTheCallbackHostIsNotATrustedDomain(): void {

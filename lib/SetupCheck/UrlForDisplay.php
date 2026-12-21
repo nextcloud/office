@@ -15,6 +15,8 @@ namespace OCA\Office\SetupCheck;
  */
 final class UrlForDisplay {
 	public static function withoutCredentials(string $url): string {
-		return (string)preg_replace('#^([a-z][a-z0-9+.-]*://)[^/?\#]*@#i', '$1', $url);
+		// The user info ends at the last @ before the first / ? or #, with or without a scheme:
+		// occ takes any string, and a schemeless one is quoted on the invalid-URL path.
+		return (string)preg_replace('#^((?:[a-z][a-z0-9+.-]*:)?//|)[^/?\#]*@#i', '$1', $url);
 	}
 }
