@@ -79,9 +79,15 @@ final class OfficeCheckReportTest extends TestCase {
 		$this->assertSame(['✓ A : b [31mc d'], $report->lines('No editor server.'));
 	}
 
-	public function testLinesStartWithTheHintWhenNoEditorServerIsSet(): void {
-		$report = new OfficeCheckReport(false, [['id' => 'a', 'name' => 'A', 'result' => SetupResult::success()]]);
+	/** Without an editor server most checks have nothing to say: a bare tick would read as passed. */
+	public function testLinesStartWithTheHintAndLeaveOutEmptySuccessesWhenNoEditorServerIsSet(): void {
+		$report = new OfficeCheckReport(false, [
+			['id' => 'a', 'name' => 'A', 'result' => SetupResult::success()],
+			['id' => 'b', 'name' => 'B', 'result' => SetupResult::success('recorded nothing')],
+			['id' => 'c', 'name' => 'C', 'result' => SetupResult::warning()],
+		]);
 
-		$this->assertSame(['⚠ No editor server: give --wopi-url.', '✓ A'], $report->lines('No editor server: give --wopi-url.'));
+		$this->assertSame(['⚠ No editor server: give --wopi-url.', '✓ B: recorded nothing', '⚠ C'], $report->lines('No editor server: give --wopi-url.'));
+		$this->assertSame(['a', 'b', 'c'], array_column($report->toArray()['checks'], 'id'), 'the JSON keeps every check');
 	}
 }

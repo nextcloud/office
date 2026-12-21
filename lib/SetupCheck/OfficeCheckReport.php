@@ -65,7 +65,8 @@ final readonly class OfficeCheckReport {
 	}
 
 	/**
-	 * One line per check, marked by its severity, after a warning when no editor server is set.
+	 * One line per check, marked by its severity, after a warning when no editor server is set, and
+	 * then without the successes that have nothing to say.
 	 * Results quote configured values: the caller prints the lines as text, not console markup.
 	 *
 	 * @param string $noEditor what to do when no editor server is set, which differs by command
@@ -75,6 +76,9 @@ final readonly class OfficeCheckReport {
 		$lines = $this->configured ? [] : ['⚠ ' . $noEditor];
 		foreach ($this->results as ['name' => $name, 'result' => $result]) {
 			$description = $result->getDescription() ?? '';
+			if (!$this->configured && $description === '' && $result->getSeverity() === SetupResult::SUCCESS) {
+				continue;
+			}
 			$mark = match ($result->getSeverity()) {
 				SetupResult::SUCCESS => '✓',
 				SetupResult::WARNING => '⚠',
