@@ -47,7 +47,7 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 			'owner' => ['owner', $flags(true, true), ['u1', '']],
 			'recipient, read-only' => ['recipientReadOnly', $flags(false, false), ['u2', '']],
 			'recipient with write, in a shared folder' => ['recipientInSharedFolder', $flags(true, true), ['u2', '/matrix-folder']],
-			'recipient who may create but not edit, in a shared folder' => ['recipientCreateOnly', $flags(false, false), ['u2', '/matrix-create-only']],
+			'recipient who may create but not edit, in a shared folder' => ['recipientCreateOnly', $flags(false, false), ['u2', '/from-u1-create-only']],
 			'file shared directly, with write (its mount root)' => ['directShareWithWrite', $flags(true, false), ['u2', '']],
 			'shared folder with edit, no create, file at its root' => ['editNoCreateAtShareRoot', $flags(true, true), ['u2', '']],
 			'shared folder with edit, no create, file in a subfolder' => ['editNoCreateInSubfolder', $flags(true, false), ['u2', '']],
@@ -128,6 +128,12 @@ final class WopiRightsMatrixTest extends ScenarioTestCase {
 		$this->newFolder($this->u1, '/matrix-create-only');
 		$file = $this->upload($this->u1, 'template.odt', '/matrix-create-only/doc.odt');
 		$this->share($this->u1, ['path' => '/matrix-create-only', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::READ_CREATE]);
+		// The recipient keeps the share under another path than the owner's, so a copy placed by the owner's path shows.
+		$moved = static::$http->request('MOVE', '/remote.php/dav/files/' . $this->u2 . '/matrix-create-only', [
+			'auth' => [$this->u2, self::PASSWORD],
+			'headers' => ['Destination' => self::baseUrl() . '/remote.php/dav/files/' . $this->u2 . '/from-u1-create-only'],
+		]);
+		$this->assertStatus(201, $moved, 'recipient moves the share');
 		return $this->open($this->u2, $file, EditorProfile::euroOffice());
 	}
 
