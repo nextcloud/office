@@ -112,6 +112,10 @@ class DiscoveryService {
 			if ($parsed->getName() !== 'wopi-discovery') {
 				throw new \UnexpectedValueException('The answer is not a WOPI discovery document but <' . $parsed->getName() . '>');
 			}
+			// It is stored as it came, and MySQL and PostgreSQL refuse text that isn't UTF-8.
+			if (!mb_check_encoding($xml, 'UTF-8')) {
+				throw new \UnexpectedValueException('The WOPI discovery document is not UTF-8');
+			}
 		} catch (\Throwable $e) {
 			$localCache->set(self::FAILURE_CACHE_KEY, true, self::FAILURE_CACHE_TTL);
 			// Only an error while nothing works yet; with a stored copy the editor still opens, and
