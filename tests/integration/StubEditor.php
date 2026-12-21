@@ -167,12 +167,13 @@ final class StubEditor {
 		}
 		$modulus = base64_encode($details['rsa']['n']);
 		$exponent = base64_encode($details['rsa']['e']);
-		// The placeholders Euro-Office's urlsrc carries; each action of a .docx has its own path.
-		$urlsrcFor = static fn (string $action): string => htmlspecialchars($url . '/hosting/wopi/word/' . $action . '?<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', ENT_XML1);
+		// The placeholders Euro-Office's urlsrc carries. Its mobile actions are its edit and view
+		// pages with mobile=1, which its WOPI page reads to load the mobile editor.
+		$urlsrcFor = static fn (string $mode, string $mobile = ''): string => htmlspecialchars($url . '/hosting/wopi/word/' . $mode . '?' . $mobile . '<rs=DC_LLCC&><dchat=DISABLE_CHAT&><embed=EMBEDDED&><thm=THEME_ID&><ui=UI_LLCC&><wopisrc=WOPI_SOURCE&>', ENT_XML1);
 		$urlsrc = $urlsrcFor('edit');
 		$view = $urlsrcFor('view');
-		$mobileEdit = $urlsrcFor('mobileEdit');
-		$mobileView = $urlsrcFor('mobileView');
+		$mobileEdit = $urlsrcFor('edit', 'mobile=1&');
+		$mobileView = $urlsrcFor('view', 'mobile=1&');
 
 		return <<<XML
 			<?xml version="1.0" encoding="utf-8"?>

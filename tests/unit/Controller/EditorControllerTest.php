@@ -39,6 +39,7 @@ final class EditorControllerTest extends TestCase {
 	private array $initialState = [];
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
+	private bool $phone = false;
 	private EditorController $controller;
 	private Wopi $session;
 
@@ -68,6 +69,8 @@ final class EditorControllerTest extends TestCase {
 		$this->discoveryService->method('getUrlSrcs')->willReturn([
 			'edit' => 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>',
 			'view' => 'http://eo-internal/hosting/wopi/word/view?<rs=DC_LLCC&>',
+			'mobileEdit' => 'http://eo-internal/hosting/wopi/word/edit?mobile=1&<rs=DC_LLCC&>',
+			'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&<rs=DC_LLCC&>',
 		]);
 
 		$this->controller = new EditorController(
@@ -81,8 +84,15 @@ final class EditorControllerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			'alice',
-			new EditorActionChooser($this->createMock(IRequest::class)),
+			new EditorActionChooser($this->request()),
 		);
+	}
+
+	/** A request whose user agent is a phone's when $this->phone says so. */
+	private function request(): IRequest {
+		$request = $this->createMock(IRequest::class);
+		$request->method('isUserAgent')->willReturnCallback(fn (): bool => $this->phone);
+		return $request;
 	}
 
 	private function initialStateRecorder(): IInitialState {
@@ -93,18 +103,24 @@ final class EditorControllerTest extends TestCase {
 		return $initialState;
 	}
 
-	/** @return array<string, array{bool, string}> */
+	/** @return array<string, array{bool, bool, string}> */
 	public static function sessionRights(): array {
-		return ['read only' => [false, 'view'], 'can write' => [true, 'edit']];
+		return [
+			'read only' => [false, false, 'view?'],
+			'can write' => [true, false, 'edit?'],
+			'read only, phone' => [false, true, 'view?mobile=1&'],
+			'can write, phone' => [true, true, 'edit?mobile=1&'],
+		];
 	}
 
-	/** A session that can't write opens the editor's view action. */
+	/** A session that can't write opens the editor's view action, and a phone its mobile editor. */
 	#[\PHPUnit\Framework\Attributes\DataProvider('sessionRights')]
-	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, string $action): void {
+	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, bool $phone, string $page): void {
+		$this->phone = $phone;
 		$this->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());
 		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
-			->with('http://eo-internal/hosting/wopi/word/' . $action . '?<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
-			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $action . '?wopisrc=x&access_token=tok123');
+			->with('http://eo-internal/hosting/wopi/word/' . $page . '<rs=DC_LLCC&>', $this->anything(), 'tok123', $this->anything())
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/' . $page . 'wopisrc=x&access_token=tok123');
 
 		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82));
 	}

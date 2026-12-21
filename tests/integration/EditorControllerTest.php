@@ -60,7 +60,7 @@ class EditorControllerTest extends IntegrationTestCase {
 		]);
 
 		$this->assertSame(200, $response->getStatusCode());
-		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/mobileEdit?', $this->editorUrlFrom($response));
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?mobile=1&', $this->editorUrlFrom($response));
 	}
 
 	public function testOpenReturns415ForAFileTypeTheEditorDoesNotHandle(): void {
