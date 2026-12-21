@@ -48,7 +48,7 @@ final class WopiUserScope {
 		// the public share key. With the editor as acting user it would need the editor's
 		// private key, which only a login session holds, and every save would fail.
 		// Saves are allowed here all the same, as other WOPI hosts allow them, although the
-		// server can then lose or corrupt the previous version; the PerUserEncryptionKeys
+		// server may then lose or corrupt the previous version; the PerUserEncryptionKeys
 		// setup check tells the admin so.
 		if ($this->encryptionMode->usesPerUserKeys()) {
 			return;

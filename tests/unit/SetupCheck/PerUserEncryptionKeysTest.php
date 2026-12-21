@@ -38,7 +38,7 @@ final class PerUserEncryptionKeysTest extends TestCase {
 		$this->assertSame('office', $check->getCategory());
 		$this->assertSame($severity, $result->getSeverity());
 		if ($severity === SetupResult::WARNING) {
-			$this->assertSame('Encryption uses per-user keys. Documents saved through Nextcloud Office can lose or corrupt their previous version in this mode. This is a limitation of server-side encryption with per-user keys, not of Nextcloud Office.', $result->getDescription());
+			$this->assertSame('Encryption uses per-user keys. Documents saved through Nextcloud Office may lose or corrupt their previous version in this mode.', $result->getDescription());
 			$this->assertNull($result->getLinkToDoc());
 		}
 	}

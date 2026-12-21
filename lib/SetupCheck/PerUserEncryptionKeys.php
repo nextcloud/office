@@ -18,7 +18,7 @@ use OCP\SetupCheck\SetupResult;
 
 /**
  * Saves through the editor are allowed with per-user encryption keys, but for a write without a
- * login session the server can lose or corrupt the previous version in that mode: warn the admin.
+ * login session the server may lose or corrupt the previous version in that mode: warn the admin.
  */
 final class PerUserEncryptionKeys implements ISetupCheck {
 	public function __construct(
@@ -45,6 +45,6 @@ final class PerUserEncryptionKeys implements ISetupCheck {
 		if ($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '') === '' || !$this->encryptionMode->usesPerUserKeys()) {
 			return SetupResult::success();
 		}
-		return SetupResult::warning($this->l10n->t('Encryption uses per-user keys. Documents saved through Nextcloud Office can lose or corrupt their previous version in this mode. This is a limitation of server-side encryption with per-user keys, not of Nextcloud Office.'));
+		return SetupResult::warning($this->l10n->t('Encryption uses per-user keys. Documents saved through Nextcloud Office may lose or corrupt their previous version in this mode.'));
 	}
 }
