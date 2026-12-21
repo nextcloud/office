@@ -13,6 +13,7 @@ use OCA\Office\Capabilities;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\NewDocumentTypes;
 use OCP\App\IAppManager;
+use OCP\IAppConfig;
 use OCP\IL10N;
 use OCP\IUser;
 use OCP\IUserSession;
@@ -21,6 +22,7 @@ use PHPUnit\Framework\TestCase;
 final class CapabilitiesTest extends TestCase {
 	private bool $loggedIn = true;
 	private bool $appEnabled = true;
+	private string $wopiUrl = 'http://eo.example.com';
 	/** @var list<string> */
 	private array $editable = ['docx', 'xlsx', 'pptx'];
 	private const array MIMES = [
@@ -43,8 +45,20 @@ final class CapabilitiesTest extends TestCase {
 		$discovery->expects($this->never())->method('ensureAvailable');
 		$discovery->expects($this->never())->method('refreshProofKeys');
 
-		return (new Capabilities($appManager, $userSession, $discovery, new NewDocumentTypes($discovery, $this->createMock(IL10N::class))))
-			->getCapabilities();
+		return $this->capabilityObject($appManager, $userSession, $discovery)->getCapabilities();
+	}
+
+	private function capabilityObject(?IAppManager $appManager = null, ?IUserSession $userSession = null, ?DiscoveryService $discovery = null): Capabilities {
+		$discovery ??= $this->createMock(DiscoveryService::class);
+		$appConfig = $this->createMock(IAppConfig::class);
+		$appConfig->method('getValueString')->willReturnCallback(fn (string $app, string $key, string $default = ''): string => $key === 'wopi_url' ? $this->wopiUrl : $default);
+		return new Capabilities(
+			$appManager ?? $this->createMock(IAppManager::class),
+			$userSession ?? $this->createMock(IUserSession::class),
+			$appConfig,
+			$discovery,
+			new NewDocumentTypes($discovery, $this->createMock(IL10N::class)),
+		);
 	}
 
 	public function testPublishesExactlyTheMinimalFields(): void {
@@ -66,6 +80,12 @@ final class CapabilitiesTest extends TestCase {
 
 	public function testNothingForAUserOutsideTheAppsGroups(): void {
 		$this->appEnabled = false;
+		$this->assertSame([], $this->capabilities());
+	}
+
+	/** Clients may take the block's presence to mean office can open files. */
+	public function testNothingWithoutAnEditorServer(): void {
+		$this->wopiUrl = '';
 		$this->assertSame([], $this->capabilities());
 	}
 
