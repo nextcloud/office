@@ -17,7 +17,11 @@ use OCA\Office\Middleware\SaveFailureMiddleware;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
+use OCA\Office\SetupCheck\EditorCallbackSetupCheck;
+use OCA\Office\SetupCheck\EditorConnectionSetupCheck;
 use OCA\Office\SetupCheck\PerUserEncryptionKeys;
+use OCA\Office\SetupCheck\ProofKeySetupCheck;
+use OCA\Office\SetupCheck\SaveFailureSetupCheck;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -64,6 +68,10 @@ final class Application extends App implements IBootstrap {
 		$context->registerMiddleware(SaveFailureMiddleware::class);
 
 		$context->registerSetupCheck(PerUserEncryptionKeys::class);
+		$context->registerSetupCheck(EditorConnectionSetupCheck::class);
+		$context->registerSetupCheck(EditorCallbackSetupCheck::class);
+		$context->registerSetupCheck(ProofKeySetupCheck::class);
+		$context->registerSetupCheck(SaveFailureSetupCheck::class);
 	}
 
 	#[\Override]

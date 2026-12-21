@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\SetupCheck;
+
+use OCA\Office\Service\DiscoveryFetchLog;
+use OCA\Office\Service\DiscoveryFetchProblem;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\SetupCheck\EditorConnectionSetupCheck;
+use OCA\Office\Tests\Unit\Support\AppConfigFake;
+use OCA\Office\Tests\Unit\Support\SetupCheckFakes;
+use OCP\SetupCheck\SetupResult;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+
+final class EditorConnectionSetupCheckTest extends TestCase {
+	use AppConfigFake;
+	use SetupCheckFakes;
+
+	private DiscoveryService&MockObject $discovery;
+	private DiscoveryFetchLog $fetchLog;
+	private EditorConnectionSetupCheck $check;
+
+	protected function setUp(): void {
+		$appConfig = $this->fakeAppConfig();
+		$this->appConfigValues['wopi_url'] = 'http://eo/';
+		$this->discovery = $this->createMock(DiscoveryService::class);
+		// The check never fetches.
+		$this->discovery->expects($this->never())->method('refresh');
+		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock());
+		$this->check = new EditorConnectionSetupCheck($appConfig, $this->discovery, $this->fetchLog, $this->fakeClock(), $this->fakeDateTimeFormatter(), $this->fakeL10n());
+	}
+
+	private function storedDiscovery(bool $stored): void {
+		$this->discovery->method('isAvailable')->willReturn($stored);
+	}
+
+	public function testSaysWhenNoEditorServerIsSetUp(): void {
+		unset($this->appConfigValues['wopi_url']);
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::INFO, $result->getSeverity());
+		$this->assertSame('No editor server is set up.', $result->getDescription());
+	}
+
+	public function testPassesWithARecentFetchAndSaysWhen(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordSuccess('http://eo');
+		$this->now += 900;
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::SUCCESS, $result->getSeverity());
+		$this->assertSame('Discovery read from http://eo at @' . ($this->now - 900) . '.', $result->getDescription());
+	}
+
+	public function testFailsWhenTheLastFetchGotNoAnswerAndNamesTheReasonAndTheCopyInUse(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordSuccess('http://eo');
+		$this->now += 900;
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, 'cURL error 7: connection refused');
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertSame(
+			'Nextcloud could not read the editor server\'s discovery from http://eo/hosting/discovery at @' . $this->now . ': there was no usable answer (cURL error 7: connection refused).'
+			. ' Office keeps using the copy read at @' . ($this->now - 900) . '. Run "occ office:check" to try again now.',
+			$result->getDescription(),
+		);
+	}
+
+	public function testFailsWhenTheAnswerWasNotDiscovery(): void {
+		$this->storedDiscovery(false);
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::NotDiscovery, 'The answer is not a WOPI discovery document but <html>');
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertStringContainsString('the answer was not WOPI discovery (The answer is not a WOPI discovery document but <html>)', (string)$result->getDescription());
+		$this->assertStringContainsString('Documents can\'t be opened until it is read.', (string)$result->getDescription());
+	}
+
+	public function testLeavesAnEditorThatDroppedItsProofKeysToTheProofKeyCheck(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordSuccess('http://eo');
+		$this->now += 60;
+		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::ProofKeysDropped, '');
+
+		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
+	}
+
+	public function testWarnsWhenDiscoveryWasNotReadForADay(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordSuccess('http://eo');
+		$this->now += EditorConnectionSetupCheck::STALE_AFTER + 1;
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
+		$this->assertStringContainsString('last read from http://eo at @' . ($this->now - EditorConnectionSetupCheck::STALE_AFTER - 1), (string)$result->getDescription());
+		$this->assertStringContainsString('check that background jobs run', (string)$result->getDescription());
+	}
+
+	public function testADayOldFetchIsStillFresh(): void {
+		$this->storedDiscovery(true);
+		$this->fetchLog->recordSuccess('http://eo');
+		$this->now += EditorConnectionSetupCheck::STALE_AFTER;
+
+		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
+	}
+
+	public function testFailsWhenDiscoveryWasNeverRead(): void {
+		$this->storedDiscovery(false);
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertSame('Discovery has not been read from http://eo yet. Run "occ office:check" or save the Office admin settings.', $result->getDescription());
+	}
+
+	public function testOnlyInformsWhenDiscoveryIsStoredFromBeforeFetchesWereRecorded(): void {
+		$this->storedDiscovery(true);
+
+		$this->assertSame(SetupResult::INFO, $this->check->run()->getSeverity());
+	}
+
+	public function testIgnoresTheRecordOfAPreviousEditorServer(): void {
+		$this->storedDiscovery(false);
+		$this->fetchLog->recordSuccess('http://old-eo');
+
+		$this->assertSame(SetupResult::ERROR, $this->check->run()->getSeverity());
+	}
+}

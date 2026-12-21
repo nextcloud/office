@@ -1,0 +1,92 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\SetupCheck;
+
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Service\DiscoveryFetchLog;
+use OCA\Office\Service\DiscoveryFetchProblem;
+use OCA\Office\Service\DiscoveryService;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IAppConfig;
+use OCP\IDateTimeFormatter;
+use OCP\IL10N;
+use OCP\SetupCheck\ISetupCheck;
+use OCP\SetupCheck\SetupResult;
+
+/**
+ * Whether Nextcloud reads the editor server's discovery: from the record of the last fetches,
+ * so the admin overview never waits on the editor. `occ office:check` fetches first.
+ */
+final class EditorConnectionSetupCheck implements ISetupCheck {
+	// The background job fetches every 15 minutes; a day without a success means it doesn't run.
+	public const int STALE_AFTER = 24 * 3600;
+
+	public function __construct(
+		private IAppConfig $appConfig,
+		private DiscoveryService $discovery,
+		private DiscoveryFetchLog $fetchLog,
+		private ITimeFactory $timeFactory,
+		private IDateTimeFormatter $dateTimeFormatter,
+		private IL10N $l10n,
+	) {
+	}
+
+	#[\Override]
+	public function getCategory(): string {
+		return 'office';
+	}
+
+	#[\Override]
+	public function getName(): string {
+		return $this->l10n->t('Office editor server');
+	}
+
+	#[\Override]
+	public function run(): SetupResult {
+		$editorUrl = rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
+		if ($editorUrl === '') {
+			return SetupResult::info($this->l10n->t('No editor server is set up.'));
+		}
+
+		$state = $this->fetchLog->forEditor($editorUrl);
+		$stored = $this->discovery->isAvailable();
+		$failedAt = $state?->failedAt;
+		// An editor that dropped its proof keys answered; the proof key check reports that.
+		if ($state !== null && $failedAt !== null && $state->isFailing() && $state->problem !== DiscoveryFetchProblem::ProofKeysDropped) {
+			$why = $state->problem === DiscoveryFetchProblem::NotDiscovery
+				? $this->l10n->t('the answer was not WOPI discovery')
+				: $this->l10n->t('there was no usable answer');
+			$fallback = $stored && $state->succeededAt !== null
+				? $this->l10n->t('Office keeps using the copy read at %s.', [$this->time($state->succeededAt)])
+				: $this->l10n->t('Documents can\'t be opened until it is read.');
+			return SetupResult::error(
+				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s (%4$s).', [$editorUrl . '/hosting/discovery', $this->time($failedAt), $why, $state->detail])
+				. ' ' . $fallback . ' ' . $this->l10n->t('Run "occ office:check" to try again now.'),
+			);
+		}
+
+		$succeededAt = $state?->succeededAt;
+		if ($succeededAt === null) {
+			return $stored
+				? SetupResult::info($this->l10n->t('Discovery from %s is stored, but when it was last read is not recorded yet. The background job records it within 15 minutes; "occ office:check" reads it now.', [$editorUrl]))
+				: SetupResult::error($this->l10n->t('Discovery has not been read from %s yet. Run "occ office:check" or save the Office admin settings.', [$editorUrl]));
+		}
+
+		if ($succeededAt < $this->timeFactory->getTime() - self::STALE_AFTER) {
+			return SetupResult::warning($this->l10n->t('Discovery was last read from %1$s at %2$s. It is read every 15 minutes in the background; check that background jobs run.', [$editorUrl, $this->time($succeededAt)]));
+		}
+
+		return SetupResult::success($this->l10n->t('Discovery read from %1$s at %2$s.', [$editorUrl, $this->time($succeededAt)]));
+	}
+
+	private function time(int $timestamp): string {
+		return $this->dateTimeFormatter->formatDateTime($timestamp);
+	}
+}
