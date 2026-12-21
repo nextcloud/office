@@ -14,6 +14,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\NewDocumentTypes;
 use OCP\App\IAppManager;
 use OCP\Capabilities\ICapability;
+use OCP\Capabilities\IInitialStateExcludedCapability;
 use OCP\IAppConfig;
 use OCP\IUserSession;
 
@@ -22,9 +23,10 @@ use OCP\IUserSession;
  * documents. The field names are richdocuments', so a client reading those maps one to one.
  * No server URLs or settings: every user of the app reads this.
  *
- * Built into every page load, so it reads only what is stored and never asks the editor.
+ * Every client's capabilities request reads it, so it reads only what is stored and never asks
+ * the editor. Pages don't read it, so it is left out of their initial state.
  */
-final class Capabilities implements ICapability {
+final class Capabilities implements ICapability, IInitialStateExcludedCapability {
 	public function __construct(
 		private IAppManager $appManager,
 		private IUserSession $userSession,

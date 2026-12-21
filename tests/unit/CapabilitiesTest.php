@@ -13,6 +13,7 @@ use OCA\Office\Capabilities;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\NewDocumentTypes;
 use OCP\App\IAppManager;
+use OCP\Capabilities\IInitialStateExcludedCapability;
 use OCP\IAppConfig;
 use OCP\IL10N;
 use OCP\IUser;
@@ -87,6 +88,11 @@ final class CapabilitiesTest extends TestCase {
 	public function testNothingWithoutAnEditorServer(): void {
 		$this->wopiUrl = '';
 		$this->assertSame([], $this->capabilities());
+	}
+
+	/** Every page's initial state would carry it, and no page reads it there: clients ask OCS. */
+	public function testIsLeftOutOfEveryPagesInitialState(): void {
+		$this->assertInstanceOf(IInitialStateExcludedCapability::class, $this->capabilityObject());
 	}
 
 	public function testNothingWithoutAUser(): void {
