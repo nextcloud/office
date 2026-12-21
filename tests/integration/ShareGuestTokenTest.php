@@ -90,7 +90,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		];
 	}
 
-	/** A link that can't edit opens the editor's view action, so the editor takes no lock. */
+	/** A link session that can't write opens the editor's view action. */
 	#[DataProvider('linkPermissionsAndActions')]
 	public function testOpenShareOpensTheEditorsActionForWhatTheLinkLets(int $permissions, string $action): void {
 		$file = $this->createTestFile('share-action-' . $action . '.docx');

@@ -97,7 +97,7 @@ final class EditorControllerTest extends TestCase {
 		return ['read only' => [false, 'view'], 'can write' => [true, 'edit']];
 	}
 
-	/** A session that can't write opens the editor's view action, so the editor takes no lock. */
+	/** A session that can't write opens the editor's view action. */
 	#[\PHPUnit\Framework\Attributes\DataProvider('sessionRights')]
 	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, string $action): void {
 		$this->session->setRightsCeiling(WopiTokenIssuer::ceiling($canWrite, false)->names());

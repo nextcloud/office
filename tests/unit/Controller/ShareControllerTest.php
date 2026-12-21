@@ -191,7 +191,7 @@ final class ShareControllerTest extends TestCase {
 		return ['view only' => [false, 'view'], 'can edit' => [true, 'edit']];
 	}
 
-	/** A session that can't write opens the editor's view action, so the editor takes no lock. */
+	/** A session that can't write opens the editor's view action. */
 	#[\PHPUnit\Framework\Attributes\DataProvider('linkRights')]
 	public function testOpensTheEditorsActionForWhatTheSessionWasIssuedWith(bool $canWrite, string $action): void {
 		$issued = $this->wopi();
