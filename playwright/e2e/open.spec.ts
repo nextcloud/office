@@ -22,5 +22,8 @@ test('opens a markdown file in Text', async ({ page, upload }) => {
 	await page.locator('#app-navigation-vue').getByRole('link', { name: 'Text document' }).click()
 	await page.locator('.office-overview__files').getByText('note.md').click()
 
-	await expect(page.locator('.editor').getByRole('textbox')).toContainText('Office e2e note')
+	// The overview opens the file through Files: a full page load, then the viewer starts Text,
+	// which opens its session. On CI runners that has taken up to 9 s, past expect's 5 s default.
+	await expect(page).toHaveURL(/\/apps\/files\/files\/\d+\?.*openfile=true/)
+	await expect(page.locator('.editor').getByRole('textbox')).toContainText('Office e2e note', { timeout: 30_000 })
 })
