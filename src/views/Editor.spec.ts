@@ -84,8 +84,12 @@ describe('Editor', () => {
 	describe('messages from the editor', () => {
 		const loaded = JSON.stringify({ MessageId: 'App_LoadingStatus', Values: { Status: 'Document_Loaded' } })
 
-		function receive(data: string, origin: string) {
-			window.dispatchEvent(new MessageEvent('message', { data, origin }))
+		function receive(data: string, origin: string, source: MessageEventSource | null) {
+			window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
+		}
+
+		function editorFrame(wrapper: ReturnType<typeof mount>): Window {
+			return (wrapper.get('iframe').element as HTMLIFrameElement).contentWindow!
 		}
 
 		beforeEach(() => {
@@ -97,13 +101,17 @@ describe('Editor', () => {
 			vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
 		})
 
-		it('titles the page with the file name once the editor\'s origin reports the document loaded', () => {
-			const wrapper = mount(Editor)
+		it('titles the page with the file name once the editor frame reports the document loaded', () => {
+			const wrapper = mount(Editor, { attachTo: document.body })
+			const frame = editorFrame(wrapper)
 
-			receive(loaded, 'http://nc')
+			receive(loaded, 'http://nc', frame)
 			expect(document.title).toBe('Nextcloud')
 
-			receive(loaded, 'http://eo')
+			receive(loaded, 'http://eo', window)
+			expect(document.title).toBe('Nextcloud')
+
+			receive(loaded, 'http://eo', frame)
 			expect(document.title).toBe('test.docx')
 
 			wrapper.unmount()
@@ -111,10 +119,10 @@ describe('Editor', () => {
 
 		it('answers the editor frame with Host_PostmessageReady, to the editor\'s origin', () => {
 			const wrapper = mount(Editor, { attachTo: document.body })
-			const frame = wrapper.get('iframe').element as HTMLIFrameElement
-			const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+			const frame = editorFrame(wrapper)
+			const postMessage = vi.spyOn(frame, 'postMessage').mockImplementation(() => {})
 
-			receive(loaded, 'http://eo')
+			receive(loaded, 'http://eo', frame)
 
 			expect(postMessage).toHaveBeenCalledOnce()
 			const [data, target] = postMessage.mock.calls[0] as unknown as [string, string]

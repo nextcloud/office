@@ -11,7 +11,10 @@ import { hostMessage, parseEditorMessage } from '../utils/editorMessages.ts'
 export interface UseEditorMessagesOptions {
 	/** The URL the editor page loads; only its origin may send messages. */
 	editorUrl: string
-	/** The editor's window, where the page's messages go: the iframe's `contentWindow`. */
+	/**
+	 * The editor's window, the iframe's `contentWindow`: the page's messages go
+	 * there, and only messages it sent are read.
+	 */
 	editorWindow: MaybeRefOrGetter<Pick<Window, 'postMessage'> | null | undefined>
 	/** The window the editor's messages arrive on. Defaults to `window`. */
 	hostWindow?: EventTarget
@@ -19,8 +22,9 @@ export interface UseEditorMessagesOptions {
 
 /**
  * The editor page's side of the WOPI postMessage exchange: takes messages
- * from the editor's origin only and raises one event per thing the page acts
- * on, whichever editor sent it. The listener goes with the calling scope.
+ * from the editor's frame and origin only, and raises one event per thing the
+ * page acts on, whichever editor sent it. The listener goes with the calling
+ * scope.
  *
  * Once the editor reports its document loaded, the page answers with
  * Host_PostmessageReady before anything else: Collabora ignores host messages
@@ -40,7 +44,10 @@ export function useEditorMessages(options: UseEditorMessagesOptions) {
 	}
 
 	useEventListener(options.hostWindow ?? window, 'message', (event: MessageEvent) => {
-		if (event.origin !== editorOrigin) {
+		// The origin alone would also admit another window of the editor's site,
+		// such as a second tab or a popup the editor opened
+		const editorWindow = toValue(options.editorWindow)
+		if (event.origin !== editorOrigin || !editorWindow || event.source !== editorWindow) {
 			return
 		}
 		const message = parseEditorMessage(event.data)

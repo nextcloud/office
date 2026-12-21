@@ -21,7 +21,9 @@ function setup() {
 	const editorWindow = { postMessage: vi.fn() }
 	const scope = effectScope()
 	const channel = scope.run(() => useEditorMessages({ editorUrl, editorWindow, hostWindow }))!
-	const receive = (data: unknown, origin = editorOrigin) => hostWindow.dispatchEvent(new MessageEvent('message', { data, origin }))
+	const receive = (data: unknown, origin = editorOrigin, source: unknown = editorWindow) => hostWindow.dispatchEvent(
+		new MessageEvent('message', { data, origin, source: source as MessageEventSource | null }),
+	)
 	// What the editor received, as [MessageId, targetOrigin, data was a string]
 	const sent = () => editorWindow.postMessage.mock.calls.map(([data, target]) => [
 		typeof data === 'string' ? JSON.parse(data).MessageId : data,
@@ -81,6 +83,25 @@ describe('useEditorMessages', () => {
 
 		expect(loaded).not.toHaveBeenCalled()
 		expect(close).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['another window', { postMessage: vi.fn() }],
+		['no window', null],
+	])('ignores a message from the editor\'s origin sent by %s', (_label, source) => {
+		const { scope, channel, receive, sent } = setup()
+		stop = () => scope.stop()
+		const loaded = vi.fn()
+		const close = vi.fn()
+		channel.onDocumentLoaded(loaded)
+		channel.onClose(close)
+
+		receive(documentLoaded, editorOrigin, source)
+		receive(message('UI_Close'), editorOrigin, source)
+
+		expect(loaded).not.toHaveBeenCalled()
+		expect(close).not.toHaveBeenCalled()
+		expect(sent()).toEqual([])
 	})
 
 	it('removes its message listener when its scope ends', () => {
@@ -181,7 +202,7 @@ describe('useEditorMessages', () => {
 			expect(JSON.parse(data)).toEqual({ MessageId: 'Get_User_State', SendTime: expect.any(Number), Values: { a: 1 } })
 		})
 
-		it('still raises documentLoaded when the editor frame has no window to answer', () => {
+		it('ignores messages while the page has no editor frame window, even one without a source', () => {
 			const hostWindow = new EventTarget()
 			const scope = effectScope()
 			stop = () => scope.stop()
@@ -189,9 +210,9 @@ describe('useEditorMessages', () => {
 			const loaded = vi.fn()
 			channel.onDocumentLoaded(loaded)
 
-			hostWindow.dispatchEvent(new MessageEvent('message', { data: documentLoaded, origin: editorOrigin }))
+			hostWindow.dispatchEvent(new MessageEvent('message', { data: documentLoaded, origin: editorOrigin, source: null }))
 
-			expect(loaded).toHaveBeenCalledOnce()
+			expect(loaded).not.toHaveBeenCalled()
 		})
 	})
 
