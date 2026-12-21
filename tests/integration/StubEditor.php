@@ -174,6 +174,8 @@ final class StubEditor {
 		$view = $urlsrcFor('view');
 		$mobileEdit = $urlsrcFor('edit', 'mobile=1&');
 		$mobileView = $urlsrcFor('view', 'mobile=1&');
+		// As Collabora offers a PDF: only view_comment.
+		$viewComment = $urlsrcFor('view_comment');
 
 		return <<<XML
 			<?xml version="1.0" encoding="utf-8"?>
@@ -190,6 +192,9 @@ final class StubEditor {
 					</app>
 					<app name="application/vnd.oasis.opendocument.spreadsheet">
 						<action name="edit" ext="ods" urlsrc="{$urlsrc}"/>
+					</app>
+					<app name="application/pdf">
+						<action name="view_comment" ext="pdf" urlsrc="{$viewComment}"/>
 					</app>
 					<app name="Capabilities">
 						<action name="getinfo" ext="" requires="locks,update" urlsrc="{$url}/elsewhere/capabilities"/>

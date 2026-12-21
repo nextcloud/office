@@ -36,18 +36,19 @@ final class EditorActionChooser {
 
 	/**
 	 * Whether the editor opens a file with these actions, for any session: every order below ends
-	 * with edit and view.
+	 * with edit, view and view_comment.
 	 *
 	 * @param array<string, string> $urlsrcs discovery's urlsrc by action, for the file's extension
 	 */
 	public static function opens(array $urlsrcs): bool {
-		return isset($urlsrcs['edit']) || isset($urlsrcs['view']);
+		return isset($urlsrcs['edit']) || isset($urlsrcs['view']) || isset($urlsrcs['view_comment']);
 	}
 
 	/**
 	 * The urlsrc of the first offered action in the order that fits the session. Each order ends
 	 * with the other mode, so a session gets an editor whenever discovery offers one: an editor
-	 * opened for edit without write falls back to view itself.
+	 * opened for edit without write falls back to view itself. view_comment comes last: Collabora
+	 * offers a PDF with nothing else.
 	 *
 	 * @param array<string, string> $urlsrcs discovery's urlsrc by action, for the file's extension
 	 * @param Rights $rights what the session was issued with
@@ -56,16 +57,16 @@ final class EditorActionChooser {
 	public function choose(array $urlsrcs, Rights $rights): string {
 		$phone = $this->request->isUserAgent(self::PHONES);
 		$actions = match ([$rights->has(WopiRight::Write), $phone]) {
-			[true, false] => ['edit', 'view'],
-			[false, false] => ['view', 'edit'],
-			[true, true] => ['mobileEdit', 'edit', 'mobileView', 'view'],
-			[false, true] => ['mobileView', 'view', 'mobileEdit', 'edit'],
+			[true, false] => ['edit', 'view', 'view_comment'],
+			[false, false] => ['view', 'edit', 'view_comment'],
+			[true, true] => ['mobileEdit', 'edit', 'mobileView', 'view', 'view_comment'],
+			[false, true] => ['mobileView', 'view', 'mobileEdit', 'edit', 'view_comment'],
 		};
 		foreach ($actions as $action) {
 			if (isset($urlsrcs[$action])) {
 				return $urlsrcs[$action];
 			}
 		}
-		throw new \LogicException('The editor offers neither edit nor view for this file');
+		throw new \LogicException('The editor offers neither edit, view nor view_comment for this file');
 	}
 }
