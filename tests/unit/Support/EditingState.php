@@ -24,7 +24,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The real EditingAvailability and EditingOffResponder over stubbed server APIs, for unit tests of
- * the classes that ask them. The fields can be changed after the objects are built.
+ * the classes that ask them. The fields can be changed after the objects are built, until the
+ * first read: from then on every object built here answers from what was read, as the server's
+ * app manager and app config answer from their cache for the rest of the request.
  */
 final class EditingState {
 	/** @var list<string> */
@@ -45,12 +47,20 @@ final class EditingState {
 		return $state;
 	}
 
+	/** @var ?array{list<string>, array<string, string>} enabled apps and office app config, as first read */
+	private ?array $read = null;
+
+	/** @return array{list<string>, array<string, string>} */
+	private function cached(): array {
+		return $this->read ??= [$this->enabledApps, $this->officeConfig];
+	}
+
 	public function availability(): EditingAvailability {
 		$appManager = $this->stub(IAppManager::class);
-		$appManager->method('isEnabledForAnyone')->willReturnCallback(fn (string $id): bool => in_array($id, $this->enabledApps, true));
+		$appManager->method('isEnabledForAnyone')->willReturnCallback(fn (string $id): bool => in_array($id, $this->cached()[0], true));
 		$appConfig = $this->stub(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(
-			fn (string $app, string $key, string $default = ''): string => $app === 'office' ? ($this->officeConfig[$key] ?? $default) : $default,
+			fn (string $app, string $key, string $default = ''): string => $app === 'office' ? ($this->cached()[1][$key] ?? $default) : $default,
 		);
 		$config = $this->stub(IConfig::class);
 		$config->method('getSystemValueBool')->willReturnCallback(fn (): bool => $this->devAlongside);

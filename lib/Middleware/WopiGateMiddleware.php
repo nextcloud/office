@@ -16,7 +16,6 @@ use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
-use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
@@ -47,7 +46,6 @@ final class WopiGateMiddleware extends Middleware {
 		private WopiSessionAccess $sessionAccess,
 		private LoggerInterface $logger,
 		private LogThrottle $logThrottle,
-		private EditingAvailability $availability,
 	) {
 	}
 
@@ -98,22 +96,15 @@ final class WopiGateMiddleware extends Middleware {
 		}
 
 		$access = $this->sessionAccess->now($wopi, $asked);
+		// Editing being off is in there too (WopiSessionAccess::whileEditingIsOff).
 		$rights = $access->rights;
-		if (!$this->availability->isActive()) {
-			// A session issued before editing went off (a legacy app enabled again) keeps reading,
-			// and is told it can't write, so it doesn't save over the app that edits now, nor save
-			// a copy beside it.
-			$rights = $rights->intersect(Rights::of(...array_filter(
-				WopiRight::cases(),
-				static fn (WopiRight $right): bool => !in_array($right, [WopiRight::Write, WopiRight::Rename, WopiRight::WriteRelative], true),
-			)));
-		}
+		$held = $override?->allowedWhileEditingIsOff() === true ? ($access->withEditingOn ?? $rights) : $rights;
 
 		if ($endpoint instanceof WopiOverrideEndpoint && $override === null) {
 			throw WopiRequestRefused::notImplemented('Unsupported WOPI operation');
 		}
 
-		if (!$rights->has($required)) {
+		if (!$held->has($required)) {
 			// CheckFileInfo reports a missing WriteRelative as UserCanNotWriteRelative, which the spec
 			// pairs with 501 for PutRelativeFile.
 			if ($required === WopiRight::WriteRelative) {

@@ -22,6 +22,7 @@ use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRequestContext;
@@ -263,6 +264,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 	/** For a controller whose PutFile isn't called. */
 	private function idleSessionAccess(): WopiSessionAccess {
 		return new WopiSessionAccess(
+			EditingState::on()->availability(),
 			new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))),
 			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
 		);

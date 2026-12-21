@@ -70,6 +70,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class WopiControllerLockTest extends TestCase {
+	/** Whether editing in Nextcloud Office is on; a test can turn it off part way. */
 	private IRootFolder&MockObject $rootFolder;
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiLockMapper&MockObject $wopiLockMapper;
@@ -233,7 +234,6 @@ final class WopiControllerLockTest extends TestCase {
 			$this->sessionAccess(),
 			$this->logger,
 			$this->logThrottle,
-			EditingState::on()->availability(),
 		);
 
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
@@ -242,7 +242,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	private function sessionAccess(): WopiSessionAccess {
-		return new WopiSessionAccess($this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
+		return new WopiSessionAccess(EditingState::on()->availability(), $this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
 	}
 
 	/** Hands out real temporary files, and removes any PutFile leaves behind. */
