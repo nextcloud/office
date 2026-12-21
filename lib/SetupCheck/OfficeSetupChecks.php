@@ -15,6 +15,7 @@ use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCP\IAppConfig;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
+use Psr\Log\LoggerInterface;
 
 /**
  * office's own setup checks, run on demand for the occ commands. The admin overview runs the
@@ -41,6 +42,7 @@ final class OfficeSetupChecks {
 		private DiscoveryService $discovery,
 		private EditorCapabilitiesRefresher $capabilitiesRefresher,
 		private array $checks,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -67,7 +69,8 @@ final class OfficeSetupChecks {
 			try {
 				$result = $check->run();
 			} catch (\Throwable $e) {
-				// A check that throws fails, as on the admin overview.
+				// A check that throws fails and is logged, as on the admin overview.
+				$this->logger->error('The office setup check ' . $id . ' failed', ['exception' => $e]);
 				$result = SetupResult::error('The check failed: ' . $e->getMessage());
 			}
 			$results[] = ['id' => $id, 'name' => $check->getName(), 'result' => $result];

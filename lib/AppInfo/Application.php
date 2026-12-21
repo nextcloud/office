@@ -37,6 +37,7 @@ use OCP\Share\Events\ShareDeletedEvent;
 use OCP\User\Events\BeforeUserDeletedEvent;
 use OCP\User\Events\UserDeletedEvent;
 use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 
 final class Application extends App implements IBootstrap {
 	public const APP_ID = 'office';
@@ -80,7 +81,7 @@ final class Application extends App implements IBootstrap {
 				}
 				$checks[$id] = $check;
 			}
-			return new OfficeSetupChecks($c->get(IAppConfig::class), $c->get(DiscoveryService::class), $c->get(EditorCapabilitiesRefresher::class), $checks);
+			return new OfficeSetupChecks($c->get(IAppConfig::class), $c->get(DiscoveryService::class), $c->get(EditorCapabilitiesRefresher::class), $checks, $c->get(LoggerInterface::class));
 		});
 	}
 

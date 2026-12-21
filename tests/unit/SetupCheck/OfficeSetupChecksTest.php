@@ -34,7 +34,10 @@ final class OfficeSetupChecksTest extends TestCase {
 	protected function setUp(): void {
 		$this->appConfigValues['wopi_url'] = 'https://eo.example.com';
 		$this->discovery = $this->createMock(DiscoveryService::class);
+		$this->log = $this->createMock(LoggerInterface::class);
 	}
+
+	private LoggerInterface&MockObject $log;
 
 	private static function check(string $name, SetupResult|\Throwable $outcome): ISetupCheck {
 		return new class($name, $outcome) implements ISetupCheck {
@@ -76,7 +79,7 @@ final class OfficeSetupChecksTest extends TestCase {
 		$clientService->method('newClient')->willReturn($client);
 		$logger = $this->createMock(LoggerInterface::class);
 		$refresher = new EditorCapabilitiesRefresher(new EditorServerClient($clientService, $appConfig, $logger), new EditorCapabilitiesStore($appConfig), $appConfig, $logger);
-		return new OfficeSetupChecks($appConfig, $this->discovery, $refresher, $checks);
+		return new OfficeSetupChecks($appConfig, $this->discovery, $refresher, $checks, $this->log);
 	}
 
 	private function discoveryAnswers(bool $answers): void {
@@ -96,6 +99,10 @@ final class OfficeSetupChecksTest extends TestCase {
 	}
 
 	public function testACheckThatThrowsFailsAndTheOthersStillRun(): void {
+		// As the admin overview does: the report keeps only the message.
+		$this->log->expects($this->once())->method('error')->with('The office setup check broken failed', $this->callback(
+			static fn (array $context): bool => ($context['exception'] ?? null) instanceof \RuntimeException,
+		));
 		$report = $this->checks(['broken' => self::check('broken', new \RuntimeException('database gone')), 'next' => self::check('next', SetupResult::success())])->run();
 
 		$this->assertSame(SetupResult::ERROR, $report->results[0]['result']->getSeverity());
