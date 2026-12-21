@@ -73,12 +73,14 @@ final class OfficeCheckTest extends IntegrationTestCase {
 	}
 
 	public function testPassesAgainOnceTheEditorServerAnswers(): void {
-		$appConfig = Server::get(IAppConfig::class);
-		$appConfig->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
-		$this->assertSame(1, $this->check());
-		$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
+		// The same editor's last fetch failed a minute ago; the command's fetch must replace that.
+		Server::get(IAppConfig::class)->setValueArray(Application::APP_ID, 'discovery_fetch', [
+			'url' => static::$editor->url, 'failed_at' => time() - 60, 'problem' => 'unreachable', 'detail' => '',
+		], lazy: true);
 
 		$this->assertSame(0, $this->check(), $this->tester->getDisplay());
+
+		$this->assertStringContainsString('✓ Office editor server: Discovery read from ' . static::$editor->url . ' at ', $this->tester->getDisplay());
 	}
 
 	public function testWarnsAboutARecentRefusedSave(): void {
