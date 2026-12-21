@@ -146,7 +146,7 @@ final class EditorSettingsWriterTest extends TestCase {
 			// MySQL and PostgreSQL refuse to store it.
 			'an editor URL that is not UTF-8' => ["https://new-eo.example.com/\xff", '', '10.0.0.2', 'wopi_url is not valid UTF-8'],
 			'a callback URL that is not UTF-8' => ['https://new-eo.example.com', "https://nc.example.com/\xfe", '10.0.0.2', 'callback_url is not valid UTF-8'],
-			'an editor URL ending in a line break' => ["https://new-eo.example.com\n", '', '10.0.0.2', 'wopi_url must not contain control characters'],
+			'an editor URL with a line break in it' => ["https://new-eo.\nexample.com", '', '10.0.0.2', 'wopi_url must not contain control characters'],
 			'a callback URL with an escape character' => ['https://new-eo.example.com', "https://nc.example.com/\x1b", '10.0.0.2', 'callback_url must not contain control characters'],
 			'an allowlist entry with a control character' => ['https://new-eo.example.com', '', "10.0.0.2\n10.0.0.3\x1b", 'entries that are not IP addresses or ranges'],
 		];
@@ -249,6 +249,25 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->config['wopi_url'] = 'https://eo.example.com/';
 
 		$this->writer()->save('https://eo.example.com/', '', '', false);
+
+		$this->assertSame(0, $this->resets);
+		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
+	}
+
+	public function testTrimsWhiteSpaceAroundTheUrls(): void {
+		$this->writer()->save(' https://eo.example.com/ ', "https://office.example.com \n", "\thttps://nc.example.com ", false);
+
+		$this->assertSame('https://eo.example.com', $this->config['wopi_url']);
+		$this->assertSame('https://office.example.com', $this->config['public_wopi_url']);
+		$this->assertSame('https://nc.example.com', $this->config['callback_url']);
+		$this->assertSame(0, $this->resets, 'the same editor');
+	}
+
+	/** As with a trailing slash: a rerun must not count it as a new editor. */
+	public function testAStoredUrlWithWhiteSpaceAroundItIsTheSameEditor(): void {
+		$this->config['wopi_url'] = 'https://eo.example.com/ ';
+
+		$this->writer()->save('https://eo.example.com/ ', '', '', false);
 
 		$this->assertSame(0, $this->resets);
 		$this->assertSame(['discovery', 'capabilities'], $this->fetches);

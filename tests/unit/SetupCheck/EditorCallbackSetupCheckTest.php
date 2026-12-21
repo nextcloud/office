@@ -68,6 +68,13 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 			'credentials' => ['https://admin:secret@nc.example.com'],
 			'a user name' => ['https://admin@nc.example.com'],
 			'no host' => ['https://'],
+			// The editor is given the value as stored.
+			'a trailing space' => ['https://nc.example.com '],
+			'a trailing line break' => ["https://nc.example.com\n"],
+			'a space inside' => ['https://nc.example.com/a b'],
+			'a non-breaking space' => ["https://nc.example.com/\u{00A0}"],
+			'a C1 control character' => ["https://nc.example.com/\u{009B}"],
+			'not UTF-8' => ["https://nc.example.com/\xff"],
 		];
 	}
 

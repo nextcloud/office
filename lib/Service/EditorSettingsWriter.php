@@ -38,6 +38,10 @@ final class EditorSettingsWriter {
 	 * @throws EditorDiscoveryFailedException after the settings were saved
 	 */
 	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
+		// White space around a URL, as pasting leaves it, is no part of it.
+		$wopiUrl = trim($wopiUrl);
+		$publicWopiUrl = trim($publicWopiUrl);
+		$callbackUrl = trim($callbackUrl);
 		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
 			if ($value !== '') {
 				// MySQL and PostgreSQL refuse to store it, after the settings before it were saved.
@@ -73,8 +77,9 @@ final class EditorSettingsWriter {
 		}
 
 		$wopiUrl = rtrim($wopiUrl, '/');
-		// The stored URL may have been set by hand with a trailing slash; it names the same editor.
-		$editorChanged = $wopiUrl !== rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
+		// The stored URL may have been set by hand with a trailing slash or white space around it; it
+		// names the same editor.
+		$editorChanged = $wopiUrl !== rtrim(trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '')), '/');
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));

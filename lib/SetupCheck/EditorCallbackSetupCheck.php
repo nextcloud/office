@@ -47,7 +47,8 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 			return SetupResult::success();
 		}
 
-		$callbackUrl = trim($this->appConfig->getValueString(Application::APP_ID, 'callback_url', ''));
+		// Not trimmed: the editor server is given the value as stored.
+		$callbackUrl = $this->appConfig->getValueString(Application::APP_ID, 'callback_url', '');
 		// occ config:app:set bypasses the admin settings' own check of this value.
 		if ($callbackUrl !== '' && !self::isPlainHttpUrl($callbackUrl)) {
 			// Not quoted: where a mistyped value's user info ends can't be told.
@@ -84,6 +85,10 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 	}
 
 	private static function isPlainHttpUrl(string $url): bool {
+		// Also false, so refused, for text that isn't UTF-8.
+		if (preg_match('/[\s\p{Cc}]/u', $url) !== 0) {
+			return false;
+		}
 		$parts = parse_url($url);
 		return is_array($parts)
 			&& in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
