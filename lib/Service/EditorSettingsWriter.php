@@ -44,6 +44,10 @@ final class EditorSettingsWriter {
 				if (!mb_check_encoding($value, 'UTF-8')) {
 					throw new InvalidEditorSettingException("$field is not valid UTF-8");
 				}
+				// Before parse_url(), which rewrites them.
+				if (preg_match('/[\x00-\x1F\x7F]/', $value) === 1) {
+					throw new InvalidEditorSettingException("$field must not contain control characters");
+				}
 				$parsed = parse_url($value);
 				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
 					throw new InvalidEditorSettingException("$field must use the http or https scheme");

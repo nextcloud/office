@@ -109,6 +109,13 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->assertSame('10.0.0.2, 10.0.1.0/24, ::1', $this->config['wopi_allowlist']);
 	}
 
+	/** Tabs and line breaks separate entries: a list kept one per line is not a control character problem. */
+	public function testAnAllowlistSeparatedByTabsAndLineBreaksIsSaved(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false, "10.0.0.2\t10.0.1.0/24\r\n::1\n");
+
+		$this->assertSame('10.0.0.2, 10.0.1.0/24, ::1', $this->config['wopi_allowlist']);
+	}
+
 	public function testNoAllowlistKeepsTheSavedOne(): void {
 		$this->writer()->save('https://eo.example.com', '', '', false);
 
@@ -139,6 +146,9 @@ final class EditorSettingsWriterTest extends TestCase {
 			// MySQL and PostgreSQL refuse to store it.
 			'an editor URL that is not UTF-8' => ["https://new-eo.example.com/\xff", '', '10.0.0.2', 'wopi_url is not valid UTF-8'],
 			'a callback URL that is not UTF-8' => ['https://new-eo.example.com', "https://nc.example.com/\xfe", '10.0.0.2', 'callback_url is not valid UTF-8'],
+			'an editor URL ending in a line break' => ["https://new-eo.example.com\n", '', '10.0.0.2', 'wopi_url must not contain control characters'],
+			'a callback URL with an escape character' => ['https://new-eo.example.com', "https://nc.example.com/\x1b", '10.0.0.2', 'callback_url must not contain control characters'],
+			'an allowlist entry with a control character' => ['https://new-eo.example.com', '', "10.0.0.2\n10.0.0.3\x1b", 'entries that are not IP addresses or ranges'],
 		];
 	}
 
@@ -163,6 +173,17 @@ final class EditorSettingsWriterTest extends TestCase {
 			$this->fail('expected the public URL to be refused');
 		} catch (InvalidEditorSettingException $e) {
 			$this->assertStringContainsString('public_wopi_url is not valid UTF-8', $e->getMessage());
+		}
+
+		$this->assertSame(self::STORED, $this->config);
+	}
+
+	public function testAPublicUrlWithAControlCharacterSavesNothing(): void {
+		try {
+			$this->writer()->save('https://new-eo.example.com', "https://office.example.com/\x7f", '', false);
+			$this->fail('expected the public URL to be refused');
+		} catch (InvalidEditorSettingException $e) {
+			$this->assertSame('public_wopi_url must not contain control characters', $e->getMessage());
 		}
 
 		$this->assertSame(self::STORED, $this->config);

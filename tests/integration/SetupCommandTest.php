@@ -247,6 +247,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 			// MySQL and PostgreSQL refuse to store it.
 			'an editor URL that is not UTF-8' => [['--allowlist' => '192.0.2.10', '--wopi-url' => "http://127.0.0.1:9/\xff"], 'wopi_url is not valid UTF-8'],
 			'an output format core does not have' => [['--allowlist' => '192.0.2.10', '--output' => 'xml'], '--output must be plain, json or json_pretty'],
+			'an editor URL with a control character' => [['--allowlist' => '192.0.2.10', '--wopi-url' => "http://127.0.0.1:9/\x1b"], 'wopi_url must not contain control characters'],
+			'an allowlist entry with a control character' => [['--allowlist' => "192.0.2.10\x1b"], 'not IP addresses or ranges'],
 		];
 	}
 
