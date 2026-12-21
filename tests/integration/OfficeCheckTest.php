@@ -66,7 +66,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$display = $this->tester->getDisplay();
 		$this->assertStringContainsString('✓ Office editor server: Discovery read from ' . static::$editor->url . ' at ', $display);
 		$this->assertStringContainsString('✓ Office editor server proof keys: The editor server signs its requests', $display);
-		$this->assertStringContainsString('✓ Saves from the Office editor server: No save from the editor server was refused', $display);
+		$this->assertStringContainsString('✓ Saves from the Office editor server: No refused save from the editor server was recorded', $display);
 	}
 
 	public function testFailsWithTheReasonWhenTheEditorServerDoesNotAnswer(): void {

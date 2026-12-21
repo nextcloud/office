@@ -45,7 +45,7 @@ final class SaveFailureSetupCheck implements ISetupCheck {
 	public function run(): SetupResult {
 		$last = $this->log->last();
 		if ($last === null || $last->at < $this->timeFactory->getTime() - self::RECENT) {
-			return SetupResult::success($this->l10n->t('No save from the editor server was refused in the last 24 hours.'));
+			return SetupResult::success($this->l10n->t('No refused save from the editor server was recorded in the last 24 hours. Only saves that reach Office with an access token are recorded; requests the WOPI allowlist turns away are only in the Nextcloud log.'));
 		}
 
 		$message = $this->l10n->t('At %1$s a save from the editor server (%2$s) was refused with HTTP status %3$d.', [

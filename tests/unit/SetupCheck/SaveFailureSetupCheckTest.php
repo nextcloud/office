@@ -29,11 +29,11 @@ final class SaveFailureSetupCheckTest extends TestCase {
 		$this->check = new SaveFailureSetupCheck($this->log, $this->fakeClock(), $this->fakeDateTimeFormatter(), $this->fakeL10n());
 	}
 
-	public function testPassesWithNoRefusedSave(): void {
+	public function testPassesWithNoRefusedSaveAndSaysWhatIsRecorded(): void {
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::SUCCESS, $result->getSeverity());
-		$this->assertSame('No save from the editor server was refused in the last 24 hours.', $result->getDescription());
+		$this->assertSame('No refused save from the editor server was recorded in the last 24 hours. Only saves that reach Office with an access token are recorded; requests the WOPI allowlist turns away are only in the Nextcloud log.', $result->getDescription());
 	}
 
 	public function testWarnsAboutARecentRefusalWithItsTimeStatusAndCause(): void {

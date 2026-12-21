@@ -70,7 +70,7 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 			return SetupResult::warning(implode(' ', $warnings));
 		}
 
-		return SetupResult::success($this->l10n->t('Nothing in Nextcloud\'s configuration blocks the editor server\'s calls. Whether the editor server reaches %s, and whether its address is in the WOPI allowlist, is not tested from here; refused saves are reported under "Saves from the Office editor server".', [
+		return SetupResult::success($this->l10n->t('Nothing in Nextcloud\'s configuration blocks the editor server\'s calls. Whether the editor server reaches %s, and whether its address is in the WOPI allowlist, is not tested from here. Requests the WOPI allowlist turns away are only in the Nextcloud log.', [
 			$callbackUrl !== '' ? UrlForDisplay::withoutCredentials($callbackUrl) : $this->l10n->t('the address users open Nextcloud at'),
 		]));
 	}
