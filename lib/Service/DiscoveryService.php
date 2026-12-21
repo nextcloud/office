@@ -199,7 +199,11 @@ class DiscoveryService {
 			return [];
 		}
 
-		$actions = $parsed->xpath(sprintf('//app/action[@ext="%s"]', $extension));
+		// A file's extension may be in any case (REPORT.DOCX), so both sides are compared in lower case.
+		$actions = $parsed->xpath(sprintf(
+			'//app/action[translate(@ext, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")="%s"]',
+			strtolower($extension),
+		));
 		if (!is_array($actions)) {
 			return [];
 		}

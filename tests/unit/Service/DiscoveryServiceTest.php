@@ -560,6 +560,33 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame([], $this->service->getUrlSrcs('odt'));
 	}
 
+	/** A file's extension is matched whatever its case: REPORT.DOCX opens as a .docx. */
+	public function testGetUrlSrcsMatchesTheExtensionWhateverItsCase(): void {
+		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
+
+		$this->assertSame($this->service->getUrlSrcs('docx'), $this->service->getUrlSrcs('DOCX'));
+		$this->assertSame($this->service->getUrlSrcs('docx'), $this->service->getUrlSrcs('Docx'));
+		$this->assertNotSame([], $this->service->getUrlSrcs('DOCX'));
+	}
+
+	/** Discovery's side is compared in lower case too, not only the file's. */
+	public function testGetUrlSrcsMatchesAnExtensionDiscoveryListsInUpperCase(): void {
+		$this->withDiscoveryXml(<<<'XML'
+			<?xml version="1.0" encoding="utf-8"?>
+			<wopi-discovery>
+				<net-zone name="external-http"><app name="Word">
+					<action name="edit" ext="DOCX" urlsrc="http://eo/edit?"/>
+					<action name="view" ext="Docx" urlsrc="http://eo/view?"/>
+				</app></net-zone>
+			</wopi-discovery>
+			XML);
+
+		$expected = ['edit' => 'http://eo/edit?', 'view' => 'http://eo/view?'];
+		$this->assertSame($expected, $this->service->getUrlSrcs('docx'));
+		$this->assertSame($expected, $this->service->getUrlSrcs('DOCX'));
+		$this->assertSame($expected, $this->service->getUrlSrcs('Docx'));
+	}
+
 	public function testGetUrlSrcsKeepsTheFirstUrlsrcOfAnAction(): void {
 		$this->withDiscoveryXml(<<<'XML'
 			<?xml version="1.0" encoding="utf-8"?>
