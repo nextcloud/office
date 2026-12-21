@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Service\WopiTokenIssuer;
+use OCP\Server;
+
 class WopiProtocolTest extends IntegrationTestCase {
 	public function testCheckFileInfoReturnsMetadataForValidToken(): void {
 		$file = $this->createTestFile('checkfileinfo.docx');
@@ -26,6 +30,26 @@ class WopiProtocolTest extends IntegrationTestCase {
 		$this->assertSame(static::TEST_USER, $body['UserId']);
 		$this->assertTrue($body['UserCanWrite']);
 		$this->assertFalse($body['IsAnonymousUser']);
+	}
+
+	/**
+	 * On an install under a web root the token keeps the browser's address with it, and an
+	 * editor that compares origins as strings would drop every message from the host page.
+	 */
+	public function testCheckFileInfoSendsTheOriginOfAnInstallUnderAWebRoot(): void {
+		$file = $this->createTestFile('web-root-origin.docx');
+		$token = Server::get(WopiMapper::class)->generateFileToken(
+			fileId: $file->getId(),
+			ownerUid: static::TEST_USER,
+			editorUid: static::TEST_USER,
+			version: (string)$file->getMTime(),
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false),
+			serverHost: 'https://cloud.example/nc/',
+		);
+
+		$body = json_decode((string)static::$http->get($this->wopiFilesUrl($file->getId(), $token->token()))->getBody(), true);
+
+		$this->assertSame('https://cloud.example', $body['PostMessageOrigin'] ?? null);
 	}
 
 	public function testCheckFileInfoReturns401ForUnknownToken(): void {
