@@ -168,7 +168,7 @@ final class SetupCommand extends Command {
 	 */
 	private function write(string $format, OutputInterface $output, array $report): void {
 		if ($format !== 'plain') {
-			$output->writeln(json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | ($format === 'json_pretty' ? JSON_PRETTY_PRINT : 0)), OutputInterface::OUTPUT_RAW);
+			$output->writeln(JsonReport::encode($report, $format === 'json_pretty'), OutputInterface::OUTPUT_RAW);
 			return;
 		}
 		if (isset($report['error'])) {

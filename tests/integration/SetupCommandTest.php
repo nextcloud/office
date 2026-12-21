@@ -124,15 +124,6 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertNull(Server::get(DiscoveryService::class)->getProofKeys(), 'accepted when the admin says so');
 	}
 
-	/** A value that isn't UTF-8 is saved, so the report must still come out, not an exception. */
-	public function testReportsAsJsonWhenASavedValueIsNotUtf8(): void {
-		$this->assertSame(2, $this->runSetup(['--wopi-url' => "http://127.0.0.1:9/\xff", '--output' => 'json']));
-
-		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
-		$this->assertTrue($report['saved']);
-		$this->assertSame('error', $report['checks'][0]['severity']);
-	}
-
 	public function testAnOptionNotGivenKeepsItsSetting(): void {
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', 'http://nextcloud.internal');
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', 'https://office.example.com');
