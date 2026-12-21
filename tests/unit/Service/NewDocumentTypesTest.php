@@ -13,6 +13,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\NewDocumentTypes;
 use OCP\Files\Template\TemplateFileCreator;
 use OCP\IL10N;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class NewDocumentTypesTest extends TestCase {
@@ -67,6 +68,26 @@ final class NewDocumentTypesTest extends TestCase {
 	 * The server lists a user's own templates under each creator whose mimetypes match
 	 * them and copies the one picked as is, so a creator lists only what it creates.
 	 */
+	/**
+	 * @return array<string, array{list<string>, bool}>
+	 */
+	public static function offersAnyCases(): array {
+		return [
+			'a kind it creates' => [['docx'], true],
+			'only the diagram' => [['odg'], true],
+			'only kinds it does not create' => [['doc', 'csv'], false],
+			'nothing' => [[], false],
+		];
+	}
+
+	/** @param list<string> $editable */
+	#[DataProvider('offersAnyCases')]
+	public function testOffersAnyAgreesWithTheCreators(array $editable, bool $expected): void {
+		$types = $this->types($editable);
+		$this->assertSame($expected, $types->offersAny());
+		$this->assertSame($types->editableCreators() !== [], $types->offersAny());
+	}
+
 	public function testEachKindListsOnlyTheMimetypeItCreates(): void {
 		$creators = $this->byExtension($this->types(['docx', 'xlsx', 'pptx', 'odg'])->editableCreators());
 

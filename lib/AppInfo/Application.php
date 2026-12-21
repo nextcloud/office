@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\AppInfo;
 
+use OCA\Office\Capabilities;
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\FileCreatedFromTemplateListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
@@ -52,6 +53,7 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(ShareDeletedEvent::class, ShareDeletedListener::class);
 		$context->registerEventListener(BeforeUserDeletedEvent::class, UserDeletedListener::class);
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);
+		$context->registerCapability(Capabilities::class);
 		// Cheap address check first, then the signature, then the token and the rights it carries.
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);
