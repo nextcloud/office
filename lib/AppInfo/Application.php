@@ -16,6 +16,7 @@ use OCA\Office\Listener\UserDeletedListener;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
+use OCA\Office\SetupChecks\PerUserEncryptionKeys;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -58,6 +59,8 @@ final class Application extends App implements IBootstrap {
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);
 		$context->registerMiddleware(WopiGateMiddleware::class);
+
+		$context->registerSetupCheck(PerUserEncryptionKeys::class);
 	}
 
 	#[\Override]

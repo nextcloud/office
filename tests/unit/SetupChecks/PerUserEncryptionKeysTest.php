@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\SetupChecks;
+
+use OCA\Office\Service\EncryptionMode;
+use OCA\Office\SetupChecks\PerUserEncryptionKeys;
+use OCP\Encryption\IManager as IEncryptionManager;
+use OCP\IAppConfig;
+use OCP\IL10N;
+use OCP\SetupCheck\SetupResult;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class PerUserEncryptionKeysTest extends TestCase {
+	/** @return array<string, array{bool, bool, string}> */
+	public static function encryptionModes(): array {
+		return [
+			'no encryption' => [false, true, SetupResult::SUCCESS],
+			'encryption with the master key' => [true, true, SetupResult::SUCCESS],
+			'encryption with per-user keys' => [true, false, SetupResult::WARNING],
+		];
+	}
+
+	#[DataProvider('encryptionModes')]
+	public function testTheCheckWarnsOnlyAboutPerUserKeys(bool $enabled, bool $masterKey, string $severity): void {
+		$encryptionManager = $this->createMock(IEncryptionManager::class);
+		$encryptionManager->method('isEnabled')->willReturn($enabled);
+		$appConfig = $this->createMock(IAppConfig::class);
+		$appConfig->method('getValueBool')->with('encryption', 'useMasterKey', true)->willReturn($masterKey);
+		$l10n = $this->createMock(IL10N::class);
+		$l10n->method('t')->willReturnArgument(0);
+
+		$check = new PerUserEncryptionKeys($l10n, new EncryptionMode($encryptionManager, $appConfig));
+		$result = $check->run();
+
+		$this->assertSame('office', $check->getCategory());
+		$this->assertSame($severity, $result->getSeverity());
+		if ($severity === SetupResult::WARNING) {
+			$this->assertSame('Encryption uses per-user keys. Documents saved through Nextcloud Office can lose or corrupt their previous version in this mode. This is a limitation of server-side encryption with per-user keys, not of Nextcloud Office.', $result->getDescription());
+			$this->assertNull($result->getLinkToDoc());
+		}
+	}
+}
