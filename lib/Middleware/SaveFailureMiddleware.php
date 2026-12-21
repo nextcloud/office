@@ -12,6 +12,8 @@ namespace OCA\Office\Middleware;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Service\SaveFailure;
 use OCA\Office\Service\SaveFailureLog;
+use OCA\Office\Service\WopiProofOutcome;
+use OCA\Office\Service\WopiRequestProof;
 use OCA\Office\Service\WopiTokenLookup;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
@@ -24,13 +26,17 @@ use OCP\IRequest;
  * refuses lock mismatches and broken bodies), and changes nothing about it.
  *
  * Only a request carrying a token this server issued is recorded, so callers without one can't
- * fill the overview. 501 is not a refused save but an operation office doesn't offer.
+ * fill the overview. When the editor signs its requests, the request must also be signed, or be
+ * refused for its signature (itself worth an admin's look): a token alone, as a share guest can
+ * copy it out of the browser, doesn't write the record. 501 is not a refused save but an
+ * operation office doesn't offer.
  */
 final class SaveFailureMiddleware extends Middleware {
 	public function __construct(
 		private IRequest $request,
 		private WopiTokenLookup $tokenLookup,
 		private SaveFailureLog $log,
+		private WopiRequestProof $requestProof,
 	) {
 	}
 
@@ -44,10 +50,14 @@ final class SaveFailureMiddleware extends Middleware {
 			return $response;
 		}
 		$operation = $this->saveOperation($methodName);
-		if ($operation !== null && $this->tokenLookup->foundIssuedToken()) {
+		if ($operation !== null && $this->fromTheEditor() && $this->tokenLookup->foundIssuedToken()) {
 			$this->log->record($operation, $status);
 		}
 		return $response;
+	}
+
+	private function fromTheEditor(): bool {
+		return in_array($this->requestProof->outcome(), [WopiProofOutcome::NoKeys, WopiProofOutcome::Verified, WopiProofOutcome::Refused], true);
 	}
 
 	/**

@@ -51,6 +51,16 @@ final class WopiSession {
 		return new self($http, $profile, (string)parse_url($url, PHP_URL_PATH), $token);
 	}
 
+	/**
+	 * The same session sent through $http: e.g. a client that doesn't sign, as someone holding the
+	 * token outside the editor would send it.
+	 */
+	public function through(Client $http): self {
+		$copy = clone $this;
+		$copy->http = $http;
+		return $copy;
+	}
+
 	public function fileId(): string {
 		return basename($this->wopiPath);
 	}

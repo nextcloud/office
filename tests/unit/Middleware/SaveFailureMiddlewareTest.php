@@ -19,6 +19,8 @@ use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\SaveFailureMiddleware;
 use OCA\Office\Service\SaveFailure;
 use OCA\Office\Service\SaveFailureLog;
+use OCA\Office\Service\WopiProofOutcome;
+use OCA\Office\Service\WopiRequestProof;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCP\AppFramework\Http\JSONResponse;
@@ -37,6 +39,7 @@ final class SaveFailureMiddlewareTest extends TestCase {
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiTokenLookup $tokenLookup;
 	private SaveFailureLog $log;
+	private WopiRequestProof $requestProof;
 	private SaveFailureMiddleware $middleware;
 	private WopiController $controller;
 
@@ -49,7 +52,10 @@ final class SaveFailureMiddlewareTest extends TestCase {
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturn(self::NOW);
 		$this->log = new SaveFailureLog($this->fakeAppConfig(), $time);
-		$this->middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log);
+		$this->requestProof = new WopiRequestProof();
+		// The editor signed, as Euro-Office and Collabora do; the proof cases below change it.
+		$this->requestProof->record(WopiProofOutcome::Verified);
+		$this->middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log, $this->requestProof);
 		$this->controller = $this->createMock(WopiController::class);
 	}
 
@@ -145,6 +151,47 @@ final class SaveFailureMiddlewareTest extends TestCase {
 		$response = new JSONResponse([], 500);
 
 		$this->middleware->afterController($this->createMock(SettingsController::class), 'putFile', $response);
+
+		$this->assertNull($this->log->last());
+	}
+
+	/** @return array<string, array{WopiProofOutcome}> */
+	public static function proofOutcomesThatRecord(): array {
+		return [
+			'the editor publishes no keys' => [WopiProofOutcome::NoKeys],
+			'signed by the editor' => [WopiProofOutcome::Verified],
+			'refused for its signature' => [WopiProofOutcome::Refused],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('proofOutcomesThatRecord')]
+	public function testRecordsARefusedSaveThatIsSignedOrRefusedForItsSignatureOrNotCheckable(WopiProofOutcome $outcome): void {
+		$this->requestProof->record($outcome);
+		$this->tokenLookedUpAs(new ExpiredTokenException());
+
+		$this->answer('putFile', 401);
+
+		$this->assertEquals(new SaveFailure(SaveFailure::PUT_FILE, 401, self::NOW), $this->log->last());
+	}
+
+	/** An expired token sent without the editor's signature: anyone who copied it could send it. */
+	public function testDoesNotRecordAnUnsignedSaveWhenTheEditorSigns(): void {
+		$this->requestProof->record(WopiProofOutcome::Unverified);
+		$this->tokenLookedUpAs(new ExpiredTokenException());
+
+		$this->answer('putFile', 401);
+
+		$this->assertNull($this->log->last());
+	}
+
+	public function testDoesNotRecordASaveTheProofCheckNeverSaw(): void {
+		$requestProof = new WopiRequestProof();
+		$request = $this->createMock(IRequest::class);
+		$request->method('getParam')->willReturnCallback(static fn (string $name, mixed $default = null): mixed => $name === 'access_token' ? 'tok123' : $default);
+		$middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log, $requestProof);
+		$this->tokenLookedUpAs(new Wopi());
+
+		$middleware->afterController($this->controller, 'putFile', new JSONResponse([], 403));
 
 		$this->assertNull($this->log->last());
 	}
