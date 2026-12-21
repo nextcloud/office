@@ -81,6 +81,35 @@ describe('Editor', () => {
 		wrapper.unmount()
 	})
 
+	describe('messages from the editor', () => {
+		const loaded = JSON.stringify({ MessageId: 'App_LoadingStatus', Values: { Status: 'Document_Loaded' } })
+
+		function receive(data: string, origin: string) {
+			window.dispatchEvent(new MessageEvent('message', { data, origin }))
+		}
+
+		beforeEach(() => {
+			document.title = 'Nextcloud'
+			setEditorData({
+				editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
+				fileName: 'test.docx',
+			})
+			vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+		})
+
+		it('titles the page with the file name once the editor\'s origin reports the document loaded', () => {
+			const wrapper = mount(Editor)
+
+			receive(loaded, 'http://nc')
+			expect(document.title).toBe('Nextcloud')
+
+			receive(loaded, 'http://eo')
+			expect(document.title).toBe('test.docx')
+
+			wrapper.unmount()
+		})
+	})
+
 	afterEach(() => {
 		vi.restoreAllMocks()
 	})
