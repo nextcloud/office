@@ -21,6 +21,9 @@ use Psr\Log\LoggerInterface;
  * again.
  */
 final class EditingSwitch {
+	/** App config: what a switch in progress changes, kept until it has finished or been undone. */
+	public const PENDING = 'switch_pending';
+
 	public function __construct(
 		private SwitchPreflight $preflight,
 		private DiscoveryService $discoveryService,
@@ -49,22 +52,31 @@ final class EditingSwitch {
 			throw new SwitchRefusedException(SwitchRefusedException::EDITOR_UNREACHABLE);
 		}
 
-		// disableApp overwrites the stored 'enabled' value; undo writes it back as it was.
-		$previous = [];
+		// disableApp overwrites the stored 'enabled' value; undo writes it back as it was. A run
+		// that was killed part-way left its record: the apps it had disabled by then are no longer
+		// enabled, so only the record knows them, and whether the switch had been made before.
+		$pending = $this->pending();
+		$previous = $pending['apps'] ?? [];
 		foreach ($apps as $appId) {
 			$previous[$appId] = $this->appConfig->getValueString($appId, 'enabled', 'no');
 		}
+		$wasActivated = $pending['activated'] ?? $report->activated;
+		$earlier = array_values(array_diff(array_keys($previous), $apps));
 
-		// Recorded first: editing stays off while any legacy app is enabled, so a process killed
-		// part-way leaves the ones not yet disabled working, and running the switch again
-		// finishes it.
+		// Recorded first, then the flag: editing stays off while any legacy app is enabled, so a
+		// process killed part-way leaves the ones not yet disabled working, and running the
+		// switch again finishes it.
 		try {
+			$this->appConfig->setValueString(Application::APP_ID, self::PENDING, json_encode(
+				['activated' => $wasActivated, 'apps' => $previous],
+				JSON_THROW_ON_ERROR,
+			), lazy: true);
 			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		} catch (\Throwable $e) {
 			throw new SwitchRefusedException(SwitchRefusedException::ACTIVATE_FAILED, [], $e);
 		}
 
-		$disabled = [];
+		$disabled = $earlier;
 		foreach ($apps as $appId) {
 			try {
 				$this->appManager->disableApp($appId);
@@ -73,9 +85,10 @@ final class EditingSwitch {
 				// disableApp may have failed after setting the app disabled (in its uninstall steps).
 				$touched = [...$disabled, $appId];
 				$restored = $this->restore($touched, $previous);
-				if (!$report->activated) {
+				if (!$wasActivated) {
 					$this->takeBackTheSwitch();
 				}
+				$this->forgetPending();
 				throw new SwitchRefusedException(SwitchRefusedException::DISABLE_FAILED, [
 					'app' => $appId,
 					'restored' => $restored,
@@ -84,8 +97,42 @@ final class EditingSwitch {
 			}
 		}
 
+		$this->forgetPending();
 		$this->logger->warning('Switched editing to Nextcloud Office; disabled: {apps}', ['apps' => implode(', ', $disabled) ?: 'none']);
 		return $disabled;
+	}
+
+	/**
+	 * The record a run killed part-way left, or null.
+	 *
+	 * @return array{activated: bool, apps: array<string, string>}|null
+	 */
+	private function pending(): ?array {
+		$json = $this->appConfig->getValueString(Application::APP_ID, self::PENDING, '', lazy: true);
+		$record = $json === '' ? null : json_decode($json, true);
+		if (!is_array($record)) {
+			return null;
+		}
+		$activated = $record['activated'] ?? null;
+		$stored = $record['apps'] ?? null;
+		if (!is_bool($activated) || !is_array($stored)) {
+			return null;
+		}
+		$apps = [];
+		foreach (EditingAvailability::LEGACY_APPS as $appId) {
+			if (isset($stored[$appId]) && is_string($stored[$appId])) {
+				$apps[$appId] = $stored[$appId];
+			}
+		}
+		return ['activated' => $activated, 'apps' => $apps];
+	}
+
+	private function forgetPending(): void {
+		try {
+			$this->appConfig->deleteKey(Application::APP_ID, self::PENDING);
+		} catch (\Throwable $e) {
+			$this->logger->error('Could not clear the record of the switch to Nextcloud Office', ['exception' => $e]);
+		}
 	}
 
 	private function takeBackTheSwitch(): void {

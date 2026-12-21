@@ -30,6 +30,7 @@ final class EditingSwitchTest extends TestCase {
 	private bool $editorReachable = true;
 	private ?string $failToDisable = null;
 	private bool $failToActivate = false;
+	private bool $failToRecord = false;
 	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
 	private array $storedEnabled = [];
 
@@ -63,6 +64,9 @@ final class EditingSwitchTest extends TestCase {
 		});
 		$appConfig->method('getAllValues')->willReturnCallback(fn (string $app): array => $this->config[$app] ?? []);
 		$appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value): bool {
+			if ($this->failToRecord && $key === 'switch_pending') {
+				throw new \RuntimeException('database gone');
+			}
 			if ($this->failToActivate && $app === 'office') {
 				throw new \RuntimeException('database gone');
 			}
@@ -109,14 +113,21 @@ final class EditingSwitchTest extends TestCase {
 		// part-way leaves the rest of them working rather than nobody with an editor.
 		$this->assertSame([
 			'discovery',
+			'set office/switch_pending={"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes","officeonline":"yes"}}',
 			'set office/editing_activated=yes',
 			'disable richdocuments', 'disable eurooffice', 'disable officeonline',
+			'delete office/switch_pending',
 		], $this->calls);
 	}
 
 	public function testActivatesWithNothingToDisable(): void {
 		$this->assertSame([], $this->switch()->activate());
-		$this->assertSame(['discovery', 'set office/editing_activated=yes'], $this->calls);
+		$this->assertSame([
+			'discovery',
+			'set office/switch_pending={"activated":false,"apps":[]}',
+			'set office/editing_activated=yes',
+			'delete office/switch_pending',
+		], $this->calls);
 	}
 
 	public function testRefusedWithoutAConnection(): void {
@@ -156,10 +167,12 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['app' => 'eurooffice', 'restored' => ['richdocuments', 'eurooffice'], 'not_restored' => []], $e->details);
 		$this->assertSame([
 			'discovery',
+			'set office/switch_pending={"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes","onlyoffice":"yes"}}',
 			'set office/editing_activated=yes',
 			'disable richdocuments', 'disable eurooffice',
 			'enable richdocuments', 'enable eurooffice',
 			'delete office/editing_activated',
+			'delete office/switch_pending',
 		], $this->calls);
 	}
 
@@ -222,5 +235,55 @@ final class EditingSwitchTest extends TestCase {
 
 		$this->assertContains('set richdocuments/enabled=[]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls);
+	}
+
+	public function testRecordsWhatItIsAboutToChangeBeforeTheFirstChange(): void {
+		$this->enabled = ['eurooffice', 'richdocuments'];
+
+		$this->switch()->activate();
+
+		$this->assertSame([
+			'discovery',
+			'set office/switch_pending={"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}',
+			'set office/editing_activated=yes',
+			'disable richdocuments', 'disable eurooffice',
+			'delete office/switch_pending',
+		], $this->calls);
+	}
+
+	public function testAfterAnInterruptedRunAFailingRerunRestoresWhatTheFirstRunDisabled(): void {
+		// Run 1 recorded both, set the flag, disabled richdocuments and was killed.
+		$this->config['office']['switch_pending'] = '{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}';
+		$this->config['office']['editing_activated'] = 'yes';
+		$this->enabled = ['eurooffice'];
+		$this->failToDisable = 'eurooffice';
+
+		$e = $this->refusal();
+
+		$this->assertSame(SwitchRefusedException::DISABLE_FAILED, $e->reason);
+		$this->assertEqualsCanonicalizing(['richdocuments', 'eurooffice'], $e->details['restored']);
+		$this->assertContains('enable richdocuments', $this->calls);
+		// The flag wasn't set before run 1, so it is taken back.
+		$this->assertContains('delete office/editing_activated', $this->calls);
+		$this->assertContains('delete office/switch_pending', $this->calls);
+	}
+
+	public function testAfterAnInterruptedRunASuccessfulRerunReportsWhatTheFirstRunDisabled(): void {
+		$this->config['office']['switch_pending'] = '{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}';
+		$this->config['office']['editing_activated'] = 'yes';
+		$this->enabled = ['eurooffice'];
+
+		$disabled = $this->switch()->activate();
+
+		$this->assertSame(['richdocuments', 'eurooffice'], $disabled);
+		$this->assertContains('delete office/switch_pending', $this->calls);
+	}
+
+	public function testARecordThatCanNotBeWrittenStopsTheSwitchBeforeAnyChange(): void {
+		$this->enabled = ['richdocuments'];
+		$this->failToRecord = true;
+
+		$this->assertSame(SwitchRefusedException::ACTIVATE_FAILED, $this->refusal()->reason);
+		$this->assertSame(['discovery'], $this->calls);
 	}
 }

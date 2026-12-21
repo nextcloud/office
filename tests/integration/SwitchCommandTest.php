@@ -13,10 +13,12 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OC\Installer;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SwitchCommand;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
+use OCA\Office\Service\EditingSwitch;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\Server;
@@ -47,6 +49,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		self::disableStandIns();
 		$appConfig = Server::get(IAppConfig::class);
 		$appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+		$appConfig->deleteKey(Application::APP_ID, EditingSwitch::PENDING);
 		if (self::$watermarkBefore === null) {
 			$appConfig->deleteKey('files', 'watermark_enabled');
 		} else {
@@ -171,6 +174,22 @@ class SwitchCommandTest extends IntegrationTestCase {
 
 		$this->assertSame(4, $this->occ(['--confirm' => true]));
 		$this->assertSame('["admin"]', Server::get(IAppConfig::class)->getValueString('richdocuments', 'enabled'));
+	}
+
+	public function testAfterAnInterruptedRunAFailingRerunEnablesWhatTheFirstRunDisabled(): void {
+		// Run 1 recorded both apps, made the switch, disabled richdocuments and was killed.
+		$this->placeStandIn('richdocuments');
+		Server::get(Installer::class)->installApp('richdocuments');
+		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->setValueString(Application::APP_ID, EditingSwitch::PENDING, '{"activated":false,"apps":{"richdocuments":"yes","officeonline":"yes"}}', lazy: true);
+		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
+
+		$this->assertSame(4, $this->occ(['--confirm' => true]));
+		$this->assertStringContainsString('Enabled again: richdocuments, officeonline.', $this->tester->getErrorOutput());
+		$this->assertSame('yes', $appConfig->getValueString('richdocuments', 'enabled'));
+		$this->assertFalse($this->availability()->isActivated(), 'the switch had not been made before run 1');
+		$this->assertSame('', $appConfig->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true));
 	}
 
 	/** @param array<string, mixed> $input */
