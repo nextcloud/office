@@ -77,4 +77,45 @@ final class WopiTokenLookupTest extends TestCase {
 		$this->params['access_token'] = 'other';
 		$this->assertSame($second, $this->lookup->find());
 	}
+
+	public function testFoundIssuedTokenIsFalseBeforeAnyLookupAndNeverQueries(): void {
+		$this->wopiMapper->expects($this->never())->method('getWopiForToken');
+
+		$this->assertFalse($this->lookup->foundIssuedToken());
+	}
+
+	public function testFoundIssuedTokenIsTrueForALiveToken(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn(new Wopi());
+		$this->lookup->find();
+
+		$this->assertTrue($this->lookup->foundIssuedToken());
+	}
+
+	public function testFoundIssuedTokenIsTrueForAnExpiredToken(): void {
+		$this->wopiMapper->method('getWopiForToken')->willThrowException(new ExpiredTokenException('expired'));
+		try {
+			$this->lookup->find();
+		} catch (ExpiredTokenException) {
+		}
+
+		$this->assertTrue($this->lookup->foundIssuedToken());
+	}
+
+	public function testFoundIssuedTokenIsFalseForAnUnknownToken(): void {
+		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
+		try {
+			$this->lookup->find();
+		} catch (UnknownTokenException) {
+		}
+
+		$this->assertFalse($this->lookup->foundIssuedToken());
+	}
+
+	public function testFoundIssuedTokenIsFalseOnceTheRequestCarriesAnotherToken(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn(new Wopi());
+		$this->lookup->find();
+		$this->params['access_token'] = 'other';
+
+		$this->assertFalse($this->lookup->foundIssuedToken());
+	}
 }

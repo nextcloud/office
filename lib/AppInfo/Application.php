@@ -13,6 +13,7 @@ use OCA\Office\Listener\NodeDeletedListener;
 use OCA\Office\Listener\RegisterTemplateCreatorListener;
 use OCA\Office\Listener\ShareDeletedListener;
 use OCA\Office\Listener\UserDeletedListener;
+use OCA\Office\Middleware\SaveFailureMiddleware;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
@@ -59,6 +60,8 @@ final class Application extends App implements IBootstrap {
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);
 		$context->registerMiddleware(WopiGateMiddleware::class);
+		// Only watches the answer to a save, whichever of the above gave it.
+		$context->registerMiddleware(SaveFailureMiddleware::class);
 
 		$context->registerSetupCheck(PerUserEncryptionKeys::class);
 	}

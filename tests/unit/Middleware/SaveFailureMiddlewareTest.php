@@ -1,0 +1,151 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Middleware;
+
+use OCA\Office\Controller\SettingsController;
+use OCA\Office\Controller\WopiController;
+use OCA\Office\Db\Wopi;
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Exception\ExpiredTokenException;
+use OCA\Office\Exception\UnknownTokenException;
+use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Middleware\SaveFailureMiddleware;
+use OCA\Office\Service\SaveFailure;
+use OCA\Office\Service\SaveFailureLog;
+use OCA\Office\Service\WopiTokenLookup;
+use OCA\Office\Tests\Unit\Support\AppConfigFake;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IRequest;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+
+final class SaveFailureMiddlewareTest extends TestCase {
+	use AppConfigFake;
+
+	private const int NOW = 1_800_000_000;
+
+	/** @var array<string, string> */
+	private array $headers = [];
+	private WopiMapper&MockObject $wopiMapper;
+	private WopiTokenLookup $tokenLookup;
+	private SaveFailureLog $log;
+	private SaveFailureMiddleware $middleware;
+	private WopiController $controller;
+
+	protected function setUp(): void {
+		$request = $this->createMock(IRequest::class);
+		$request->method('getParam')->willReturnCallback(static fn (string $name, mixed $default = null): mixed => $name === 'access_token' ? 'tok123' : $default);
+		$request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
+		$this->wopiMapper = $this->createMock(WopiMapper::class);
+		$this->tokenLookup = new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper);
+		$time = $this->createMock(ITimeFactory::class);
+		$time->method('getTime')->willReturn(self::NOW);
+		$this->log = new SaveFailureLog($this->fakeAppConfig(), $time);
+		$this->middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log);
+		$this->controller = $this->createMock(WopiController::class);
+	}
+
+	private function tokenLookedUpAs(Wopi|UnknownTokenException|ExpiredTokenException $outcome): void {
+		$outcome instanceof Wopi
+			? $this->wopiMapper->method('getWopiForToken')->willReturn($outcome)
+			: $this->wopiMapper->method('getWopiForToken')->willThrowException($outcome);
+		try {
+			$this->tokenLookup->find();
+		} catch (UnknownTokenException|ExpiredTokenException) {
+		}
+	}
+
+	private function answer(string $methodName, int $status): JSONResponse {
+		$response = new JSONResponse([], $status);
+		$this->assertSame($response, $this->middleware->afterController($this->controller, $methodName, $response), 'the answer is passed on unchanged');
+		$this->assertSame($status, $response->getStatus());
+		return $response;
+	}
+
+	public function testRecordsAPutFileRefusedForALiveSession(): void {
+		$this->tokenLookedUpAs(new Wopi());
+
+		$this->answer('putFile', 409);
+
+		$this->assertEquals(new SaveFailure(SaveFailure::PUT_FILE, 409, self::NOW), $this->log->last());
+	}
+
+	public function testRecordsAPutFileRefusedForAnExpiredToken(): void {
+		$this->tokenLookedUpAs(new ExpiredTokenException('expired'));
+
+		$this->answer('putFile', 401);
+
+		$this->assertEquals(new SaveFailure(SaveFailure::PUT_FILE, 401, self::NOW), $this->log->last());
+	}
+
+	public function testDoesNotRecordARequestWithAnUnknownToken(): void {
+		$this->tokenLookedUpAs(new UnknownTokenException('unknown'));
+
+		$this->answer('putFile', 401);
+
+		$this->assertNull($this->log->last());
+	}
+
+	public function testDoesNotRecordOrLookUpARequestRefusedBeforeItsTokenWasRead(): void {
+		// The allowlist refuses before anyone looks the token up; recording must not query it.
+		$this->wopiMapper->expects($this->never())->method('getWopiForToken');
+
+		$this->answer('putFile', 403);
+
+		$this->assertNull($this->log->last());
+	}
+
+	public function testDoesNotRecordASuccessfulSave(): void {
+		$this->tokenLookedUpAs(new Wopi());
+
+		$this->answer('putFile', 200);
+
+		$this->assertNull($this->log->last());
+	}
+
+	public function testRecordsAPutRelativeFileRefusal(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$this->headers['X-WOPI-Override'] = 'PUT_RELATIVE';
+
+		$this->answer('executeOperation', 403);
+
+		$this->assertEquals(new SaveFailure(SaveFailure::PUT_RELATIVE_FILE, 403, self::NOW), $this->log->last());
+	}
+
+	public function testDoesNotRecordAnOperationOfficeDoesNotOffer(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$this->headers['X-WOPI-Override'] = 'PUT_RELATIVE';
+
+		$this->answer('executeOperation', 501);
+
+		$this->assertNull($this->log->last());
+	}
+
+	public function testDoesNotRecordOtherOperationsOrEndpoints(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$this->headers['X-WOPI-Override'] = 'UNLOCK';
+
+		$this->answer('executeOperation', 409);
+		$this->answer('getFile', 404);
+		$this->answer('checkFileInfo', 401);
+
+		$this->assertNull($this->log->last());
+	}
+
+	public function testIgnoresOtherControllers(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$response = new JSONResponse([], 500);
+
+		$this->middleware->afterController($this->createMock(SettingsController::class), 'putFile', $response);
+
+		$this->assertNull($this->log->last());
+	}
+}
