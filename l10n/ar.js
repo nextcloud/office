@@ -37,6 +37,7 @@ OC.L10N.register(
     "Show all in Files" : "عرض الكل في الملفات",
     "Create" : "إنشاء",
     "Filename" : "اسم الملف",
+    "_%n file found in {category}_::_%n files found in {category}_" : ["تم العثور على %n ملف في {category}","تم العثور على ملف واحد في {category}","تم العثور على %n ملفين في {category}","تم العثور على %n ملفات في {category}","تم العثور على %n ملفًا في {category}","تم العثور على %n ملف في {category}"],
     "Filename cannot be empty" : "لا يجوز أن يُترك اسم الملف فارغًا",
     "Filename contains invalid characters" : "اسم الملف يحتوي على أحرف غير صالحة",
     "{count} {category} found" : "{count}{category} وجد",
