@@ -286,7 +286,6 @@ final class WopiCheckFileInfoTest extends TestCase {
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),
 			$this->createMock(IFilenameValidator::class),
-			$this->createMock(LoggerInterface::class),
 		);
 	}
 }

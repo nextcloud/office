@@ -23,14 +23,13 @@ use OCP\Files\NotPermittedException;
 use OCP\IURLGenerator;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
-use Psr\Log\LoggerInterface;
 
 /**
  * The new file of a PutRelativeFile (Save As, export, convert): where it goes, creating it under a free
  * name without overwriting anything, and how the editor is told about it.
  */
 final class RelativeFileCreator {
-	/** Picking a name and creating an empty file take milliseconds; a request waits this long for another's. */
+	/** Picking a name and creating the file take milliseconds; a request waits this long for another's. */
 	private const LOCK_ATTEMPTS = 20;
 	private const LOCK_RETRY_MICROSECONDS = 50_000;
 
@@ -41,7 +40,6 @@ final class RelativeFileCreator {
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
 		private IFilenameValidator $filenameValidator,
-		private LoggerInterface $logger,
 	) {
 	}
 
@@ -71,9 +69,7 @@ final class RelativeFileCreator {
 	/**
 	 * Create $name in $folder with $content. With $exactName, a name already taken is refused;
 	 * otherwise the file gets the next free name, "name (2).ext". Choosing the name and creating the
-	 * file empty hold a lock on the folder, as Folder::newFile() would write over a file that exists;
-	 * the content is written after, so a long upload doesn't keep others out of the folder. If that
-	 * write fails, the empty file is removed again.
+	 * file hold a lock on the folder, as Folder::newFile() would write over a file that exists.
 	 *
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
@@ -90,20 +86,9 @@ final class RelativeFileCreator {
 				throw new RelativeTargetExistsException($taken->getId());
 			}
 			$target = $exactName ? $name : $this->freeName($folder, $name);
-			$file = $folder->newFile($target);
+			$file = $folder->newFile($target, $content);
 		} finally {
 			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
-		}
-
-		try {
-			$file->putContent($content);
-		} catch (\Throwable $e) {
-			try {
-				$file->delete();
-			} catch (\Throwable $deleteError) {
-				$this->logger->warning('An empty copy is left behind: its content failed and it could not be removed', ['exception' => $deleteError, 'fileId' => $file->getId()]);
-			}
-			throw $e;
 		}
 		return $file;
 	}
