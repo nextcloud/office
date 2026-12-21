@@ -123,8 +123,12 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertStringContainsString('--accept-unsigned-discovery', $this->tester->getDisplay());
 		$this->assertNotNull($discovery->getProofKeys(), 'the stored keys are kept');
 
-		$this->assertSame(0, $this->runSetup(['--accept-unsigned-discovery' => true]), $this->tester->getDisplay());
+		// Accepted when the admin says so, and then nothing checks who calls the WOPI endpoints:
+		// warned about, as on the admin page, until an allowlist does.
+		$this->assertSame(1, $this->runSetup(['--accept-unsigned-discovery' => true, '--output' => 'json']), $this->tester->getDisplay());
 		$this->assertNull(Server::get(DiscoveryService::class)->getProofKeys(), 'accepted when the admin says so');
+		$this->assertContains('caller_unchecked', array_column(json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR)['checks'], 'reason'));
+		$this->assertSame(0, $this->runSetup(['--allowlist' => '192.0.2.10']), $this->tester->getDisplay());
 	}
 
 	public function testAnOptionNotGivenKeepsItsSetting(): void {

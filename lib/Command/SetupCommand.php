@@ -138,7 +138,14 @@ final class SetupCommand extends Command {
 		}
 		$discovery = "$wopiUrl/hosting/discovery";
 		if ($reached) {
-			return [['name' => $name, 'severity' => SetupResult::SUCCESS, 'reason' => 'discovery_read', 'description' => "Discovery read from $discovery."]];
+			$checks = [['name' => $name, 'severity' => SetupResult::SUCCESS, 'reason' => 'discovery_read', 'description' => "Discovery read from $discovery."]];
+			// As the admin page warns: an editor without proof keys and no allowlist leave nothing to
+			// check who calls the WOPI endpoints.
+			if ($this->discoveryService->getProofKeys() === null
+				&& trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '')) === '') {
+				$checks[] = ['name' => 'Office WOPI callers', 'severity' => SetupResult::WARNING, 'reason' => 'caller_unchecked', 'description' => 'Nothing checks that WOPI requests come from the editor server: it publishes no proof keys, and no --allowlist is set.'];
+			}
+			return $checks;
 		}
 		if ($this->discoveryService->lastRefreshRefusedUnsigned()) {
 			return [['name' => $name, 'severity' => SetupResult::ERROR, 'reason' => 'proof_keys_dropped', 'description' => "Settings saved, but the discovery at $discovery has no proof keys any more, so the stored one is kept. Rerun with --accept-unsigned-discovery to accept it, which switches off the check that WOPI requests come from the editor server."]];
