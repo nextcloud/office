@@ -16,6 +16,7 @@ use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
 use OCP\SetupCheck\SetupResult;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -59,6 +60,7 @@ final class CheckCommand extends Command {
 		}
 
 		$results = $this->checks->run();
+		// Results quote configured values; they are printed as text, not as console markup.
 		foreach ($results as ['name' => $name, 'result' => $result]) {
 			$description = $result->getDescription();
 			$output->writeln(match ($result->getSeverity()) {
@@ -66,7 +68,7 @@ final class CheckCommand extends Command {
 				SetupResult::WARNING => '⚠',
 				SetupResult::ERROR => '✗',
 				default => 'ℹ',
-			} . ' ' . $name . ($description !== null && $description !== '' ? ': ' . $description : ''));
+			} . ' ' . OutputFormatter::escape($name . ($description !== null && $description !== '' ? ': ' . $description : '')));
 		}
 		return OfficeSetupChecks::needAttention($results) ? self::FAILURE : self::SUCCESS;
 	}

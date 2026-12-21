@@ -106,6 +106,15 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertStringContainsString('are not IP addresses or ranges and are ignored: editor.example.com.', $this->tester->getDisplay());
 	}
 
+	/** Text in the results is printed as it is, not read as console markup. */
+	public function testPrintsConsoleMarkupInAResultAsText(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', '<error>x</error>');
+
+		$this->check();
+
+		$this->assertStringContainsString('are ignored: <error>x</error>.', $this->tester->getDisplay());
+	}
+
 	/** The command and the checks are registered with Nextcloud, not only constructible. */
 	public function testOccRunsTheCommandAndTheServerRunsTheChecks(): void {
 		[$exit, $out] = self::occ('office:check');
