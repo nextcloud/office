@@ -126,6 +126,9 @@ final class EditorSettingsWriterTest extends TestCase {
 			'an allowlist of separators only' => ['https://new-eo.example.com', '', ' , ; ', 'wopi_allowlist has no IP addresses or ranges'],
 			'an editor URL that is not http' => ['file:///etc/passwd', '', '10.0.0.2', 'wopi_url must use the http or https scheme'],
 			'a callback URL with credentials' => ['https://new-eo.example.com', 'https://user:secret@nc.example.com', '10.0.0.2', 'callback_url must not contain credentials'],
+			// MySQL and PostgreSQL refuse to store it.
+			'an editor URL that is not UTF-8' => ["https://new-eo.example.com/\xff", '', '10.0.0.2', 'wopi_url is not valid UTF-8'],
+			'a callback URL that is not UTF-8' => ['https://new-eo.example.com', "https://nc.example.com/\xfe", '10.0.0.2', 'callback_url is not valid UTF-8'],
 		];
 	}
 

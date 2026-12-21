@@ -38,6 +38,10 @@ final class EditorSettingsWriter {
 	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
 		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
 			if ($value !== '') {
+				// MySQL and PostgreSQL refuse to store it, after the settings before it were saved.
+				if (!mb_check_encoding($value, 'UTF-8')) {
+					throw new InvalidEditorSettingException("$field is not valid UTF-8");
+				}
 				$parsed = parse_url($value);
 				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
 					throw new InvalidEditorSettingException("$field must use the http or https scheme");
