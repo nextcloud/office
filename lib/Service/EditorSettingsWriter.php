@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Exception\EditorDiscoveryFailedException;
 use OCA\Office\Exception\InvalidEditorSettingException;
 use OCP\IAppConfig;
 
@@ -34,6 +35,7 @@ final class EditorSettingsWriter {
 	 * @return bool false when an editor is set and its discovery could not be read; the settings
 	 *              are saved either way
 	 * @throws InvalidEditorSettingException before anything is saved
+	 * @throws EditorDiscoveryFailedException after the settings were saved
 	 */
 	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
 		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
@@ -77,6 +79,16 @@ final class EditorSettingsWriter {
 			$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', implode(', ', $allowlistEntries));
 		}
 
+		// From here on the settings are in force: a failure says so rather than looking like a
+		// refused save.
+		try {
+			return $this->fetchFromEditor($wopiUrl, $editorChanged, $acceptUnsigned);
+		} catch (\Throwable $e) {
+			throw new EditorDiscoveryFailedException('Reading the editor server failed after the settings were saved: ' . $e->getMessage(), 0, $e);
+		}
+	}
+
+	private function fetchFromEditor(string $wopiUrl, bool $editorChanged, bool $acceptUnsigned): bool {
 		// The discovery document and proof keys belong to the editor at wopi_url: forget the
 		// previous editor's, but keep a working copy when the save fails to fetch from the same one.
 		if ($editorChanged) {

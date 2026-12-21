@@ -146,6 +146,36 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertStringContainsString('Saving the settings failed', $report['error']);
 	}
 
+	/** A plain rerun reads every stored setting, so a stored one of another type fails there. */
+	public function testAStoredSettingOfAnotherTypeIsReportedOnAPlainRerun(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
+		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
+
+		$this->assertSame(2, $this->runSetup(['--output' => 'json']), $this->tester->getDisplay());
+
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertFalse($report['saved']);
+	}
+
+	/**
+	 * A failure once the settings are written, here storing the editor's discovery, says they
+	 * were saved: they are in force, and the old editor's discovery may be gone.
+	 */
+	public function testAFailureAfterSavingSaysTheSettingsWereSaved(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
+		$this->appConfig->setValueInt(Application::APP_ID, 'supported_mimes', 1);
+		try {
+			$this->assertSame(2, $this->runSetup(['--callback-url' => 'http://nextcloud.internal', '--output' => 'json']), $this->tester->getDisplay());
+		} finally {
+			$this->appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
+		}
+
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertTrue($report['saved']);
+		$this->assertStringContainsString('Settings saved, but', $report['error']);
+		$this->assertSame('http://nextcloud.internal', $this->setting('callback_url'));
+	}
+
 	public function testAnOptionNotGivenKeepsItsSetting(): void {
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', 'http://nextcloud.internal');
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', 'https://office.example.com');

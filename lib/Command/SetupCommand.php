@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Command;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Exception\EditorDiscoveryFailedException;
 use OCA\Office\Exception\InvalidEditorSettingException;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorSettingsWriter;
@@ -75,7 +76,8 @@ final class SetupCommand extends Command {
 				Exit codes:
 				  0  saved, and every check passed
 				  1  saved, but no editor server is set or a check warns
-				  2  a value was refused and nothing was saved, or saved and a check failed
+				  2  a value was refused and nothing was saved, saving failed part-way, or the
+				     settings were saved and a check or reading the editor server failed
 				HELP);
 	}
 
@@ -87,12 +89,12 @@ final class SetupCommand extends Command {
 			return self::EXIT_ERROR;
 		}
 
-		$values = [];
-		foreach (self::SETTINGS as $option => $key) {
-			$values[$option] = self::given($input, $option) ?? $this->appConfig->getValueString(Application::APP_ID, $key, '');
-		}
-
 		try {
+			// Reading a stored setting can fail too, for one stored with another type.
+			$values = [];
+			foreach (self::SETTINGS as $option => $key) {
+				$values[$option] = self::given($input, $option) ?? $this->appConfig->getValueString(Application::APP_ID, $key, '');
+			}
 			if (!in_array($values['disable-certificate-verification'], ['yes', 'no', ''], true)) {
 				throw new InvalidEditorSettingException('--disable-certificate-verification must be "yes" or "no"');
 			}
@@ -107,9 +109,14 @@ final class SetupCommand extends Command {
 		} catch (InvalidEditorSettingException $e) {
 			$this->write($format, $output, ['saved' => false, 'error' => $e->getMessage() . '. Nothing was saved.']);
 			return self::EXIT_ERROR;
+		} catch (EditorDiscoveryFailedException $e) {
+			// The settings are in force; with a new editor the previous one's discovery is gone.
+			$this->logger->error('occ office:setup saved the editor settings, then failed', ['exception' => $e]);
+			$this->write($format, $output, ['saved' => true, 'error' => 'Settings saved, but reading the editor server failed: ' . ($e->getPrevious()?->getMessage() ?? $e->getMessage()) . '. The Nextcloud log has the details.']);
+			return self::EXIT_ERROR;
 		} catch (\Throwable $e) {
 			// Exit 2, not the 1 Symfony gives an uncaught exception, which scripts read as saved
-			// with a warning; a failure part-way can have saved the settings before it.
+			// with a warning. A failure part-way through the writes can leave some saved.
 			$this->logger->error('occ office:setup could not save the editor settings', ['exception' => $e]);
 			$this->write($format, $output, ['saved' => false, 'error' => 'Saving the settings failed: ' . $e->getMessage() . '. Some may have been saved; the Nextcloud log has the details.']);
 			return self::EXIT_ERROR;

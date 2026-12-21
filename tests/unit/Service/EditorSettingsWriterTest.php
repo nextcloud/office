@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Exception\EditorDiscoveryFailedException;
 use OCA\Office\Exception\InvalidEditorSettingException;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
@@ -41,6 +42,8 @@ final class EditorSettingsWriterTest extends TestCase {
 	private array $fetches = [];
 	private int $resets = 0;
 
+	private ?\Throwable $refreshThrows = null;
+
 	private function writer(bool $editorAnswers = true): EditorSettingsWriter {
 		$appConfig = $this->createMock(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(fn (string $app, string $key, string $default = ''): string => $this->config[$key] ?? $default);
@@ -54,6 +57,9 @@ final class EditorSettingsWriterTest extends TestCase {
 		});
 		$discovery->method('refresh')->willReturnCallback(function (bool $force = false, bool $acceptUnsigned = false) use ($editorAnswers): bool {
 			$this->fetches[] = 'discovery' . ($acceptUnsigned ? ':unsigned' : '');
+			if ($this->refreshThrows !== null) {
+				throw $this->refreshThrows;
+			}
 			return $editorAnswers;
 		});
 		$client = $this->createMock(IClient::class);
@@ -156,6 +162,21 @@ final class EditorSettingsWriterTest extends TestCase {
 		}
 
 		$this->assertSame(self::STORED, $this->config);
+	}
+
+	/** A failure after the settings are written says so: they are in force, the discovery isn't. */
+	public function testAFailureAfterSavingSaysTheSettingsWereSaved(): void {
+		$this->refreshThrows = new \RuntimeException('database gone');
+
+		try {
+			$this->writer()->save('https://new-eo.example.com', '', '', false, '10.0.0.2');
+			$this->fail('expected the failure to come through');
+		} catch (EditorDiscoveryFailedException $e) {
+			$this->assertSame('database gone', $e->getPrevious()?->getMessage());
+		}
+
+		$this->assertSame('https://new-eo.example.com', $this->config['wopi_url']);
+		$this->assertSame('10.0.0.2', $this->config['wopi_allowlist']);
 	}
 
 	public function testReportsAnEditorThatDoesNotAnswerAfterSaving(): void {
