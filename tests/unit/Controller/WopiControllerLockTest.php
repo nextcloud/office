@@ -525,22 +525,31 @@ final class WopiControllerLockTest extends TestCase {
 			'a byte when none is expected' => [1, ['X-WOPI-MaxExpectedSize' => '0'], Http::STATUS_PRECONDITION_FAILED],
 			'an empty file when none is expected' => [0, ['X-WOPI-MaxExpectedSize' => '0'], Http::STATUS_OK],
 			'a range of a file larger than expected' => [101, ['X-WOPI-MaxExpectedSize' => '100', 'Range' => 'bytes=0-9'], Http::STATUS_PRECONDITION_FAILED],
+			'a range of a file that fits' => [100, ['X-WOPI-MaxExpectedSize' => '100', 'Range' => 'bytes=0-9'], Http::STATUS_PARTIAL_CONTENT],
+			// Digits only, as Content-Length is read: leading zeros count as the number they spell.
+			'leading zeros' => [101, ['X-WOPI-MaxExpectedSize' => '0100'], Http::STATUS_PRECONDITION_FAILED],
+			'the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => (string)PHP_INT_MAX], Http::STATUS_OK],
 			'no size given' => [101, [], Http::STATUS_OK],
 			'letters' => [101, ['X-WOPI-MaxExpectedSize' => 'abc'], Http::STATUS_OK],
 			'negative' => [101, ['X-WOPI-MaxExpectedSize' => '-1'], Http::STATUS_OK],
-			'past the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => '99999999999999999999'], Http::STATUS_OK],
+			'one past the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => '9223372036854775808'], Http::STATUS_OK],
+			'far past the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => '99999999999999999999'], Http::STATUS_OK],
+			'surrounding space' => [101, ['X-WOPI-MaxExpectedSize' => ' 100 '], Http::STATUS_OK],
+			'a plus sign' => [101, ['X-WOPI-MaxExpectedSize' => '+100'], Http::STATUS_OK],
+			'minus zero' => [1, ['X-WOPI-MaxExpectedSize' => '-0'], Http::STATUS_OK],
+			'full-width digits' => [101, ['X-WOPI-MaxExpectedSize' => '１００'], Http::STATUS_OK],
 			'empty' => [101, ['X-WOPI-MaxExpectedSize' => ''], Http::STATUS_OK],
 		];
 	}
 
 	/**
 	 * A file larger than the editor says it can take is refused before any of it is read. No size,
-	 * or one that isn't a whole number, means no check.
+	 * or one that isn't digits only, means no check.
 	 *
 	 * @param array<string, string> $headers
 	 */
 	#[\PHPUnit\Framework\Attributes\DataProvider('expectedSizes')]
-	public function testAGetFileLargerThanTheEditorExpectsIs412(int $size, array $headers, int $status): void {
+	public function testGetFileRefusesOnlyAFileLargerThanAWellFormedExpectedSize(int $size, array $headers, int $status): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$file = $this->createMock(File::class);
 		$file->method('getSize')->willReturn($size);

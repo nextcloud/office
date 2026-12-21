@@ -201,14 +201,27 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * Whether $file is larger than the editor's X-WOPI-MaxExpectedSize, counting the whole file for a
-	 * Range request too. Without the header there is no check: MS-WOPI's 2 GiB default for a missing
-	 * one would refuse large files to editors that don't send it. A value that isn't a whole number
-	 * is ignored, as nothing defines a refusal for it.
+	 * Whether $file is larger than the editor's X-WOPI-MaxExpectedSize. MS-WOPI bounds "the expected
+	 * size of the file being requested" and says nothing of Range, so the whole file is compared for
+	 * a Range request too.
+	 *
+	 * Without the header there is no check: MS-WOPI's 2 GiB default for a missing one would refuse
+	 * large files to editors that don't send it. The value is read as Content-Length is: digits only,
+	 * leading zeros counting as the number they spell. Anything else, or a number past the largest
+	 * integer, is ignored. A size the file cache doesn't know (-1), or a stale one, fails open: the
+	 * editor enforces its own limit on what it receives.
 	 */
 	private function exceedsExpectedSize(File $file): bool {
-		$expected = filter_var($this->request->getHeader('X-WOPI-MaxExpectedSize'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-		return $expected !== false && $file->getSize() > $expected;
+		$header = $this->request->getHeader('X-WOPI-MaxExpectedSize');
+		if (!ctype_digit($header)) {
+			return false;
+		}
+		$expected = (int)$header;
+		// The cast saturates past the largest integer: a number it doesn't spell back is ignored.
+		if ((string)$expected !== (ltrim($header, '0') ?: '0')) {
+			return false;
+		}
+		return $file->getSize() > $expected;
 	}
 
 	/**
