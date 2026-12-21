@@ -7,10 +7,10 @@ declare(strict_types=1);
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-namespace OCA\Office\Tests\Unit\SetupChecks;
+namespace OCA\Office\Tests\Unit\SetupCheck;
 
 use OCA\Office\Service\EncryptionMode;
-use OCA\Office\SetupChecks\PerUserEncryptionKeys;
+use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\IAppConfig;
 use OCP\IL10N;

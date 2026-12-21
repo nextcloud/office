@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
-use OCA\Office\SetupChecks\PerUserEncryptionKeys;
+use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\IAppConfig;
 use OCP\IUserManager;

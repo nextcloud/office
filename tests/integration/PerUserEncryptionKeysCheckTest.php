@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
-use OCA\Office\SetupChecks\PerUserEncryptionKeys;
+use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\Server;
 use OCP\SetupCheck\ISetupCheckManager;
 use OCP\SetupCheck\SetupResult;

@@ -16,7 +16,7 @@ use OCA\Office\Listener\UserDeletedListener;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
-use OCA\Office\SetupChecks\PerUserEncryptionKeys;
+use OCA\Office\SetupCheck\PerUserEncryptionKeys;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
