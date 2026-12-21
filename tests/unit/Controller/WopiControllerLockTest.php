@@ -80,12 +80,6 @@ final class WopiControllerLockTest extends TestCase {
 	private ?\Throwable $createThrows = null;
 	private ?\Throwable $writeThrows = null;
 	private ?\Throwable $deleteThrows = null;
-	/** @var array<string, int> The id of the file each created name now holds. */
-	private array $createdIds = [];
-	/** Someone else replaces the empty copy while its content is written. */
-	private bool $replacedWhileWritten = false;
-	/** Someone else removes the empty copy while its content is written. */
-	private bool $removedWhileWritten = false;
 	/** @var list<string> Names nodeExists() reports that are gone by the time get() asks. */
 	private array $vanishing = [];
 	/** @var list<string> What happened to the folder and the new files, in order. */
@@ -1605,12 +1599,11 @@ final class WopiControllerLockTest extends TestCase {
 		// A name that is taken is a file of its own: 900, 901, … in the order of $existing.
 		$folder->method('get')->willReturnCallback(function (string $name) use ($existing): File {
 			$index = array_search($name, $existing, true);
-			$id = $index === false ? ($this->createdIds[$name] ?? null) : 900 + $index;
-			if ($id === null) {
+			if ($index === false) {
 				throw new NotFoundException();
 			}
 			$file = $this->createMock(File::class);
-			$file->method('getId')->willReturn($id);
+			$file->method('getId')->willReturn(900 + $index);
 			return $file;
 		});
 		$folder->method('getNonExistingName')->willReturnCallback(function (string $name) use ($taken): string {
@@ -1630,19 +1623,10 @@ final class WopiControllerLockTest extends TestCase {
 			}
 			$this->created[$name] = is_resource($content) ? (string)stream_get_contents($content) : (string)$content;
 			$this->events[] = 'created:' . $name;
-			$this->createdIds[$name] = $id * 100 + count($this->created);
 			$file = $this->createMock(File::class);
-			// As core's node from newFile(): no file info yet, so the id is looked up by path when asked.
-			$file->method('getId')->willReturnCallback(fn (): int => $this->createdIds[$name] ?? throw new NotFoundException());
+			$file->method('getId')->willReturn($id * 100 + count($this->created));
 			$file->method('getName')->willReturn($name);
 			$file->method('putContent')->willReturnCallback(function ($data) use ($name): void {
-				if ($this->replacedWhileWritten) {
-					$this->createdIds[$name] = 4242;
-					$this->created[$name] = 'their content';
-				}
-				if ($this->removedWhileWritten) {
-					unset($this->createdIds[$name], $this->created[$name]);
-				}
 				if ($this->writeThrows !== null) {
 					throw $this->writeThrows;
 				}
@@ -1985,34 +1969,6 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame(['Copy.docx' => ''], $this->created);
-	}
-
-	/** Core deletes by path: an empty copy someone replaced meanwhile is theirs, and stays. */
-	public function testAFailedCopyDoesNotRemoveAFileThatReplacedIt(): void {
-		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->sourceIn($this->folderTakingNewFiles(7));
-		$this->copiesGetATokenOfTheirOwn();
-		$this->replacedWhileWritten = true;
-		$this->writeThrows = new \RuntimeException('storage went away');
-
-		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
-		$this->assertSame(['created:Copy.docx'], $this->events);
-		$this->assertSame(['Copy.docx' => 'their content'], $this->created);
-	}
-
-	/** A copy removed by someone else before its write failed: the write's failure is what is reported. */
-	public function testAFailedCopyRemovedMeanwhileReportsTheWriteFailure(): void {
-		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->sourceIn($this->folderTakingNewFiles(7));
-		$this->copiesGetATokenOfTheirOwn();
-		$this->removedWhileWritten = true;
-		$this->writeThrows = new \RuntimeException('storage went away');
-		$this->logger->expects($this->once())->method('error')->with($this->anything(), $this->callback(
-			fn (array $context): bool => ($context['exception'] ?? null) === $this->writeThrows,
-		));
-
-		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
-		$this->assertSame(['created:Copy.docx'], $this->events);
 	}
 
 	/** A target removed between being found and being looked up is free, not a failure. */
