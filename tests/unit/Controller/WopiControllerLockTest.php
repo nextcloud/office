@@ -171,6 +171,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		// Every user token resolves through the editor's folder; by default it holds an ordinary file.
 		$this->userFolderNodes = [$this->fileForRename('report.docx', $this->creatableFolder())];
+		$this->userFolderNodes[0]->method('getId')->willReturn(82);
 		$userFolder = $this->homeFolder = $this->createMock(Folder::class);
 		$userFolder->method('getById')->willReturnCallback(fn (int $id): array => $id === 82 ? $this->userFolderNodes : []);
 		$this->rootFolder->method('getUserFolder')->willReturnCallback(function (string $uid) use ($userFolder): Folder {

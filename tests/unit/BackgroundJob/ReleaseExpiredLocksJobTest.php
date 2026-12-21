@@ -282,6 +282,31 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		$this->assertSame([], $this->rows);
 	}
 
+	/** Cron was down, or the retry waited for the maintenance window: a lock that became stuck in the gap is reported. */
+	public function testARetryThatRunsLateReportsALockThatBecameStuckSinceTheLastOne(): void {
+		$this->failing = [70];
+		$logged = [];
+		$this->logger->method('error')->willReturnCallback(function (string $message, array $context) use (&$logged): void {
+			$logged[] = $context['fileIds'];
+		});
+
+		$this->runJob();
+		$this->rows[7] = [70, $this->now - 20 * 3600];
+		$this->now += 36 * 3600;
+		$this->runJob();
+
+		$this->assertSame(['70'], $logged);
+	}
+
+	/** The first retry, as after an install or an upgrade: every stuck lock is reported, however long ago it expired. */
+	public function testTheFirstRetryReportsALockStuckForDays(): void {
+		$this->rows = [7 => [70, $this->now - 3 * self::DAY]];
+		$this->failing = [70];
+		$this->logger->expects($this->once())->method('error');
+
+		$this->runJob();
+	}
+
 	public function testALockThatBecomesStuckBetweenDailyRetriesIsLoggedAtTheNextOne(): void {
 		$this->rows = [7 => [70, $this->now - self::DAY - 100]];
 		$this->failing = [70, 80];

@@ -288,9 +288,11 @@ final class FilesLockMirrorTest extends TestCase {
 	public function testAHoldThatLetsGoTakesTheLockBackForASessionThatBeganMeanwhile(): void {
 		$live = new WopiLock();
 		$live->setExpiry(time() + 600);
-		$this->locks->method('findByFileId')->willReturnOnConsecutiveCalls(null, $live);
+		// The take-back is a hold of its own, so it checks the lock row once more.
+		$this->locks->method('findByFileId')->willReturnOnConsecutiveCalls(null, $live, $live);
 		$this->recordUnlocks();
 		$this->lockManager->expects($this->exactly(2))->method('lock');
+		$this->logger->expects($this->never())->method('warning');
 
 		$this->assertTrue($this->mirror()->hold($this->file(10)));
 		$this->assertSame([10], $this->unlocked);
