@@ -13,7 +13,6 @@ declare global {
 }
 
 test('sends Host_PostmessageReady before any other host message', async ({ page, upload }) => {
-	test.skip(true, 'the host posts nothing until #235 5.1')
 	// Collabora ignores every host message until Host_PostmessageReady. Record, inside
 	// Collabora's frame, the MessageId of each message its parent (the host page) posts.
 	await page.addInitScript(() => {
