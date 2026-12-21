@@ -370,22 +370,6 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
 	}
 
-	/** Whoever forced the fetch can tell a document refused for its missing keys from a failed fetch. */
-	public function testSaysWhetherTheLastRefreshRefusedADocumentWithoutProofKeys(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$this->withDiscoveryXml(self::SIGNING);
-		$this->service->getProofKeys();
-		$this->assertFalse($this->service->lastRefreshRefusedUnsigned());
-
-		$this->mockFetchReturns('<wopi-discovery/>');
-		$this->assertFalse($this->service->refresh(force: true));
-		$this->assertTrue($this->service->lastRefreshRefusedUnsigned());
-
-		// Accepted when the caller says so, which clears it.
-		$this->assertTrue($this->service->refresh(force: true, acceptUnsigned: true));
-		$this->assertFalse($this->service->lastRefreshRefusedUnsigned());
-	}
-
 	public function testKeysKnownWithoutAStoredDocumentAreNotDroppedByOneWithout(): void {
 		// After the upgrade, before the first fetch: keys learned from the old memcache copy.
 		$this->mockAppConfig([

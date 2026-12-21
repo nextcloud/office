@@ -12,10 +12,10 @@ namespace OCA\Office\Command;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Exception\EditorDiscoveryFailedException;
 use OCA\Office\Exception\InvalidEditorSettingException;
-use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorSettingsWriter;
+use OCA\Office\SetupCheck\OfficeCheckReport;
+use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
-use OCP\SetupCheck\SetupResult;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Formatter\OutputFormatter;
@@ -25,15 +25,15 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * `occ office:setup`: set the editor server settings the admin page sets, and the WOPI allowlist,
- * then check the editor server. For scripted and all-in-one setups: the exit code says whether
- * anything needs attention.
+ * then run office's setup checks, as `occ office:check` does. For scripted and all-in-one setups:
+ * the exit code says whether anything needs attention.
  *
- * @psalm-type Check = array{name: string, severity: string, reason: string, description: string}
+ * @psalm-import-type Check from OfficeCheckReport
  */
 final class SetupCommand extends Command {
-	public const int EXIT_OK = 0;
-	public const int EXIT_WARNING = 1;
-	public const int EXIT_ERROR = 2;
+	public const int EXIT_OK = OfficeCheckReport::EXIT_OK;
+	public const int EXIT_WARNING = OfficeCheckReport::EXIT_WARNING;
+	public const int EXIT_ERROR = OfficeCheckReport::EXIT_ERROR;
 
 	/** Option name => app config key. An option not given keeps its setting. */
 	private const array SETTINGS = [
@@ -50,7 +50,7 @@ final class SetupCommand extends Command {
 	public function __construct(
 		private IAppConfig $appConfig,
 		private EditorSettingsWriter $settingsWriter,
-		private DiscoveryService $discoveryService,
+		private OfficeSetupChecks $checks,
 		private LoggerInterface $logger,
 	) {
 		parent::__construct();
@@ -69,9 +69,9 @@ final class SetupCommand extends Command {
 			->addOption('accept-unsigned-discovery', null, InputOption::VALUE_NONE, 'Accept a discovery without proof keys from the same editor server, which switches off the check that WOPI requests come from it')
 			->addOption('output', null, InputOption::VALUE_REQUIRED, 'Output format (plain, json or json_pretty)', 'plain')
 			->setHelp(<<<'HELP'
-				Sets what the Office admin settings set, plus the WOPI allowlist, then checks the
-				editor server. An option not given keeps its current setting. Nothing is saved if
-				any value is refused.
+				Sets what the Office admin settings set, plus the WOPI allowlist, then runs the
+				Office checks the admin overview shows, as office:check does. An option not given
+				keeps its current setting. Nothing is saved if any value is refused.
 
 				Exit codes:
 				  0  saved, and every check passed
@@ -106,7 +106,7 @@ final class SetupCommand extends Command {
 			if (!in_array($values['disable-certificate-verification'], ['yes', 'no', ''], true)) {
 				throw new InvalidEditorSettingException('--disable-certificate-verification must be "yes" or "no"');
 			}
-			$reached = $this->settingsWriter->save(
+			$this->settingsWriter->save(
 				$values['wopi-url'],
 				$values['public-wopi-url'],
 				$values['callback-url'],
@@ -134,11 +134,15 @@ final class SetupCommand extends Command {
 			return self::EXIT_ERROR;
 		}
 
-		$settings = $this->settings();
-		$configured = $settings['wopi_url'] !== '';
-		$checks = $this->check($reached);
-		$this->write($format, $output, ['saved' => true, 'configured' => $configured, 'settings' => $settings, 'checks' => $checks]);
-		return self::exitCode($configured, $checks);
+		// Saving read discovery and capabilities from the editor server just now: check what it stored.
+		$report = $this->checks->run();
+		$this->write(
+			$format,
+			$output,
+			['saved' => true, 'configured' => $report->configured, 'settings' => $this->settings(), 'checks' => $report->toArray()['checks']],
+			$report->lines('No editor server is set: give --wopi-url.'),
+		);
+		return $report->exitCode();
 	}
 
 	/** @return array<string, string> the settings now in force, by app config key */
@@ -158,55 +162,12 @@ final class SetupCommand extends Command {
 	}
 
 	/**
-	 * What setup checks once the settings are saved: that the editor's discovery was read. office's
-	 * setup checks take this over once they can be run on demand.
-	 *
-	 * @return list<Check>
-	 */
-	private function check(bool $reached): array {
-		$name = 'Office editor server';
-		$wopiUrl = $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
-		if ($wopiUrl === '') {
-			return [['name' => $name, 'severity' => SetupResult::INFO, 'reason' => 'no_editor', 'description' => 'No editor server is set: give --wopi-url.']];
-		}
-		$discovery = "$wopiUrl/hosting/discovery";
-		if ($reached) {
-			$checks = [['name' => $name, 'severity' => SetupResult::SUCCESS, 'reason' => 'discovery_read', 'description' => "Discovery read from $discovery."]];
-			// As the admin page warns: an editor without proof keys and no allowlist leave nothing to
-			// check who calls the WOPI endpoints.
-			if ($this->discoveryService->getProofKeys() === null
-				&& trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '')) === '') {
-				$checks[] = ['name' => 'Office WOPI callers', 'severity' => SetupResult::WARNING, 'reason' => 'caller_unchecked', 'description' => 'Nothing checks that WOPI requests come from the editor server: it publishes no proof keys, and no --allowlist is set.'];
-			}
-			return $checks;
-		}
-		if ($this->discoveryService->lastRefreshRefusedUnsigned()) {
-			return [['name' => $name, 'severity' => SetupResult::ERROR, 'reason' => 'proof_keys_dropped', 'description' => "Settings saved, but the discovery at $discovery has no proof keys any more, so the stored one is kept. Rerun with --accept-unsigned-discovery to accept it, which switches off the check that WOPI requests come from the editor server."]];
-		}
-		return [['name' => $name, 'severity' => SetupResult::ERROR, 'reason' => 'discovery_unreachable', 'description' => "Settings saved, but discovery could not be read from $discovery. The Nextcloud log has the details."]];
-	}
-
-	/**
-	 * No editor server is only information on the admin overview, where every install would
-	 * otherwise be warned, but a setup that ends without one needs attention.
-	 *
-	 * @param list<Check> $checks
-	 */
-	private static function exitCode(bool $configured, array $checks): int {
-		$severities = array_column($checks, 'severity');
-		return match (true) {
-			in_array(SetupResult::ERROR, $severities, true) => self::EXIT_ERROR,
-			!$configured || in_array(SetupResult::WARNING, $severities, true) => self::EXIT_WARNING,
-			default => self::EXIT_OK,
-		};
-	}
-
-	/**
 	 * Settings and messages can quote what was typed: printed as text, not as console markup.
 	 *
 	 * @param array{saved: bool, error?: string, configured?: bool, settings?: array<string, string>, checks?: list<Check>} $report
+	 * @param list<string> $checkLines the checks as plain output prints them
 	 */
-	private function write(string $format, OutputInterface $output, array $report): void {
+	private function write(string $format, OutputInterface $output, array $report, array $checkLines = []): void {
 		if ($format !== 'plain') {
 			$output->writeln(JsonReport::encode($report, $format === 'json_pretty'), OutputInterface::OUTPUT_RAW);
 			return;
@@ -218,13 +179,8 @@ final class SetupCommand extends Command {
 		foreach ($report['settings'] ?? [] as $key => $value) {
 			$output->writeln(OutputFormatter::escape("$key: $value"));
 		}
-		foreach ($report['checks'] ?? [] as $check) {
-			$output->writeln(match ($check['severity']) {
-				SetupResult::SUCCESS => '✓',
-				SetupResult::WARNING => '⚠',
-				SetupResult::ERROR => '✗',
-				default => 'ℹ',
-			} . ' ' . OutputFormatter::escape($check['name'] . ': ' . $check['description']));
+		foreach ($checkLines as $line) {
+			$output->writeln(OutputFormatter::escape($line));
 		}
 	}
 }

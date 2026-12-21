@@ -65,8 +65,6 @@ class DiscoveryService {
 	private const string PROOF_REFRESH_CLAIM = 'proof_keys_refresh';
 	private const int PROOF_REFRESH_PERIOD = 60;
 
-	private bool $refusedUnsigned = false;
-
 	public function __construct(
 		private EditorServerClient $editorServerClient,
 		private ICacheFactory $cacheFactory,
@@ -99,7 +97,6 @@ class DiscoveryService {
 	 * @return bool whether a valid document was fetched and stored
 	 */
 	public function refresh(bool $force = false, bool $acceptUnsigned = false): bool {
-		$this->refusedUnsigned = false;
 		$localCache = $this->cacheFactory->createLocal('office');
 		$url = $this->getEditorUrl();
 		if ($url === '' || (!$force && $localCache->get(self::FAILURE_CACHE_KEY) !== null)) {
@@ -133,7 +130,6 @@ class DiscoveryService {
 		// Losing the proof keys would switch off the checks of who calls the WOPI endpoints.
 		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
 			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Office admin settings, or run occ office:setup --accept-unsigned-discovery, to accept it.');
-			$this->refusedUnsigned = true;
 			$this->fetchLog->recordFailure($url, DiscoveryFetchProblem::ProofKeysDropped);
 			return false;
 		}
@@ -151,14 +147,6 @@ class DiscoveryService {
 		}
 		$this->fetchLog->recordSuccess($url);
 		return true;
-	}
-
-	/**
-	 * Whether the last refresh() kept the stored document because the editor's had no proof keys
-	 * any more, rather than failing to fetch it.
-	 */
-	public function lastRefreshRefusedUnsigned(): bool {
-		return $this->refusedUnsigned;
 	}
 
 	/**
