@@ -15,11 +15,12 @@ use OCP\IRequest;
 
 /**
  * Which of the editor's discovery actions a session opens: view for a session that can't write,
- * the mobile editor on a phone.
+ * the mobile editor on a phone and in the Nextcloud mobile apps.
  */
 final class EditorActionChooser {
-	// Core names the Nextcloud apps but no phone browsers. A phone's Android browser says
-	// "Mobile" where a tablet's doesn't; iPadOS says it is macOS, so tablets get the desktop editor.
+	// Phones, and the Nextcloud mobile apps on any device, a tablet too: core names the apps but no
+	// phone browsers. A phone's Android browser says "Mobile" where a tablet's doesn't, and iPadOS
+	// says it is macOS, so tablet browsers get the desktop editor.
 	private const array PHONES = [
 		IRequest::USER_AGENT_CLIENT_ANDROID,
 		IRequest::USER_AGENT_CLIENT_IOS,
