@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\SetupCheck;
 
+use OCA\Office\Service\WopiAllowlist;
 use OCA\Office\SetupCheck\EditorCallbackSetupCheck;
 use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCA\Office\Tests\Unit\Support\SetupCheckFakes;
@@ -37,7 +38,7 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 			}
 			return $this->createMock(IRange::class);
 		});
-		$this->check = new EditorCallbackSetupCheck($this->fakeAppConfig(), $trusted, $ipFactory, $this->fakeL10n());
+		$this->check = new EditorCallbackSetupCheck($this->fakeAppConfig(), $trusted, new WopiAllowlist($ipFactory), $this->fakeL10n());
 		$this->appConfigValues['wopi_url'] = 'http://eo';
 	}
 

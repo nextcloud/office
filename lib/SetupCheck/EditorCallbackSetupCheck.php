@@ -10,9 +10,9 @@ declare(strict_types=1);
 namespace OCA\Office\SetupCheck;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Service\WopiAllowlist;
 use OCP\IAppConfig;
 use OCP\IL10N;
-use OCP\Security\Ip\IFactory;
 use OCP\Security\ITrustedDomainHelper;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
@@ -26,7 +26,7 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 	public function __construct(
 		private IAppConfig $appConfig,
 		private ITrustedDomainHelper $trustedDomainHelper,
-		private IFactory $ipFactory,
+		private WopiAllowlist $allowlist,
 		private IL10N $l10n,
 	) {
 	}
@@ -59,10 +59,12 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		if ($callbackUrl !== '' && !$this->trustedDomainHelper->isTrustedUrl($callbackUrl)) {
 			$warnings[] = $this->l10n->t('The host of the callback URL %s is not one of Nextcloud\'s trusted domains, so Nextcloud refuses the editor server\'s calls, unless a proxy in front of Nextcloud changes the host. Add it to "trusted_domains" in config.php.', [UrlForDisplay::of($callbackUrl)]);
 		}
-		[$entries, $invalid] = $this->allowlistEntries();
-		// WopiAllowlistMiddleware treats any non-blank value as a list, and refuses everyone when
-		// none of its entries is usable, separators alone included.
-		$allowlistSet = trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '')) !== '';
+		// Read as WopiAllowlistMiddleware reads it, which treats any non-blank value as a list and
+		// refuses everyone when none of its entries is usable, separators alone included.
+		$allowlist = $this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '');
+		$allowlistSet = trim($allowlist) !== '';
+		$entries = $this->allowlist->entries($allowlist);
+		$invalid = $this->allowlist->invalidEntries($allowlist);
 		if ($allowlistSet && $entries === []) {
 			return SetupResult::error($this->l10n->t('The WOPI allowlist has no IP address or range, so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.'));
 		}
@@ -88,24 +90,5 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 			&& ($parts['host'] ?? '') !== ''
 			&& !isset($parts['user'])
 			&& !isset($parts['pass']);
-	}
-
-	/**
-	 * Every entry, and those WopiAllowlistMiddleware skips, parsed the same way.
-	 *
-	 * @return array{list<string>, list<string>}
-	 */
-	private function allowlistEntries(): array {
-		$entries = preg_split('/[\s,;|]+/', trim($this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist', '')), -1, PREG_SPLIT_NO_EMPTY);
-		$entries = $entries === false ? [] : $entries;
-		$invalid = [];
-		foreach ($entries as $entry) {
-			try {
-				$this->ipFactory->rangeFromString($entry);
-			} catch (\InvalidArgumentException) {
-				$invalid[] = $entry;
-			}
-		}
-		return [$entries, $invalid];
 	}
 }
