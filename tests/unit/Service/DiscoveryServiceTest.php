@@ -560,6 +560,15 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame([], $this->service->getUrlSrcs('odt'));
 	}
 
+	/** A file's extension is matched whatever its case: REPORT.DOCX opens as a .docx. */
+	public function testGetUrlSrcsMatchesTheExtensionWhateverItsCase(): void {
+		$this->withDiscoveryXml($this->fixture('discovery-onlyoffice.xml'));
+
+		$this->assertSame($this->service->getUrlSrcs('docx'), $this->service->getUrlSrcs('DOCX'));
+		$this->assertSame($this->service->getUrlSrcs('docx'), $this->service->getUrlSrcs('Docx'));
+		$this->assertNotSame([], $this->service->getUrlSrcs('DOCX'));
+	}
+
 	public function testGetUrlSrcsKeepsTheFirstUrlsrcOfAnAction(): void {
 		$this->withDiscoveryXml(<<<'XML'
 			<?xml version="1.0" encoding="utf-8"?>
