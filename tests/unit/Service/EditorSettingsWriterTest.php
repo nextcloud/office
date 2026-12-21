@@ -43,6 +43,7 @@ final class EditorSettingsWriterTest extends TestCase {
 	private int $resets = 0;
 
 	private ?\Throwable $refreshThrows = null;
+	private ?\Throwable $resetThrows = null;
 
 	private function writer(bool $editorAnswers = true): EditorSettingsWriter {
 		$appConfig = $this->createMock(IAppConfig::class);
@@ -54,6 +55,9 @@ final class EditorSettingsWriterTest extends TestCase {
 		$discovery = $this->createMock(DiscoveryService::class);
 		$discovery->method('resetCache')->willReturnCallback(function (): void {
 			$this->resets++;
+			if ($this->resetThrows !== null) {
+				throw $this->resetThrows;
+			}
 		});
 		$discovery->method('refresh')->willReturnCallback(function (bool $force = false, bool $acceptUnsigned = false) use ($editorAnswers): bool {
 			$this->fetches[] = 'discovery' . ($acceptUnsigned ? ':unsigned' : '');
@@ -177,6 +181,21 @@ final class EditorSettingsWriterTest extends TestCase {
 
 		$this->assertSame('https://new-eo.example.com', $this->config['wopi_url']);
 		$this->assertSame('10.0.0.2', $this->config['wopi_allowlist']);
+	}
+
+	/** Forgetting the previous editor's discovery comes after the save too. */
+	public function testAFailureForgettingThePreviousEditorSaysTheSettingsWereSaved(): void {
+		$this->resetThrows = new \RuntimeException('cache gone');
+
+		try {
+			$this->writer()->save('https://new-eo.example.com', '', '', false);
+			$this->fail('expected the failure to come through');
+		} catch (EditorDiscoveryFailedException $e) {
+			$this->assertSame('cache gone', $e->getPrevious()?->getMessage());
+		}
+
+		$this->assertSame('https://new-eo.example.com', $this->config['wopi_url']);
+		$this->assertSame([], $this->fetches);
 	}
 
 	public function testReportsAnEditorThatDoesNotAnswerAfterSaving(): void {

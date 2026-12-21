@@ -155,6 +155,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		$this->assertFalse($report['saved']);
+		$this->assertStringStartsWith('Reading the stored settings failed', $report['error']);
+		$this->assertStringEndsWith('Nothing was saved.', $report['error']);
 	}
 
 	/**
@@ -172,7 +174,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		$this->assertTrue($report['saved']);
-		$this->assertStringContainsString('Settings saved, but', $report['error']);
+		$this->assertStringStartsWith("Settings saved, but updating the editor server's discovery failed", $report['error']);
+		$this->assertSame('http://nextcloud.internal', $report['settings']['callback_url'] ?? null, 'what is now in force');
 		$this->assertSame('http://nextcloud.internal', $this->setting('callback_url'));
 	}
 
