@@ -206,7 +206,6 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			->executeStatement();
 	}
 
-	/** The stored lock ID, expired or not, or null without a row. */
 	/** Read from files_lock's table: its lock service caches per process, and this one ran both requests. */
 	private function officeLocksInFiles(int $fileId): int {
 		if (!Server::get(ILockManager::class)->isLockProviderAvailable()) {
@@ -221,6 +220,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		return (int)$qb->executeQuery()->fetchOne();
 	}
 
+	/** The stored lock ID, expired or not, or null without a row. */
 	private function lockOfRecord(int $fileId): ?string {
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->select('lock_id')

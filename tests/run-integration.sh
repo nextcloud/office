@@ -59,7 +59,7 @@ occ() {
 # FilesLockMirrorTest needs files_lock, as CI has it. Enabled here when the server has the app;
 # without it that class fails, saying so.
 if occ app:getpath files_lock >/dev/null 2>&1; then
-	occ app:enable files_lock >/dev/null
+	occ app:enable files_lock >/dev/null || echo "could not enable files_lock: FilesLockMirrorTest will fail" >&2
 else
 	echo "occ found no files_lock app (or could not run): FilesLockMirrorTest will fail" >&2
 fi
