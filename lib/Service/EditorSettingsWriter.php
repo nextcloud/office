@@ -23,15 +23,17 @@ final class EditorSettingsWriter {
 		private IAppConfig $appConfig,
 		private DiscoveryService $discoveryService,
 		private EditorCapabilitiesRefresher $capabilitiesRefresher,
+		private WopiAllowlist $allowlist,
 	) {
 	}
 
 	/**
+	 * @param ?string $allowlist the editors' addresses for the WOPI caller check; null keeps it
 	 * @return bool false when an editor is set and its discovery could not be read; the settings
 	 *              are saved either way
 	 * @throws InvalidEditorSettingException before anything is saved
 	 */
-	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification): bool {
+	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null): bool {
 		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
 			if ($value !== '') {
 				$parsed = parse_url($value);
@@ -44,12 +46,21 @@ final class EditorSettingsWriter {
 			}
 		}
 
+		// The caller check skips an entry it can't read, so a typo would narrow or empty the list.
+		$invalid = $allowlist === null ? [] : $this->allowlist->invalidEntries($allowlist);
+		if ($invalid !== []) {
+			throw new InvalidEditorSettingException('wopi_allowlist has entries that are not IP addresses or ranges: ' . implode(', ', $invalid));
+		}
+
 		$wopiUrl = rtrim($wopiUrl, '/');
 		$editorChanged = $wopiUrl !== $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '');
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));
 		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disableCertificateVerification ? 'yes' : 'no');
+		if ($allowlist !== null) {
+			$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', trim($allowlist));
+		}
 
 		// The discovery document and proof keys belong to the editor at wopi_url: forget the
 		// previous editor's, but keep a working copy when the save fails to fetch from the same one.

@@ -23,6 +23,7 @@
 			<errorLevel type="suppress">
 				<directory name="lib/AppInfo" />
 				<directory name="lib/BackgroundJob" />
+				<directory name="lib/Command" />
 				<directory name="lib/Controller" />
 				<directory name="lib/Listener" />
 				<directory name="lib/Migration" />

@@ -1,0 +1,140 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Service;
+
+use OCA\Office\Exception\InvalidEditorSettingException;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCA\Office\Service\EditorCapabilitiesStore;
+use OCA\Office\Service\EditorServerClient;
+use OCA\Office\Service\EditorSettingsWriter;
+use OCA\Office\Service\WopiAllowlist;
+use OCP\Http\Client\IClient;
+use OCP\Http\Client\IClientService;
+use OCP\Http\Client\IResponse;
+use OCP\IAppConfig;
+use OCP\Security\Ip\IFactory;
+use OCP\Security\Ip\IRange;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+final class EditorSettingsWriterTest extends TestCase {
+	private const array STORED = [
+		'wopi_url' => 'https://eo.example.com',
+		'public_wopi_url' => '',
+		'callback_url' => '',
+		'disable_certificate_verification' => 'no',
+		'wopi_allowlist' => '10.0.0.1',
+	];
+
+	/** @var array<string, string> */
+	private array $config = self::STORED;
+	/** @var list<string> */
+	private array $fetches = [];
+
+	private function writer(bool $editorAnswers = true): EditorSettingsWriter {
+		$appConfig = $this->createMock(IAppConfig::class);
+		$appConfig->method('getValueString')->willReturnCallback(fn (string $app, string $key, string $default = ''): string => $this->config[$key] ?? $default);
+		$appConfig->method('setValueString')->willReturnCallback(function (string $app, string $key, string $value): bool {
+			$this->config[$key] = $value;
+			return true;
+		});
+		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('refresh')->willReturnCallback(function () use ($editorAnswers): bool {
+			$this->fetches[] = 'discovery';
+			return $editorAnswers;
+		});
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnCallback(function (): IResponse {
+			$this->fetches[] = 'capabilities';
+			$body = fopen('php://memory', 'r+');
+			fwrite($body, '{"productVersion":"9.3.8"}');
+			rewind($body);
+			$response = $this->createMock(IResponse::class);
+			$response->method('getBody')->willReturn($body);
+			return $response;
+		});
+		$clientService = $this->createMock(IClientService::class);
+		$clientService->method('newClient')->willReturn($client);
+		$logger = $this->createMock(LoggerInterface::class);
+		$capabilities = new EditorCapabilitiesRefresher(
+			new EditorServerClient($clientService, $appConfig, $logger),
+			new EditorCapabilitiesStore($appConfig),
+			$appConfig,
+			$logger,
+		);
+		// Addresses and "/24" ranges only, enough to tell valid entries from invalid ones.
+		$ipFactory = $this->createMock(IFactory::class);
+		$ipFactory->method('rangeFromString')->willReturnCallback(function (string $range): IRange {
+			if (!str_ends_with($range, '/24') && filter_var($range, FILTER_VALIDATE_IP) === false) {
+				throw new \InvalidArgumentException();
+			}
+			return $this->createMock(IRange::class);
+		});
+		return new EditorSettingsWriter($appConfig, $discovery, $capabilities, new WopiAllowlist($ipFactory));
+	}
+
+	public function testSavesTheAllowlistWithTheOtherSettings(): void {
+		$this->assertTrue($this->writer()->save('https://eo.example.com', '', '', false, " 10.0.0.2, 10.0.1.0/24\n"));
+
+		$this->assertSame('10.0.0.2, 10.0.1.0/24', $this->config['wopi_allowlist']);
+		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
+	}
+
+	public function testNoAllowlistKeepsTheSavedOne(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false);
+
+		$this->assertSame('10.0.0.1', $this->config['wopi_allowlist']);
+	}
+
+	public function testAnEmptyAllowlistLetsAnyCallerIn(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false, '');
+
+		$this->assertSame('', $this->config['wopi_allowlist']);
+	}
+
+	/** @return array<string, array{string, string, ?string, string}> */
+	public static function refused(): array {
+		return [
+			'an allowlist entry that is no address' => ['https://new-eo.example.com', '', '10.0.0.2 eo.example.com', 'eo.example.com'],
+			'an editor URL that is not http' => ['file:///etc/passwd', '', '10.0.0.2', 'wopi_url must use the http or https scheme'],
+			'a callback URL with credentials' => ['https://new-eo.example.com', 'https://user:secret@nc.example.com', '10.0.0.2', 'callback_url must not contain credentials'],
+		];
+	}
+
+	/** A refused value saves nothing, the other values included, and fetches nothing. */
+	#[DataProvider('refused')]
+	public function testARefusedValueSavesNothing(string $wopiUrl, string $callbackUrl, ?string $allowlist, string $message): void {
+		try {
+			$this->writer()->save($wopiUrl, '', $callbackUrl, true, $allowlist);
+			$this->fail('expected the value to be refused');
+		} catch (InvalidEditorSettingException $e) {
+			$this->assertStringContainsString($message, $e->getMessage());
+		}
+
+		$this->assertSame(self::STORED, $this->config);
+		$this->assertSame([], $this->fetches);
+	}
+
+	public function testReportsAnEditorThatDoesNotAnswerAfterSaving(): void {
+		$this->assertFalse($this->writer(editorAnswers: false)->save('https://new-eo.example.com', '', '', false, '10.0.0.2'));
+
+		$this->assertSame('https://new-eo.example.com', $this->config['wopi_url']);
+		$this->assertSame('10.0.0.2', $this->config['wopi_allowlist']);
+		$this->assertSame(['discovery'], $this->fetches, 'an editor that did not answer discovery costs no second timeout');
+	}
+
+	public function testNoEditorFetchesNothing(): void {
+		$this->assertTrue($this->writer()->save('', '', '', false));
+
+		$this->assertSame([], $this->fetches);
+	}
+}
