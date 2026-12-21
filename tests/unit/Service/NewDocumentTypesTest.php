@@ -65,10 +65,6 @@ final class NewDocumentTypesTest extends TestCase {
 	}
 
 	/**
-	 * The server lists a user's own templates under each creator whose mimetypes match
-	 * them and copies the one picked as is, so a creator lists only what it creates.
-	 */
-	/**
 	 * @return array<string, array{list<string>, bool}>
 	 */
 	public static function offersAnyCases(): array {
@@ -88,6 +84,10 @@ final class NewDocumentTypesTest extends TestCase {
 		$this->assertSame($types->editableCreators() !== [], $types->offersAny());
 	}
 
+	/**
+	 * The server lists a user's own templates under each creator whose mimetypes match
+	 * them and copies the one picked as is, so a creator lists only what it creates.
+	 */
 	public function testEachKindListsOnlyTheMimetypeItCreates(): void {
 		$creators = $this->byExtension($this->types(['docx', 'xlsx', 'pptx', 'odg'])->editableCreators());
 

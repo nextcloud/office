@@ -71,7 +71,12 @@ final class CapabilitiesTest extends IntegrationTestCase {
 		}
 	}
 
-	public function testAnAnonymousRequestGetsNoBlock(): void {
+	/**
+	 * Core asks only public capabilities for an anonymous OCS request, so this pins the endpoint's
+	 * contract, not office's own check: a page rendered for a guest still builds the capabilities,
+	 * and the unit test pins that office returns nothing there.
+	 */
+	public function testAnAnonymousOcsRequestGetsNoBlock(): void {
 		$this->assertNull($this->officeBlock(null));
 	}
 }
