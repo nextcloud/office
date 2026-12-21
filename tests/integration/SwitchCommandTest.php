@@ -21,6 +21,7 @@ use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditingSwitch;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use OCP\Server;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -199,11 +200,15 @@ class SwitchCommandTest extends IntegrationTestCase {
 	public function testAFailedDisablePutsAGroupRestrictionBackAsItWas(): void {
 		$this->enableStandIn('richdocuments');
 		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');
-		// Written raw, as only a raw write or an older version can restrict a legacy app.
-		Server::get(IAppConfig::class)->setValueString('richdocuments', 'enabled', '["admin"]');
+		// Written raw the way core and occ config:app:set write it (untyped), as only a raw write or
+		// an older version can restrict a legacy app.
+		Server::get(IConfig::class)->setAppValue('richdocuments', 'enabled', '["admin"]');
 
 		$this->assertSame(4, $this->occ(['--confirm' => true]));
 		$this->assertSame('["admin"]', Server::get(IAppConfig::class)->getValueString('richdocuments', 'enabled'));
+		// Still written untyped: core's own writes to it must keep working.
+		Server::get(IAppManager::class)->disableApp('richdocuments');
+		$this->assertSame('no', Server::get(IAppConfig::class)->getValueString('richdocuments', 'enabled'));
 	}
 
 	public function testAfterAnInterruptedRunAFailingRerunEnablesWhatTheFirstRunDisabled(): void {

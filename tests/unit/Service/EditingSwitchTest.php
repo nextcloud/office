@@ -74,6 +74,11 @@ final class EditingSwitchTest extends TestCase {
 			$this->config[$app][$key] = $value;
 			return true;
 		});
+		$config = $this->createStub(IConfig::class);
+		// Untyped, as core writes 'enabled'.
+		$config->method('setAppValue')->willReturnCallback(function (string $app, string $key, string $value): void {
+			$this->calls[] = "set untyped $app/$key=$value";
+		});
 		$discovery = $this->createStub(DiscoveryService::class);
 		$discovery->method('refresh')->willReturnCallback(function (): bool {
 			$this->calls[] = 'discovery';
@@ -81,7 +86,7 @@ final class EditingSwitchTest extends TestCase {
 		});
 
 		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
-		return new EditingSwitch(new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class)), $discovery, $appManager, $appConfig, new NullLogger());
+		return new EditingSwitch(new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class)), $discovery, $appManager, $appConfig, $config, new NullLogger());
 	}
 
 	private function storedEnabled(string $app, string $default): string {
@@ -198,7 +203,7 @@ final class EditingSwitchTest extends TestCase {
 		$e = $this->refusal();
 
 		$this->assertSame(['richdocuments', 'eurooffice'], $e->details['restored']);
-		$this->assertContains('set richdocuments/enabled=["staff","editors"]', $this->calls);
+		$this->assertContains('set untyped richdocuments/enabled=["staff","editors"]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls, 'never widened to everyone');
 	}
 
@@ -210,7 +215,7 @@ final class EditingSwitchTest extends TestCase {
 		$e = $this->refusal();
 
 		$this->assertContains('richdocuments', $e->details['restored']);
-		$this->assertContains('set richdocuments/enabled=["deleted"]', $this->calls);
+		$this->assertContains('set untyped richdocuments/enabled=["deleted"]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 
@@ -233,7 +238,7 @@ final class EditingSwitchTest extends TestCase {
 
 		$e = $this->refusal();
 
-		$this->assertContains('set richdocuments/enabled=[]', $this->calls);
+		$this->assertContains('set untyped richdocuments/enabled=[]', $this->calls);
 		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 

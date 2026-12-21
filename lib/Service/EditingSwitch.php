@@ -13,6 +13,7 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Exception\SwitchRefusedException;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -29,6 +30,7 @@ final class EditingSwitch {
 		private DiscoveryService $discoveryService,
 		private IAppManager $appManager,
 		private IAppConfig $appConfig,
+		private IConfig $config,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -175,7 +177,9 @@ final class EditingSwitch {
 		}
 		// A group list, even an empty one or one naming groups that are gone: what the admin had.
 		// enableAppForGroups() can't write it: the legacy apps declare protected types, and core
-		// refuses group restrictions for those.
-		$this->appConfig->setValueString($appId, 'enabled', $previous);
+		// refuses group restrictions for those. Written untyped, as core writes 'enabled': a typed
+		// write would make core's next write to it throw a type conflict.
+		/** @psalm-suppress DeprecatedMethod OCP's IAppConfig has no untyped setter */
+		$this->config->setAppValue($appId, 'enabled', $previous);
 	}
 }

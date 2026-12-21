@@ -81,7 +81,7 @@ class EditingAvailabilityTest extends IntegrationTestCase {
 		// write or an older version.
 		$this->placeStandIn('richdocuments');
 		Server::get(Installer::class)->installApp('richdocuments');
-		Server::get(IAppConfig::class)->setValueString('richdocuments', 'enabled', '["admin"]');
+		Server::get(IConfig::class)->setAppValue('richdocuments', 'enabled', '["admin"]');
 		self::waitForWebServerConfig();
 
 		// Asked of the web server: this process's app manager has the enabled apps cached.
