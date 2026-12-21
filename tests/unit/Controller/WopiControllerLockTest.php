@@ -183,7 +183,7 @@ final class WopiControllerLockTest extends TestCase {
 				throw new FileNameTooLongException();
 			}
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator);
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator, lockRetryMicroseconds: 0);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -1946,10 +1946,11 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['Gone.docx' => 'converted bytes'], $this->created);
 	}
 
+	/** The folder is held for another copy's whole upload: a request waits 30 s (120 tries, 250 ms apart) before 503. */
 	public function testAFolderHeldTooLongIs503(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7));
-		$this->lockingProvider->method('acquireLock')->willThrowException(new LockedException('office/put-relative/7'));
+		$this->lockingProvider->expects($this->exactly(120))->method('acquireLock')->willThrowException(new LockedException('office/put-relative/7'));
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getStatus());
 		$this->assertSame([], $this->created);

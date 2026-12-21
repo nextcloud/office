@@ -29,9 +29,13 @@ use OCP\Lock\LockedException;
  * name without overwriting anything, and how the editor is told about it.
  */
 final class RelativeFileCreator {
-	/** Picking a name and creating the file take milliseconds; a request waits this long for another's. */
-	private const LOCK_ATTEMPTS = 20;
-	private const LOCK_RETRY_MICROSECONDS = 50_000;
+	/**
+	 * The folder is held while the name is picked and the file is written, so for the whole upload:
+	 * seconds on slow storage. A request waits up to 30 s for another's, within Euro-Office's own
+	 * 10-minute wait for the answer and under a common 60 s proxy timeout, then gets 503.
+	 */
+	private const LOCK_ATTEMPTS = 120;
+	private const LOCK_RETRY_MICROSECONDS = 250_000;
 
 	public function __construct(
 		private IRootFolder $rootFolder,
@@ -40,6 +44,8 @@ final class RelativeFileCreator {
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
 		private IFilenameValidator $filenameValidator,
+		/** Between tries for a held folder; tests pass 0. */
+		private int $lockRetryMicroseconds = self::LOCK_RETRY_MICROSECONDS,
 	) {
 	}
 
@@ -68,8 +74,9 @@ final class RelativeFileCreator {
 
 	/**
 	 * Create $name in $folder with $content. With $exactName, a name already taken is refused;
-	 * otherwise the file gets the next free name, "name (2).ext". Choosing the name and creating the
-	 * file hold a lock on the folder, as Folder::newFile() would write over a file that exists.
+	 * otherwise the file gets the next free name, "name (2).ext". Choosing the name and writing the
+	 * file hold a lock on the folder, as Folder::newFile() would write over a file that exists. The
+	 * content is written in the same newFile(), which needs only Create on the folder.
 	 *
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
@@ -151,7 +158,7 @@ final class RelativeFileCreator {
 				if ($attempt >= self::LOCK_ATTEMPTS) {
 					throw $e;
 				}
-				usleep(self::LOCK_RETRY_MICROSECONDS);
+				usleep($this->lockRetryMicroseconds);
 			}
 		}
 	}
