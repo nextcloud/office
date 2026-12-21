@@ -1,0 +1,179 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Service;
+
+use OCA\Office\Service\EditingAvailability;
+use OCA\Office\Service\PreflightReport;
+use OCA\Office\Service\SwitchPreflight;
+use OCP\App\IAppManager;
+use OCP\IAppConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class SwitchPreflightTest extends TestCase {
+	/**
+	 * @param list<string> $enabledApps
+	 * @param array<string, array<string, mixed>> $config app config by namespace
+	 */
+	private function preflight(array $enabledApps, array $config = []): PreflightReport {
+		$config['office'] = ($config['office'] ?? []) + ['wopi_url' => 'https://editor.example'];
+		$appManager = $this->createStub(IAppManager::class);
+		$appManager->method('isEnabledForAnyone')->willReturnCallback(
+			static fn (string $appId): bool => in_array($appId, $enabledApps, true),
+		);
+		$appConfig = $this->createStub(IAppConfig::class);
+		$appConfig->method('getValueString')->willReturnCallback(
+			static fn (string $app, string $key, string $default = ''): string => (string)($config[$app][$key] ?? $default),
+		);
+		$appConfig->method('getAllValues')->willReturnCallback(
+			static fn (string $app): array => $config[$app] ?? [],
+		);
+		$availability = new EditingAvailability($appManager, $appConfig);
+		return (new SwitchPreflight($availability, $appConfig))->run();
+	}
+
+	public function testNothingToDisableWithoutALegacyApp(): void {
+		$report = $this->preflight(['files', 'text']);
+
+		$this->assertSame([], $report->legacyApps);
+		$this->assertTrue($report->canSwitch());
+		$this->assertFalse($report->isSwitched(), 'not switched until the flag is set');
+	}
+
+	public function testListsTheEnabledLegacyAppsInTheOrderTheyAreDisabled(): void {
+		$report = $this->preflight(['officeonline', 'eurooffice', 'richdocuments']);
+
+		$this->assertSame(['richdocuments', 'eurooffice', 'officeonline'], $report->legacyApps);
+		$this->assertTrue($report->canSwitch());
+	}
+
+	public function testRefusedWithoutAConnection(): void {
+		$report = $this->preflight([], ['office' => ['wopi_url' => '']]);
+
+		$this->assertFalse($report->canSwitch());
+	}
+
+	public function testSwitchedOnceActivatedWithNoLegacyAppEnabled(): void {
+		$this->assertTrue($this->preflight([], ['office' => ['editing_activated' => 'yes']])->isSwitched());
+	}
+
+	/** @return array<string, array{list<string>, array<string, array<string, string>>}> */
+	public static function notSwitched(): array {
+		return [
+			// Enabled again after the switch: the rollback, so --confirm has work to do.
+			'a legacy app enabled again' => [['eurooffice'], ['office' => ['editing_activated' => 'yes']]],
+			'no connection' => [[], ['office' => ['editing_activated' => 'yes', 'wopi_url' => '']]],
+			'never activated' => [[], []],
+		];
+	}
+
+	/**
+	 * @param list<string> $enabled
+	 * @param array<string, array<string, string>> $config
+	 */
+	#[DataProvider('notSwitched')]
+	public function testNotSwitched(array $enabled, array $config): void {
+		$this->assertFalse($this->preflight($enabled, $config)->isSwitched());
+	}
+
+	/** @return array<string, array{list<string>, array<string, array<string, mixed>>, list<array{app: string, control: string, setting: string}>}> */
+	public static function controlsInUse(): array {
+		return [
+			'richdocuments watermarks' => [['richdocuments'], ['files' => ['watermark_enabled' => 'yes']],
+				[['app' => 'richdocuments', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled']]],
+			'richdocuments use groups' => [['richdocuments'], ['richdocuments' => ['use_groups' => 'staff']],
+				[['app' => 'richdocuments', 'control' => 'group_limits', 'setting' => 'richdocuments/use_groups']]],
+			'richdocuments edit groups' => [['richdocuments'], ['richdocuments' => ['edit_groups' => 'staff|editors']],
+				[['app' => 'richdocuments', 'control' => 'group_limits', 'setting' => 'richdocuments/edit_groups']]],
+			'eurooffice watermarks' => [['eurooffice'], ['files' => ['watermark_enabled' => 'yes']],
+				[['app' => 'eurooffice', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled']]],
+			'eurooffice groups' => [['eurooffice'], ['eurooffice' => ['groups' => '["staff"]']],
+				[['app' => 'eurooffice', 'control' => 'group_limits', 'setting' => 'eurooffice/groups']]],
+			'onlyoffice watermarks' => [['onlyoffice'], ['files' => ['watermark_enabled' => 'yes']],
+				[['app' => 'onlyoffice', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled']]],
+			'onlyoffice groups' => [['onlyoffice'], ['onlyoffice' => ['groups' => '["staff"]']],
+				[['app' => 'onlyoffice', 'control' => 'group_limits', 'setting' => 'onlyoffice/groups']]],
+			'officeonline use groups' => [['officeonline'], ['officeonline' => ['use_groups' => 'staff']],
+				[['app' => 'officeonline', 'control' => 'group_limits', 'setting' => 'officeonline/use_groups']]],
+			'officeonline edit groups' => [['officeonline'], ['officeonline' => ['edit_groups' => 'staff']],
+				[['app' => 'officeonline', 'control' => 'group_limits', 'setting' => 'officeonline/edit_groups']]],
+			// richdocuments enforces secure view for any value but exactly 'no'.
+			'watermarks set to an empty value' => [['richdocuments'], ['files' => ['watermark_enabled' => '']],
+				[['app' => 'richdocuments', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled']]],
+			'watermarks set to false' => [['richdocuments'], ['files' => ['watermark_enabled' => 'false']],
+				[['app' => 'richdocuments', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled']]],
+			'watermarks set to No' => [['eurooffice'], ['files' => ['watermark_enabled' => 'No']],
+				[['app' => 'eurooffice', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled']]],
+			// richdocuments restricts to group '' for anything but exactly ''.
+			'a group list of a bare separator' => [['richdocuments'], ['richdocuments' => ['use_groups' => '|']],
+				[['app' => 'richdocuments', 'control' => 'group_limits', 'setting' => 'richdocuments/use_groups']]],
+			'a group list of a space' => [['officeonline'], ['officeonline' => ['use_groups' => ' ']],
+				[['app' => 'officeonline', 'control' => 'group_limits', 'setting' => 'officeonline/use_groups']]],
+			'a value of another type counts as in use' => [['richdocuments'], ['richdocuments' => ['use_groups' => ['staff']]],
+				[['app' => 'richdocuments', 'control' => 'group_limits', 'setting' => 'richdocuments/use_groups']]],
+			'one entry per app enforcing a shared key' => [['richdocuments', 'eurooffice'], ['files' => ['watermark_enabled' => 'yes']], [
+				['app' => 'richdocuments', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled'],
+				['app' => 'eurooffice', 'control' => 'secure_view_watermarks', 'setting' => 'files/watermark_enabled'],
+			]],
+		];
+	}
+
+	/**
+	 * @param list<string> $enabled
+	 * @param array<string, array<string, mixed>> $config
+	 * @param list<array{app: string, control: string, setting: string}> $expected
+	 */
+	#[DataProvider('controlsInUse')]
+	public function testAControlInUseRefusesTheSwitch(array $enabled, array $config, array $expected): void {
+		$report = $this->preflight($enabled, $config);
+
+		$this->assertSame($expected, $report->blockingControls);
+		$this->assertFalse($report->canSwitch());
+	}
+
+	/** @return array<string, array{list<string>, array<string, array<string, mixed>>}> */
+	public static function controlsNotInUse(): array {
+		return [
+			'watermarks off' => [['richdocuments', 'eurooffice'], ['files' => ['watermark_enabled' => 'no']]],
+			'empty group lists' => [['richdocuments', 'officeonline'], [
+				'richdocuments' => ['use_groups' => '', 'edit_groups' => ''],
+				'officeonline' => ['use_groups' => '', 'edit_groups' => ''],
+			]],
+			'empty json group lists' => [['eurooffice', 'onlyoffice'], ['eurooffice' => ['groups' => '[]'], 'onlyoffice' => ['groups' => '']]],
+			// eurooffice's getLimitGroups reads these as no limit.
+			'json group lists eurooffice ignores' => [['eurooffice', 'onlyoffice'], ['eurooffice' => ['groups' => '{not json'], 'onlyoffice' => ['groups' => '0']]],
+			// The enforcing app is disabled, so nothing lapses with the switch.
+			'settings of a disabled legacy app' => [['eurooffice'], [
+				'richdocuments' => ['use_groups' => 'staff'],
+				'officeonline' => ['edit_groups' => 'staff'],
+			]],
+			'watermarks with only officeonline' => [['officeonline'], ['files' => ['watermark_enabled' => 'yes']]],
+		];
+	}
+
+	/**
+	 * @param list<string> $enabled
+	 * @param array<string, array<string, mixed>> $config
+	 */
+	#[DataProvider('controlsNotInUse')]
+	public function testControlsNotInUseDoNotRefuse(array $enabled, array $config): void {
+		$report = $this->preflight($enabled, $config);
+
+		$this->assertSame([], $report->blockingControls);
+		$this->assertTrue($report->canSwitch());
+	}
+
+	public function testEveryLegacyAppHasItsControlsListed(): void {
+		// Fails with an undefined key when a legacy app is added without its controls.
+		$report = $this->preflight(EditingAvailability::LEGACY_APPS);
+
+		$this->assertSame(EditingAvailability::LEGACY_APPS, $report->legacyApps);
+	}
+}

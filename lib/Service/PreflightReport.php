@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Service;
+
+/**
+ * What the switch to Nextcloud Office would do, as SwitchPreflight found it.
+ */
+final class PreflightReport {
+	public const SECURE_VIEW = 'secure_view_watermarks';
+	public const GROUP_LIMITS = 'group_limits';
+
+	/**
+	 * @param list<string> $legacyApps enabled legacy apps, in the order the switch disables them
+	 * @param list<array{app: string, control: string, setting: string}> $blockingControls
+	 */
+	public function __construct(
+		public readonly bool $connectionConfigured,
+		public readonly bool $activated,
+		public readonly array $legacyApps,
+		public readonly array $blockingControls,
+	) {
+	}
+
+	public function canSwitch(): bool {
+		return $this->connectionConfigured && $this->blockingControls === [];
+	}
+
+	/** The switch was made and nothing has been enabled since that it would disable. */
+	public function isSwitched(): bool {
+		return $this->connectionConfigured && $this->activated && $this->legacyApps === [];
+	}
+}

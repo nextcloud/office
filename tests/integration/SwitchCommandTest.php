@@ -1,0 +1,174 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * `occ office:switch` as a script calls it, against the server's real app management, the stub
+ * editor and stand-ins for the legacy apps (LegacyAppStandIns). Exit codes are literal numbers:
+ * scripts depend on them, not on the constants.
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Command\SwitchCommand;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
+use OCP\App\IAppManager;
+use OCP\IAppConfig;
+use OCP\Server;
+use Symfony\Component\Console\Tester\CommandTester;
+
+class SwitchCommandTest extends IntegrationTestCase {
+	use LegacyAppStandIns;
+
+	// Nothing listens there, so a discovery fetch fails at once.
+	private const UNREACHABLE_EDITOR = 'http://127.0.0.1:9';
+
+	private static ?string $watermarkBefore = null;
+	private CommandTester $tester;
+
+	public static function setUpBeforeClass(): void {
+		parent::setUpBeforeClass();
+		$appConfig = Server::get(IAppConfig::class);
+		self::$watermarkBefore = $appConfig->hasKey('files', 'watermark_enabled') ? $appConfig->getValueString('files', 'watermark_enabled') : null;
+	}
+
+	protected function setUp(): void {
+		$this->skipIfARealLegacyAppIsEnabled();
+		Server::get(IAppConfig::class)->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+		$this->tester = new CommandTester(Server::get(SwitchCommand::class));
+	}
+
+	protected function tearDown(): void {
+		self::disableStandIns();
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+		if (self::$watermarkBefore === null) {
+			$appConfig->deleteKey('files', 'watermark_enabled');
+		} else {
+			$appConfig->setValueString('files', 'watermark_enabled', self::$watermarkBefore);
+		}
+		if (in_array('eurooffice', self::$placed, true)) {
+			$appConfig->deleteKey('eurooffice', 'groups');
+		}
+		if ($appConfig->getValueString(Application::APP_ID, 'wopi_url') !== static::$editor->url) {
+			$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
+			Server::get(DiscoveryService::class)->refresh(force: true);
+		}
+	}
+
+	public static function tearDownAfterClass(): void {
+		self::removeStandIns();
+		parent::tearDownAfterClass();
+	}
+
+	public function testWithoutConfirmListsWhatItWouldDisableAndChangesNothing(): void {
+		$this->enableStandIn('eurooffice');
+
+		$this->assertSame(0, $this->occ([]), $this->tester->getDisplay());
+		$this->assertStringContainsString('Apps to disable: eurooffice', $this->tester->getDisplay());
+		$this->assertStringContainsString('--confirm', $this->tester->getDisplay());
+		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
+		$this->assertFalse($this->availability()->isActivated());
+	}
+
+	public function testWithoutConfirmExitsOneWhileAControlIsInUse(): void {
+		$this->enableStandIn('eurooffice');
+		Server::get(IAppConfig::class)->setValueString('eurooffice', 'groups', '["admin"]');
+
+		$this->assertSame(1, $this->occ([]));
+		$this->assertStringContainsString('eurooffice/groups', $this->tester->getErrorOutput());
+		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
+	}
+
+	public function testConfirmDisablesTheLegacyAppsAndTurnsEditingOn(): void {
+		$this->enableStandIn('onlyoffice');
+		$this->enableStandIn('richdocuments');
+
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertStringContainsString("Disabled richdocuments.\nDisabled onlyoffice.\nEditing in Nextcloud Office is on.", $this->tester->getDisplay());
+		$this->assertSame('', $this->tester->getErrorOutput());
+		$this->assertSame([], $this->availability()->enabledLegacyApps());
+		$this->assertTrue($this->availability()->isActivated());
+	}
+
+	public function testConfirmWithNothingToDisableTurnsEditingOn(): void {
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertTrue($this->availability()->isActivated());
+	}
+
+	public function testConfirmIsRefusedWhileAControlIsInUse(): void {
+		$this->enableStandIn('richdocuments');
+		Server::get(IAppConfig::class)->setValueString('files', 'watermark_enabled', 'yes');
+
+		$this->assertSame(1, $this->occ(['--confirm' => true]));
+		$this->assertStringContainsString('files/watermark_enabled', $this->tester->getErrorOutput());
+		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
+		$this->assertFalse($this->availability()->isActivated());
+	}
+
+	public function testConfirmIsRefusedWithoutAnEditorServer(): void {
+		$this->enableStandIn('richdocuments');
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', '');
+
+		$this->assertSame(1, $this->occ(['--confirm' => true]));
+		$this->assertStringContainsString('No editor server is configured', $this->tester->getErrorOutput());
+		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
+		$this->assertFalse($this->availability()->isActivated());
+	}
+
+	public function testConfirmExitsThreeAndChangesNothingWhileTheEditorCannotBeReached(): void {
+		$this->enableStandIn('richdocuments');
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+
+		$this->assertSame(3, $this->occ(['--confirm' => true]));
+		$this->assertStringContainsString('could not be read', $this->tester->getErrorOutput());
+		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
+		$this->assertFalse($this->availability()->isActivated());
+	}
+
+	public function testRunningAgainOnceSwitchedChangesNothingAndDoesNotNeedTheEditor(): void {
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		// An editor still starting up (a container restart) mustn't fail a repeat run.
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertStringContainsString('already on', $this->tester->getDisplay());
+		$this->assertTrue($this->availability()->isActivated());
+	}
+
+	public function testConfirmAfterALegacyAppWasEnabledAgainDisablesItAgain(): void {
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->enableStandIn('eurooffice');
+
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertStringContainsString('Disabled eurooffice.', $this->tester->getDisplay());
+		$this->assertTrue($this->availability()->isActivated());
+	}
+
+	public function testAFailedDisableExitsFourAndEnablesTheAppsAgain(): void {
+		$this->enableStandIn('richdocuments');
+		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');
+
+		$this->assertSame(4, $this->occ(['--confirm' => true]));
+		$this->assertStringContainsString('Disabling officeonline failed', $this->tester->getErrorOutput());
+		$this->assertStringContainsString('Enabled again: richdocuments, officeonline. Still disabled: none', $this->tester->getErrorOutput());
+		$appManager = Server::get(IAppManager::class);
+		$this->assertTrue($appManager->isEnabledForAnyone('richdocuments'));
+		$this->assertTrue($appManager->isEnabledForAnyone('officeonline'));
+		$this->assertFalse($this->availability()->isActivated());
+	}
+
+	/** @param array<string, mixed> $input */
+	private function occ(array $input): int {
+		return $this->tester->execute($input, ['capture_stderr_separately' => true]);
+	}
+
+	private function availability(): EditingAvailability {
+		return Server::get(EditingAvailability::class);
+	}
+}

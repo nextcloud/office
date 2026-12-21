@@ -32,6 +32,7 @@
 	<commands>
 		<command>OCA\Office\Command\CheckCommand</command>
 		<command>OCA\Office\Command\SetupCommand</command>
+		<command>OCA\Office\Command\SwitchCommand</command>
 	</commands>
 	<settings>
 		<admin>OCA\Office\Settings\Admin</admin>
