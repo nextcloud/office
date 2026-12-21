@@ -18,7 +18,8 @@ use OCP\IConfig;
  * Whether editing in Nextcloud Office is on: an editor connection is configured, the switch has
  * been made (EditingSwitch, `occ office:switch --confirm`), and none of the apps that open office
  * files themselves is enabled for anyone. Enabling one of them again turns editing off until it's
- * disabled: that is the rollback.
+ * disabled: that is the rollback, and `occ office:switch --confirm` leaves it alone unless it is
+ * given --reapply.
  *
  * Every way into editing asks this class; the overview, discovery, cleanup, the WOPI endpoints
  * and the admin settings don't.

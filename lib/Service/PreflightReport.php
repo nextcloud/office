@@ -19,17 +19,27 @@ final class PreflightReport {
 	/**
 	 * @param list<string> $legacyApps enabled legacy apps, in the order the switch disables them
 	 * @param list<array{app: string, control: string, setting: string}> $blockingControls
+	 * @param bool $switchInProgress a run of the switch was killed part-way and left its record
 	 */
 	public function __construct(
 		public readonly bool $connectionConfigured,
 		public readonly bool $activated,
 		public readonly array $legacyApps,
 		public readonly array $blockingControls,
+		public readonly bool $switchInProgress = false,
 	) {
 	}
 
 	public function canSwitch(): bool {
 		return $this->connectionConfigured && $this->blockingControls === [];
+	}
+
+	/**
+	 * The switch was made, and an admin has enabled a legacy app again since: the rollback, which
+	 * the switch leaves alone unless asked to reapply it.
+	 */
+	public function isRolledBack(): bool {
+		return $this->activated && $this->legacyApps !== [] && !$this->switchInProgress;
 	}
 
 	/** The switch was made and nothing has been enabled since that it would disable. */

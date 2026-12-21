@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
+use OCA\Office\AppInfo\Application;
 use OCP\IAppConfig;
 
 /**
@@ -67,6 +68,7 @@ final class SwitchPreflight {
 			activated: $this->availability->isActivated(),
 			legacyApps: $apps,
 			blockingControls: $controls,
+			switchInProgress: $this->appConfig->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true) !== '',
 		);
 	}
 

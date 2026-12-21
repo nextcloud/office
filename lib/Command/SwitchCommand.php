@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Command;
 
 use OCA\Office\Exception\SwitchRefusedException;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditingSwitch;
 use OCA\Office\Service\PreflightReport;
 use OCA\Office\Service\SwitchPreflight;
@@ -22,7 +23,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 /**
  * `occ office:switch`: what switching editing to Nextcloud Office would do; with --confirm, do
  * it. Meant to be run by scripts (all-in-one, deployment tooling) as well as by hand: it never
- * prompts, running it again once switched changes nothing, and every outcome has its own exit
+ * prompts, running it again once switched changes nothing, a rollback (an admin enabling a
+ * legacy app again) is left alone unless --reapply is given, and every outcome has its own exit
  * code.
  */
 final class SwitchCommand extends Command {
@@ -32,6 +34,8 @@ final class SwitchCommand extends Command {
 	public const EXIT_EDITOR_UNREACHABLE = 3;
 	/** Failed after disabling apps; what could be enabled again was. The output lists the rest. */
 	public const EXIT_FAILED_UNDONE = 4;
+	/** Rolled back: a legacy app is enabled again after the switch, or was enabled while it ran. */
+	public const EXIT_ROLLED_BACK = 5;
 
 	private const CONTROLS = [
 		PreflightReport::SECURE_VIEW => 'secure view and watermarks',
@@ -41,6 +45,7 @@ final class SwitchCommand extends Command {
 	public function __construct(
 		private SwitchPreflight $preflight,
 		private EditingSwitch $switch,
+		private EditingAvailability $availability,
 	) {
 		parent::__construct();
 	}
@@ -51,10 +56,16 @@ final class SwitchCommand extends Command {
 			->setName('office:switch')
 			->setDescription('Switch editing of office files to Nextcloud Office, disabling the apps that open them today')
 			->addOption('confirm', null, InputOption::VALUE_NONE, 'Make the switch; without it, only show what it would do')
+			->addOption('reapply', null, InputOption::VALUE_NONE, 'After a rollback, disable the legacy apps enabled again since the switch')
 			->setHelp(<<<'HELP'
-				Without --confirm, shows what the switch would do and changes nothing.
+				Without --confirm, shows what the switch would do and changes nothing. It doesn't fetch
+				the editor server's discovery, so --confirm can still exit 3 where it exits 0.
 				With --confirm, disables richdocuments, eurooffice, onlyoffice and officeonline where enabled,
 				and turns editing in Nextcloud Office on. Once switched, running it again changes nothing.
+
+				Enabling one of those apps again after the switch is the rollback: editing in Nextcloud
+				Office stays off while it is enabled, and --confirm leaves it alone (exit 5). Add --reapply
+				to disable it again.
 
 				Exit codes:
 				  0  switched, already switched, or (without --confirm) the switch can be made
@@ -62,6 +73,8 @@ final class SwitchCommand extends Command {
 				     Nextcloud Office doesn't have yet; or recording the switch failed. Nothing changed
 				  3  the editor server's discovery could not be read; nothing changed, try again
 				  4  failed part-way; apps that could be enabled again were, the rest are listed
+				  5  rolled back: an admin has enabled a legacy app again since the switch (nothing
+				     changed; --reapply disables it), or one was enabled while the switch ran
 				HELP);
 	}
 
@@ -73,6 +86,14 @@ final class SwitchCommand extends Command {
 		if ($report->isSwitched()) {
 			$output->writeln('Editing in Nextcloud Office is already on. Nothing changed.');
 			return self::SUCCESS;
+		}
+
+		if ($report->isRolledBack() && !$input->getOption('reapply')) {
+			$errors->writeln(sprintf(
+				'Editing in Nextcloud Office was switched on, and %s has been enabled again since: that is the rollback. Nothing changed. Run with --confirm --reapply to disable it again.',
+				implode(', ', $report->legacyApps),
+			));
+			return self::EXIT_ROLLED_BACK;
 		}
 
 		$this->printReport($report, $output, $errors);
@@ -94,6 +115,16 @@ final class SwitchCommand extends Command {
 
 		foreach ($disabled as $appId) {
 			$output->writeln("Disabled $appId.");
+		}
+		// Read again: an admin can enable an app while the switch runs.
+		if (!$this->availability->isActive()) {
+			$enabled = $this->availability->enabledLegacyApps();
+			if ($enabled !== []) {
+				$errors->writeln(sprintf('%s was enabled while the switch ran, so editing in Nextcloud Office is still off.', implode(', ', $enabled)));
+				return self::EXIT_ROLLED_BACK;
+			}
+			$errors->writeln('The switch was made, but editing in Nextcloud Office is still off. Run occ setupchecks for the reason.');
+			return self::EXIT_FAILED_UNDONE;
 		}
 		$output->writeln('Editing in Nextcloud Office is on.');
 		return self::SUCCESS;

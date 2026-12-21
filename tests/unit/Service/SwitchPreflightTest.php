@@ -84,6 +84,29 @@ final class SwitchPreflightTest extends TestCase {
 		$this->assertFalse($this->preflight($enabled, $config)->isSwitched());
 	}
 
+	public function testRolledBackWhenALegacyAppIsEnabledAgainAfterTheSwitch(): void {
+		$this->assertTrue($this->preflight(['eurooffice'], ['office' => ['editing_activated' => 'yes']])->isRolledBack());
+	}
+
+	/** @return array<string, array{list<string>, array<string, array<string, string>>}> */
+	public static function notRolledBack(): array {
+		return [
+			'switched, nothing enabled again' => [[], ['office' => ['editing_activated' => 'yes']]],
+			'never switched' => [['eurooffice'], []],
+			// A run was killed part-way: the legacy app is still enabled, but no admin enabled it.
+			'a switch in progress' => [['eurooffice'], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"eurooffice":"yes"}}']]],
+		];
+	}
+
+	/**
+	 * @param list<string> $enabled
+	 * @param array<string, array<string, string>> $config
+	 */
+	#[DataProvider('notRolledBack')]
+	public function testNotRolledBack(array $enabled, array $config): void {
+		$this->assertFalse($this->preflight($enabled, $config)->isRolledBack());
+	}
+
 	/** @return array<string, array{list<string>, array<string, array<string, mixed>>, list<array{app: string, control: string, setting: string}>}> */
 	public static function controlsInUse(): array {
 		return [

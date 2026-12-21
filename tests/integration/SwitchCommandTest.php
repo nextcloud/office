@@ -144,13 +144,43 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->assertTrue($this->availability()->isActivated());
 	}
 
-	public function testConfirmAfterALegacyAppWasEnabledAgainDisablesItAgain(): void {
+	public function testConfirmLeavesARollbackAloneAndExitsFive(): void {
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		// The documented rollback: an admin enables a legacy app again.
+		$this->enableStandIn('eurooffice');
+
+		$this->assertSame(5, $this->occ(['--confirm' => true]));
+		$this->assertStringContainsString('--reapply', $this->tester->getErrorOutput());
+		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
+		$this->assertTrue($this->availability()->isActivated());
+	}
+
+	public function testADryRunAfterARollbackExitsFiveToo(): void {
 		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
 		$this->enableStandIn('eurooffice');
 
+		$this->assertSame(5, $this->occ([]));
+		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
+	}
+
+	public function testReapplyDisablesAnAppEnabledAgainAfterTheSwitch(): void {
 		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->enableStandIn('eurooffice');
+
+		$this->assertSame(0, $this->occ(['--confirm' => true, '--reapply' => true]), $this->tester->getErrorOutput());
 		$this->assertStringContainsString('Disabled eurooffice.', $this->tester->getDisplay());
-		$this->assertTrue($this->availability()->isActivated());
+		$this->assertTrue($this->availability()->isActive());
+	}
+
+	public function testAnAppEnabledWhileTheSwitchRunsExitsFive(): void {
+		$this->placeStandIn('eurooffice');
+		Server::get(Installer::class)->installApp('eurooffice');
+		$this->enableStandIn('officeonline', 'legacy-apps-enabling-another');
+
+		$this->assertSame(5, $this->occ(['--confirm' => true]));
+		$this->assertStringNotContainsString('Editing in Nextcloud Office is on.', $this->tester->getDisplay());
+		$this->assertStringContainsString('eurooffice', $this->tester->getErrorOutput());
+		$this->assertFalse($this->availability()->isActive());
 	}
 
 	public function testAFailedDisableExitsFourAndEnablesTheAppsAgain(): void {
