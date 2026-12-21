@@ -30,9 +30,11 @@ use OCP\Lock\LockedException;
  */
 final class RelativeFileCreator {
 	/**
-	 * The folder is held while the name is picked and the file is written, so for the whole upload:
-	 * seconds on slow storage. A request waits up to 30 s for another's, within Euro-Office's own
-	 * 10-minute wait for the answer and under a common 60 s proxy timeout, then gets 503.
+	 * The folder is held while the name is picked and the file is written. The body is spooled
+	 * before that, so the hold is the write from the spool to storage, long only on slow or remote
+	 * storage. Requests into one folder queue behind each other: 30 s (120 tries, 250 ms apart) is
+	 * a request's whole wait, not a wait per holder. Then 503, which Euro-Office reports as a
+	 * failed save without retrying.
 	 */
 	private const LOCK_ATTEMPTS = 120;
 	private const LOCK_RETRY_MICROSECONDS = 250_000;
@@ -75,7 +77,8 @@ final class RelativeFileCreator {
 	 * Create $name in $folder with $content. With $exactName, a name already taken is refused;
 	 * otherwise the file gets the next free name, "name (2).ext". Choosing the name and writing the
 	 * file hold a lock on the folder, as Folder::newFile() would write over a file that exists. The
-	 * content is written in the same newFile(), which needs only Create on the folder.
+	 * content is written in the same newFile(), which for a name not yet taken needs only Create on
+	 * the folder.
 	 *
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken

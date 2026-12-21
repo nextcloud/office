@@ -1950,7 +1950,10 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([250_000], $this->sleeps, 'one wait before the second try');
 	}
 
-	/** Creating a file with its content needs only Create on the folder: a share without Edit or Delete still takes the copy. */
+	/**
+	 * The copy is written by newFile() alone, with no putContent() or delete() after it, which a share with
+	 * Create but not Edit or Delete would refuse. That core accepts the write itself rests on the rights-matrix row.
+	 */
 	public function testASaveAsIntoAFolderThatTakesNewFilesButNoEditsMakesTheCopy(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7), updateable: false);
@@ -1972,7 +1975,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['Gone.docx' => 'converted bytes'], $this->created);
 	}
 
-	/** The folder is held for another copy's whole upload: a request waits 30 s (120 tries, 250 ms apart) before 503. */
+	/** Another copy's write holds the folder: a request tries 120 times, 250 ms apart, then gets 503. */
 	public function testAFolderHeldTooLongIs503(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7));
