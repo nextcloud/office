@@ -44,7 +44,7 @@ final class RetryStuckLocksJob extends TimedJob {
 		// reported whether or not this one gets to the end.
 		$newlyStuck = $this->expiredLocks->release(expiredBefore: $stuckBefore, expiredSince: $reportedBefore);
 		if ($newlyStuck !== []) {
-			$this->logger->error('Could not release the Files lock on {count} files for a day, among them {fileIds}; retrying once a day. To remove one by hand: occ files:lock --unlock <file_id>', [
+			$this->logger->error('Could not release the Files lock on {count} files for a day, among them {fileIds}; retrying once a day. A lock usually goes by itself once its storage is available again; if its storage is available, occ files:lock --unlock <file_id> removes it', [
 				// As text: the server puts a context value into the message as it is.
 				'fileIds' => implode(', ', array_slice($newlyStuck, 0, self::LOGGED_FILES)),
 				'count' => count($newlyStuck),

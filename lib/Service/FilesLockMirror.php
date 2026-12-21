@@ -177,7 +177,7 @@ final class FilesLockMirror {
 		} while (count($locked) === self::BATCH_SIZE);
 
 		if ($unreleased > 0) {
-			$this->logger->warning('Could not release the Files lock on {count} files, among them {fileIds}. To remove one by hand: occ files:lock --unlock <file_id>', [
+			$this->logger->warning('Could not release the Files lock on {count} files, among them {fileIds}. To remove one by hand once its storage is available: occ files:lock --unlock <file_id>', [
 				'count' => $unreleased,
 				'fileIds' => implode(', ', $named),
 			]);

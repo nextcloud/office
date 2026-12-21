@@ -276,7 +276,9 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		$this->assertSame(['failed 70', 'failed 70', 'unlock 70', 'delete 7'], $this->events, 'once a day, not every run');
 		$this->assertCount(1, $logged, 'logged once');
 		$this->assertSame('70', $logged[0][1], 'as text: the server puts context values into the message as they are');
-		$this->assertStringContainsString('occ files:lock --unlock', $logged[0][0]);
+		// files_lock's own unlock finds the file the same way, so it fails while the storage is gone.
+		$this->assertStringContainsString('goes by itself once its storage is available again', $logged[0][0]);
+		$this->assertStringContainsString('if its storage is available, occ files:lock --unlock <file_id>', $logged[0][0]);
 		$this->assertSame([], $this->rows);
 	}
 

@@ -162,7 +162,8 @@ final class FilesLockMirrorTest extends TestCase {
 		});
 		$this->locks->method('lockedFileIds')->willReturn([1 => 10, 2 => 20, 3 => 30]);
 		$this->logger->expects($this->once())->method('warning')->with(
-			$this->stringContains('occ files:lock --unlock'),
+			// files_lock's own unlock finds the file the same way, so it fails while the storage is gone.
+			$this->stringContains('once its storage is available: occ files:lock --unlock <file_id>'),
 			$this->callback(static fn (array $context): bool => $context['count'] === 2 && $context['fileIds'] === '20, 30'),
 		);
 
