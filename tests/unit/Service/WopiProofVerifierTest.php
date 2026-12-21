@@ -106,4 +106,17 @@ final class WopiProofVerifierTest extends TestCase {
 		$this->assertFalse($this->verifier->isFresh('12ab'));
 		$this->assertFalse($this->verifier->isFresh('99999999999999999999'));
 	}
+
+	/** What the proof is checked over holds the access token: no frame of the check may carry it in a trace. */
+	public function testTheProofCheckKeepsTheTokenOutOfTraces(): void {
+		foreach (['isValid', 'signedData'] as $method) {
+			$sensitive = [];
+			foreach ((new \ReflectionMethod(WopiProofVerifier::class, $method))->getParameters() as $parameter) {
+				if ($parameter->getAttributes(\SensitiveParameter::class) !== []) {
+					$sensitive[] = $parameter->getName();
+				}
+			}
+			$this->assertSame(['accessToken', 'url'], $sensitive, $method);
+		}
+	}
 }

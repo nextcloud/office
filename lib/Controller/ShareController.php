@@ -14,7 +14,7 @@ use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
-use OCA\Office\TokenManager;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\AnonRateLimit;
@@ -48,7 +48,7 @@ final class ShareController extends Controller {
 		private IShareManager $shareManager,
 		private ISession $session,
 		private IUserSession $userSession,
-		private TokenManager $tokenManager,
+		private WopiTokenIssuer $tokenIssuer,
 		private DiscoveryService $discoveryService,
 		private EditorLaunchSettingsResolver $launchSettings,
 		private IURLGenerator $urlGenerator,
@@ -131,7 +131,7 @@ final class ShareController extends Controller {
 		$ownerUid = $share->getShareOwner();
 
 		try {
-			$wopi = null;
+			$issued = null;
 			$user = $this->userSession->getUser();
 			if ($user !== null) {
 				// Authenticated user visiting a share link: issue a full user token via their
@@ -139,14 +139,14 @@ final class ShareController extends Controller {
 				// restriction targets unauthenticated third parties, not collaborators with
 				// direct NC access.
 				try {
-					$wopi = $this->tokenManager->generateToken($file->getId());
+					$issued = $this->tokenIssuer->forUser($file->getId());
 				} catch (NotPermittedException) {
 					// The file isn't in their own folder: the link is their only access, so they
 					// get the same share-scoped token as a guest, under their own name.
 				}
 			}
 
-			if ($wopi === null) {
+			if ($issued === null) {
 				if ($passwordPending) {
 					return $this->passwordChallenge($shareToken);
 				}
@@ -159,7 +159,7 @@ final class ShareController extends Controller {
 				$guestName = mb_substr($guestName, 0, 64);
 				$displayName = $user?->getDisplayName() ?? ($guestName !== '' ? $guestName : 'Guest');
 
-				$wopi = $this->tokenManager->generateGuestToken(
+				$issued = $this->tokenIssuer->forShareLink(
 					fileId: $file->getId(),
 					ownerUid: $ownerUid,
 					shareToken: $share->getToken(),
@@ -167,6 +167,7 @@ final class ShareController extends Controller {
 					guestName: $displayName,
 					canWrite: $canWrite,
 					hideDownload: $hideDownload,
+					sharePassword: $share->getPassword(),
 				);
 			}
 		} catch (NotPermittedException $e) {
@@ -182,7 +183,7 @@ final class ShareController extends Controller {
 			['fileId' => $file->getId()],
 		);
 
-		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $wopi->getToken(), $this->launchSettings->forCurrentRequest());
+		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token(), $this->launchSettings->forCurrentRequest());
 
 		try {
 			$policy = EditorPagePolicy::forEditorUrl($editorUrl);
@@ -194,10 +195,10 @@ final class ShareController extends Controller {
 		$this->initialState->provideInitialState('editor', [
 			'editorUrl' => $editorUrl,
 			// WOPI access_token_ttl: absolute expiry in milliseconds since the epoch.
-			'accessTokenTtl' => $wopi->getExpiry() * 1000,
+			'accessTokenTtl' => $issued->session->getExpiry() * 1000,
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
 			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
-			'postMessageOrigin' => $wopi->getServerHost(),
+			'postMessageOrigin' => $issued->session->getServerHost(),
 			'fileName' => $file->getName(),
 		]);
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');

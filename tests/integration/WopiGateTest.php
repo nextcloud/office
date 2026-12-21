@@ -144,6 +144,24 @@ final class WopiGateTest extends ScenarioTestCase {
 		$this->assertTheWriterKeepsTheLock($owner, $visitor, (string)$owner->lockId());
 	}
 
+	/** A link's label and expiry can change under an open session; setting a password ends it. */
+	public function testALinkSessionEndsWhenTheLinkGetsAPasswordAndOnlyThen(): void {
+		$this->upload($this->u1, 'template.odt', '/gate-link-password.odt');
+		$link = $this->share($this->u1, ['path' => '/gate-link-password.odt', 'shareType' => 3, 'permissions' => self::SHARE_READ]);
+		$visitor = $this->openShare((string)$link['token'], EditorProfile::euroOffice());
+		$this->assertStatus(200, $visitor->checkFileInfo(), 'CheckFileInfo once opened');
+
+		$expiry = date('Y-m-d', strtotime('+7 days'));
+		$this->assertSame('Renamed link', $this->updateShare($this->u1, $link['id'], ['label' => 'Renamed link'])['label']);
+		$this->assertStatus(200, $visitor->checkFileInfo(), 'CheckFileInfo after the label changed');
+		$this->assertStringStartsWith($expiry, (string)$this->updateShare($this->u1, $link['id'], ['expireDate' => $expiry])['expiration']);
+		$this->assertStatus(200, $visitor->checkFileInfo(), 'CheckFileInfo after the expiry changed');
+
+		$this->updateShare($this->u1, $link['id'], ['password' => 'Gate-link-pass-2026!']);
+		$this->assertStatus(404, $visitor->checkFileInfo(), 'CheckFileInfo after the link got a password');
+		$this->assertStatus(404, $visitor->getFile(), 'GetFile after the link got a password');
+	}
+
 	public function testAReadOnlySessionCannotReplaceAWritersLock(): void {
 		$file = $this->upload($this->u1, 'template.odt', '/gate-readonly-relock.odt');
 		$this->share($this->u1, ['path' => '/gate-readonly-relock.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => self::SHARE_READ]);

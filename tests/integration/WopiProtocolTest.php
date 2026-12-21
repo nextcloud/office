@@ -16,9 +16,9 @@ namespace OCA\Office\Tests\Integration;
 class WopiProtocolTest extends IntegrationTestCase {
 	public function testCheckFileInfoReturnsMetadataForValidToken(): void {
 		$file = $this->createTestFile('checkfileinfo.docx');
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()));
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());
 		$body = json_decode((string)$response->getBody(), true);
@@ -38,9 +38,9 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testGetFileReturnsBinaryBody(): void {
 		$file = $this->createTestFile('getfile.docx', 'exact file content for GetFile');
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $wopi->getToken()));
+		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());
 		$this->assertSame('exact file content for GetFile', (string)$response->getBody());
@@ -50,9 +50,9 @@ class WopiProtocolTest extends IntegrationTestCase {
 	public function testGetFileRangeReturnsPartialContent(): void {
 		$content = str_repeat('0123456789', 20); // 200 bytes
 		$file = $this->createTestFile('getfile-range.docx', $content);
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'headers' => ['Range' => 'bytes=0-99'],
 		]);
 
@@ -64,9 +64,9 @@ class WopiProtocolTest extends IntegrationTestCase {
 	public function testGetFileRangeBeyondEofReturns416(): void {
 		$content = str_repeat('a', 50);
 		$file = $this->createTestFile('getfile-416.docx', $content);
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->get($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'headers' => ['Range' => 'bytes=99999-'],
 		]);
 
@@ -83,9 +83,9 @@ class WopiProtocolTest extends IntegrationTestCase {
 	 */
 	public function testPutFileOnEmptyFileWithNoLockSucceeds(): void {
 		$file = $this->createTestFile('putfile-empty.docx', '');
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'body' => 'first content, file was empty',
 		]);
 
@@ -94,9 +94,9 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testPutFileOnNonEmptyFileWithNoLockReturns409(): void {
 		$file = $this->createTestFile('putfile-nonempty.docx', 'not empty');
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'body' => 'attempted overwrite without a lock',
 		]);
 
@@ -107,13 +107,13 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testPutFileWithCorrectLockSucceeds(): void {
 		$file = $this->createTestFile('putfile-locked.docx', 'not empty');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		$lockResponse = static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'put-lock']]);
 		$this->assertSame(200, $lockResponse->getStatusCode());
 
-		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'headers' => ['X-WOPI-Lock' => 'put-lock'],
 			'body' => 'new content, correctly locked',
 		]);
@@ -125,12 +125,12 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testPutFileWithoutMatchingLockReturns409(): void {
 		$file = $this->createTestFile('putfile-wronglock.docx', 'not empty');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'holder-lock']]);
 
-		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'headers' => ['X-WOPI-Lock' => 'wrong-lock'],
 			'body' => 'should be rejected',
 		]);
@@ -141,12 +141,12 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testPutFileWithStaleTimestampReturns409(): void {
 		$file = $this->createTestFile('putfile-timestamp.docx', 'not empty');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'version-lock']]);
 
-		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->post($this->wopiContentsUrl($file->getId(), $issued->token()), [
 			'headers' => ['X-WOPI-Lock' => 'version-lock', 'X-COOL-WOPI-Timestamp' => '2000-01-01T00:00:00.000Z'],
 			'body' => 'stale version write attempt',
 		]);
@@ -157,9 +157,9 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testLockNewFileReturns200(): void {
 		$file = $this->createTestFile('lock-new.docx');
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 
-		$response = static::$http->post($this->wopiFilesUrl($file->getId(), $wopi->getToken()), [
+		$response = static::$http->post($this->wopiFilesUrl($file->getId(), $issued->token()), [
 			'headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-1'],
 		]);
 
@@ -168,8 +168,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testGetLockReturnsLockId(): void {
 		$file = $this->createTestFile('get-lock.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-2']]);
 		$response = static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'GET_LOCK']]);
@@ -180,8 +180,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testLockDifferentIdReturns409(): void {
 		$file = $this->createTestFile('lock-conflict.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'holder']]);
 		$response = static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'challenger']]);
@@ -193,8 +193,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testLockSameIdIsIdempotent(): void {
 		$file = $this->createTestFile('lock-idempotent.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'same-id']]);
 		$response = static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'same-id']]);
@@ -204,8 +204,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testRefreshLockReturns200(): void {
 		$file = $this->createTestFile('refresh-lock.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'refresh-me']]);
 		$response = static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'refresh-me']]);
@@ -215,8 +215,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testUnlockReturns200(): void {
 		$file = $this->createTestFile('unlock.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'to-unlock']]);
 		$response = static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'to-unlock']]);
@@ -226,8 +226,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testGetLockAfterUnlockReturnsEmptyHeader(): void {
 		$file = $this->createTestFile('get-lock-after-unlock.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'temp']]);
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'temp']]);
@@ -239,8 +239,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testUnlockAndRelockValid(): void {
 		$file = $this->createTestFile('unlockandrelock.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'old']]);
 		$response = static::$http->post($filesUrl, [
@@ -255,8 +255,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testUnlockAndRelockWrongOldReturns409(): void {
 		$file = $this->createTestFile('unlockandrelock-wrong.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'actual-old']]);
 		$response = static::$http->post($filesUrl, [
@@ -269,8 +269,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testRenameFileSucceeds(): void {
 		$file = $this->createTestFile('rename-me.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'rename-lock']]);
 		$response = static::$http->post($filesUrl, [
@@ -288,8 +288,8 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testRenameFileRejectsANameTheServerForbids(): void {
 		$file = $this->createTestFile('rename-forbidden.docx');
-		$wopi = $this->generateToken($file);
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $wopi->getToken());
+		$issued = $this->generateToken($file);
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $issued->token());
 
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'rename-lock']]);
 		foreach (['..\\..\\evil', 'evil/name'] as $name) {
@@ -308,7 +308,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 
 	public function testCheckFileInfoAdvertisesALengthARenameOfThatManyAsciiCharactersKeepsWhole(): void {
 		$file = $this->createTestFile('name-limit.docx');
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->getToken());
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->token());
 		$maxLength = json_decode((string)static::$http->get($filesUrl)->getBody(), true)['FileNameMaxLength'] ?? null;
 		$this->assertSame(245, $maxLength);
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'length-lock']]);
@@ -337,7 +337,7 @@ class WopiProtocolTest extends IntegrationTestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider('namesOverTheByteBudget')]
 	public function testRenameFileKeepsAsMuchOfALongNameAsNextcloudTakes(string $requested, string $kept): void {
 		$file = $this->createTestFile('name-budget.docx');
-		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->getToken());
+		$filesUrl = $this->wopiFilesUrl($file->getId(), $this->generateToken($file)->token());
 		static::$http->post($filesUrl, ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'budget-lock']]);
 
 		$response = $this->renameTo($filesUrl, $requested, 'budget-lock');

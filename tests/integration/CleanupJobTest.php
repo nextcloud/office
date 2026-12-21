@@ -36,11 +36,11 @@ class CleanupJobTest extends IntegrationTestCase {
 	public function testCheckFileInfoReturns401ForExpiredToken(): void {
 		$file = $this->createTestFile('expired-token.docx');
 		$wopiMapper = Server::get(WopiMapper::class);
-		$wopi = $this->generateToken($file);
-		$wopi->setExpiry(time() - 60);
-		$wopiMapper->update($wopi);
+		$issued = $this->generateToken($file);
+		$issued->session->setExpiry(time() - 60);
+		$wopiMapper->update($issued->session);
 
-		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()));
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(401, $response->getStatusCode());
 	}
@@ -48,14 +48,14 @@ class CleanupJobTest extends IntegrationTestCase {
 	public function testCleanupJobPurgesExpiredToken(): void {
 		$file = $this->createTestFile('cleanup-token.docx');
 		$wopiMapper = Server::get(WopiMapper::class);
-		$wopi = $this->generateToken($file);
-		$wopi->setExpiry(time() - 3700); // past getExpiredTokenIds()'s 60s grace window too
-		$wopiMapper->update($wopi);
+		$issued = $this->generateToken($file);
+		$issued->session->setExpiry(time() - 3700); // past getExpiredTokenIds()'s 60s grace window too
+		$wopiMapper->update($issued->session);
 
 		$this->runCleanupJob();
 
 		$this->expectException(UnknownTokenException::class);
-		$wopiMapper->getWopiForToken($wopi->getToken());
+		$wopiMapper->getWopiForToken($issued->token());
 	}
 
 	public function testCleanupJobPurgesExpiredLock(): void {
@@ -76,13 +76,13 @@ class CleanupJobTest extends IntegrationTestCase {
 		$file = $this->createTestFile('cleanup-keep.docx');
 		$wopiMapper = Server::get(WopiMapper::class);
 		$wopiLockMapper = Server::get(WopiLockMapper::class);
-		$wopi = $this->generateToken($file);
+		$issued = $this->generateToken($file);
 		$this->assertNull($wopiLockMapper->lock($file->getId(), 'still-active'));
 
 		$this->runCleanupJob();
 
 		// Neither throws nor returns null - both survive.
-		$survivingWopi = $wopiMapper->getWopiForToken($wopi->getToken());
+		$survivingWopi = $wopiMapper->getWopiForToken($issued->token());
 		$this->assertSame($file->getId(), $survivingWopi->getFileid());
 		$this->assertNotNull($wopiLockMapper->findByFileId($file->getId()));
 	}
@@ -103,7 +103,7 @@ class CleanupJobTest extends IntegrationTestCase {
 
 		$this->assertSame(0, $this->countWhereExpiryBefore('office_wopi', $start - 61));
 		$this->assertSame(0, $this->countWhereExpiryBefore('office_wopi_locks', $start - 1));
-		$this->assertSame($liveToken, Server::get(WopiMapper::class)->getWopiForToken($liveToken)->getToken());
+		$this->assertSame(WopiMapper::hash($liveToken), Server::get(WopiMapper::class)->getWopiForToken($liveToken)->getTokenHash());
 		$this->assertNotNull(Server::get(WopiLockMapper::class)->findByFileId(self::LOCK_FILE_IDS + 99));
 	}
 
@@ -153,15 +153,15 @@ class CleanupJobTest extends IntegrationTestCase {
 		$file = $this->createTestFile('cleanup-batches-' . bin2hex(random_bytes(4)) . '.docx');
 		$wopiMapper = Server::get(WopiMapper::class);
 		for ($i = 0; $i < $tokens; $i++) {
-			$wopi = $this->generateToken($file);
-			$wopi->setExpiry(time() - 3700);
-			$wopiMapper->update($wopi);
+			$issued = $this->generateToken($file);
+			$issued->session->setExpiry(time() - 3700);
+			$wopiMapper->update($issued->session);
 		}
 		for ($i = 0; $i < $locks; $i++) {
 			$this->insertLock(self::LOCK_FILE_IDS + $i, time() - 60);
 		}
 		$this->insertLock(self::LOCK_FILE_IDS + 99, time() + 600);
-		return $this->generateToken($file)->getToken();
+		return $this->generateToken($file)->token();
 	}
 
 	private function insertLock(int $fileId, int $expiry): void {

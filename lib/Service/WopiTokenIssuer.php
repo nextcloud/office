@@ -7,11 +7,12 @@ declare(strict_types=1);
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-namespace OCA\Office;
+namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
-use OCA\Office\Service\PreferredFileNode;
+use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\BeforeNodeReadEvent;
 use OCP\Files\File;
@@ -22,7 +23,10 @@ use OCP\Files\NotPermittedException;
 use OCP\Files\Storage\ISharedStorage;
 use OCP\IURLGenerator;
 
-class TokenManager {
+/**
+ * Opens WOPI sessions: stores a session row and hands out its access token, once.
+ */
+class WopiTokenIssuer {
 	public function __construct(
 		private IRootFolder $rootFolder,
 		private WopiMapper $wopiMapper,
@@ -33,13 +37,13 @@ class TokenManager {
 	}
 
 	/**
-	 * Generate a WOPI token for an authenticated user opening a file.
+	 * Open a session for the logged-in user on a file they can read.
 	 *
 	 * @param int $fileId NC file ID
 	 * @throws NotPermittedException if the file is unreadable or the user has no access
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
-	public function generateToken(int $fileId): Wopi {
+	public function forUser(int $fileId): IssuedToken {
 		$nodes = $this->rootFolder->getUserFolder((string)$this->userId)->getById($fileId);
 
 		$file = PreferredFileNode::among($nodes);
@@ -64,8 +68,7 @@ class TokenManager {
 			ownerUid: $ownerUid,
 			editorUid: (string)$this->userId,
 			version: $version,
-			canWrite: $canWrite,
-			hideDownload: $hideDownload,
+			ceiling: self::ceiling($canWrite, $hideDownload),
 			serverHost: $serverHost,
 		);
 	}
@@ -95,7 +98,7 @@ class TokenManager {
 	}
 
 	/**
-	 * Generate a WOPI token for a guest opening a file via a share link.
+	 * Open a session through a share link, for a guest or a logged-in visitor the link is the only way in for.
 	 *
 	 * @param int $fileId NC file ID (must be reachable via $ownerUid)
 	 * @param string $ownerUid File owner whose storage is used for I/O
@@ -103,8 +106,9 @@ class TokenManager {
 	 * @param string|null $editorUid The logged-in visitor, or null for an anonymous guest
 	 * @param string $guestName Display name shown in the editor
 	 * @param bool $canWrite Whether the share allows editing
+	 * @param string|null $sharePassword The share's stored password hash, as IShare::getPassword() gives it
 	 */
-	public function generateGuestToken(
+	public function forShareLink(
 		int $fileId,
 		string $ownerUid,
 		#[\SensitiveParameter]
@@ -113,7 +117,9 @@ class TokenManager {
 		string $guestName,
 		bool $canWrite,
 		bool $hideDownload,
-	): Wopi {
+		#[\SensitiveParameter]
+		?string $sharePassword,
+	): IssuedToken {
 		$ownerFolder = $this->rootFolder->getUserFolder($ownerUid);
 		$file = $ownerFolder->getFirstNodeById($fileId);
 
@@ -133,9 +139,25 @@ class TokenManager {
 			editorUid: $editorUid,
 			guestDisplayname: $guestName,
 			version: $version,
-			canWrite: $canWrite,
-			hideDownload: $hideDownload,
+			ceiling: self::ceiling($canWrite, $hideDownload),
 			serverHost: $serverHost,
+			linkPasswordFp: Wopi::linkPasswordFingerprint($sharePassword),
 		);
+	}
+
+	/**
+	 * The most a session may ever do, fixed when it opens: the access checked on each
+	 * request can take rights away from it but never add any.
+	 */
+	public static function ceiling(bool $canWrite, bool $hideDownload): Rights {
+		// Built up from named rights, so a right added to WopiRight is in no session until it is placed here.
+		$ceiling = Rights::of(WopiRight::Read);
+		if ($canWrite) {
+			$ceiling = $ceiling->with(WopiRight::Write, WopiRight::Rename);
+		}
+		if (!$hideDownload) {
+			$ceiling = $ceiling->with(WopiRight::Download, WopiRight::Print, WopiRight::Copy, WopiRight::Export);
+		}
+		return $ceiling;
 	}
 }

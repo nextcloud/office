@@ -445,7 +445,13 @@ class DiscoveryService {
 	 * @param string $token WOPI access token
 	 * @param ?EditorLaunchSettings $settings filled into the urlsrc placeholders the editor offers for them
 	 */
-	public function buildEditorUrl(string $urlsrc, string $wopiSrc, string $token, ?EditorLaunchSettings $settings = null): string {
+	public function buildEditorUrl(
+		string $urlsrc,
+		string $wopiSrc,
+		#[\SensitiveParameter]
+		string $token,
+		?EditorLaunchSettings $settings = null,
+	): string {
 		// Rewrite the internal wopi_url origin to the public_wopi_url origin so browsers can reach the editor.
 		// NC server fetches discovery via the internal Docker hostname (wopi_url); the browser must use the
 		// public hostname (public_wopi_url).  Mirrors the eurooffice DocumentServerInternalUrl/DocumentServerUrl split.
@@ -487,7 +493,7 @@ class DiscoveryService {
 	 * host, which may not resolve inside the editor's network. Mirrors the eurooffice
 	 * "server address for internal requests" setting.
 	 */
-	public function editorReachableUrl(string $url): string {
+	public function editorReachableUrl(#[\SensitiveParameter] string $url): string {
 		$callbackUrl = rtrim($this->appConfig->getValueString('office', 'callback_url', ''), '/');
 		if ($callbackUrl === '') {
 			return $url;

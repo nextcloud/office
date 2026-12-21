@@ -58,7 +58,7 @@
 				<file name="lib/Db/WopiMapper.php" />
 				<file name="lib/Service/DiscoveryService.php" />
 				<file name="lib/Service/SessionFilesInFolder.php" />
-				<file name="lib/TokenManager.php" />
+				<file name="lib/Service/WopiTokenIssuer.php" />
 			</errorLevel>
 		</ClassMustBeFinal>
 	</issueHandlers>

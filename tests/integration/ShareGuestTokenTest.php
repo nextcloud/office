@@ -6,7 +6,7 @@ declare(strict_types=1);
  * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Share/guest token flow (ShareController::openShare + TokenManager::generateGuestToken).
+ * Share/guest token flow (ShareController::openShare + WopiTokenIssuer::forShareLink).
  *
  * FIXED (validator-authorized follow-up, see wopi-test-suite-FEEDBACK.md Task A):
  * ShareController::openShare() used to guard the password challenge with
@@ -28,7 +28,7 @@ namespace OCA\Office\Tests\Integration;
 use GuzzleHttp\Cookie\CookieJar;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
-use OCA\Office\TokenManager;
+use OCA\Office\Service\WopiTokenIssuer;
 use OCP\Constants;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -190,7 +190,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 	}
 
 	/**
-	 * Exercises the guest-token WOPI mechanics directly (TokenManager::generateGuestToken(),
+	 * Exercises the guest-token WOPI mechanics directly (WopiTokenIssuer::forShareLink(),
 	 * matching how WOPI_TEST_RESULTS.md's own Phase 1/2 methodology issued tokens
 	 * directly via the mapper) so the underlying token/CheckFileInfo behavior for
 	 * guests is verified over real HTTP, independent of the ShareController entry point.
@@ -199,8 +199,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		$file = $this->createTestFile('guest-token.docx', 'guest-accessible content');
 		$share = $this->createLinkShare($file, Constants::PERMISSION_READ);
 
-		$tokenManager = Server::get(TokenManager::class);
-		$wopi = $tokenManager->generateGuestToken(
+		$issued = Server::get(WopiTokenIssuer::class)->forShareLink(
 			fileId: $file->getId(),
 			ownerUid: static::TEST_USER,
 			shareToken: $share->getToken(),
@@ -208,9 +207,10 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: false,
 			hideDownload: true,
+			sharePassword: $share->getPassword(),
 		);
 
-		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()));
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());
 		$body = json_decode((string)$response->getBody(), true);
@@ -237,7 +237,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 	public function testCheckFileInfoRestrictsCopyAndPrintWhenTheLinkHidesDownloads(bool $hideDownload): void {
 		$file = $this->createTestFile('hide-download-copy.docx', 'content that stays in the editor');
 		$share = $this->createLinkShare($file, Constants::PERMISSION_READ, hideDownload: $hideDownload);
-		$wopi = Server::get(TokenManager::class)->generateGuestToken(
+		$issued = Server::get(WopiTokenIssuer::class)->forShareLink(
 			fileId: $file->getId(),
 			ownerUid: static::TEST_USER,
 			shareToken: $share->getToken(),
@@ -245,9 +245,10 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: false,
 			hideDownload: false,
+			sharePassword: $share->getPassword(),
 		);
 
-		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()));
+		$response = static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());
 		$body = json_decode((string)$response->getBody(), true);
@@ -264,7 +265,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 	public function testDeletingTheShareEndsTheGuestsWopiAccess(): void {
 		$file = $this->createTestFile('guest-revoked.docx', 'revocable content');
 		$share = $this->createLinkShare($file, Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE);
-		$wopi = Server::get(TokenManager::class)->generateGuestToken(
+		$issued = Server::get(WopiTokenIssuer::class)->forShareLink(
 			fileId: $file->getId(),
 			ownerUid: static::TEST_USER,
 			shareToken: $share->getToken(),
@@ -272,16 +273,17 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: true,
 			hideDownload: false,
+			sharePassword: $share->getPassword(),
 		);
-		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 
 		Server::get(IManager::class)->deleteShare($share);
 
 		// The token goes with the share, though it was still within its TTL: the gate no longer
 		// knows it (401). A token that outlived its share would get 404 instead.
-		$this->assertSame(401, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		$this->assertSame(401, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 		$this->expectException(UnknownTokenException::class);
-		Server::get(WopiMapper::class)->getWopiForToken($wopi->getToken());
+		Server::get(WopiMapper::class)->getWopiForToken($issued->token());
 	}
 
 	/**
@@ -292,7 +294,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 	public function testAShareGoneWithoutADeleteEventStillEndsTheGuestsWopiAccess(): void {
 		$file = $this->createTestFile('guest-share-row-gone.docx', 'revocable content');
 		$share = $this->createLinkShare($file, Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE);
-		$wopi = Server::get(TokenManager::class)->generateGuestToken(
+		$issued = Server::get(WopiTokenIssuer::class)->forShareLink(
 			fileId: $file->getId(),
 			ownerUid: static::TEST_USER,
 			shareToken: $share->getToken(),
@@ -300,14 +302,15 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 			guestName: 'Integration Guest',
 			canWrite: true,
 			hideDownload: false,
+			sharePassword: $share->getPassword(),
 		);
-		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		$this->assertSame(200, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->delete('share')->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$share->getId(), IQueryBuilder::PARAM_INT)));
 		$this->assertSame(1, $qb->executeStatement());
 
-		$this->assertSame($wopi->getToken(), Server::get(WopiMapper::class)->getWopiForToken($wopi->getToken())->getToken(), 'the token is still there');
-		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $wopi->getToken()))->getStatusCode());
+		$this->assertSame(WopiMapper::hash($issued->token()), Server::get(WopiMapper::class)->getWopiForToken($issued->token())->getTokenHash(), 'the token is still there');
+		$this->assertSame(404, static::$http->get($this->wopiFilesUrl($file->getId(), $issued->token()))->getStatusCode());
 	}
 }

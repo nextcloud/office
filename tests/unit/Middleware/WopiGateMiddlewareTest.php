@@ -31,6 +31,7 @@ use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RightsList;
+use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -141,8 +142,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$wopi->setFileid($overrides['fileid'] ?? 82);
 		$wopi->setOwnerUid('alice');
 		$wopi->setEditorUid('alice');
-		$wopi->setCanwrite($overrides['canwrite'] ?? true);
-		$wopi->setHideDownload($overrides['hideDownload'] ?? false);
+		StoredSession::issuedWith($wopi, $overrides['canwrite'] ?? true, $overrides['hideDownload'] ?? false);
 		$this->wopiMapper->method('getWopiForToken')->willReturn($wopi);
 
 		return $wopi;
@@ -504,6 +504,24 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertFalse($this->context($controller)->rights->has(WopiRight::Write));
 	}
 
+	/** @return array<string, array{?string}> */
+	public static function ceilingsThatGrantNothing(): array {
+		return [
+			'none stored' => [null],
+			'an empty list' => [''],
+			'only names no right carries' => ['read,Admin'],
+		];
+	}
+
+	/** The stored ceiling is an allow-list: a session whose list names no right may not even read. */
+	#[DataProvider('ceilingsThatGrantNothing')]
+	public function testASessionWhoseCeilingNamesNoRightIsRefused(?string $ceiling): void {
+		$this->token()->setRightsCeiling($ceiling);
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('checkFileInfo'));
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('getFile'));
+	}
+
 	/** @return array<string, array{bool, int, bool}> */
 	public static function renameByToken(): array {
 		return [
@@ -650,7 +668,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$wopi = new Wopi();
 		$wopi->setFileid(82);
 		$wopi->setEditorUid('alice');
-		$wopi->setCanwrite(true);
+		StoredSession::issuedWith($wopi);
 		$this->wopiMapper->expects($this->once())->method('getWopiForToken')->willReturn($wopi);
 		// The editor signs, but no keys are cached: the proof check looks the token up before it refreshes.
 		$this->headers = ['X-WOPI-Proof' => 'proof'];
