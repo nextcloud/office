@@ -534,6 +534,10 @@ final class WopiControllerLockTest extends TestCase {
 			'negative' => [101, ['X-WOPI-MaxExpectedSize' => '-1'], Http::STATUS_OK],
 			'one past the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => '9223372036854775808'], Http::STATUS_OK],
 			'far past the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => '99999999999999999999'], Http::STATUS_OK],
+			// (int) of a number this long gives 0, which would refuse every file.
+			'thousands of digits' => [101, ['X-WOPI-MaxExpectedSize' => str_repeat('9', 5000)], Http::STATUS_OK],
+			// A repeated header arrives joined.
+			'repeated' => [101, ['X-WOPI-MaxExpectedSize' => '100, 100'], Http::STATUS_OK],
 			'surrounding space' => [101, ['X-WOPI-MaxExpectedSize' => ' 100 '], Http::STATUS_OK],
 			'a plus sign' => [101, ['X-WOPI-MaxExpectedSize' => '+100'], Http::STATUS_OK],
 			'minus zero' => [1, ['X-WOPI-MaxExpectedSize' => '-0'], Http::STATUS_OK],
