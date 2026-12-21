@@ -108,6 +108,21 @@ describe('Editor', () => {
 
 			wrapper.unmount()
 		})
+
+		it('answers the editor frame with Host_PostmessageReady, to the editor\'s origin', () => {
+			const wrapper = mount(Editor, { attachTo: document.body })
+			const frame = wrapper.get('iframe').element as HTMLIFrameElement
+			const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+
+			receive(loaded, 'http://eo')
+
+			expect(postMessage).toHaveBeenCalledOnce()
+			const [data, target] = postMessage.mock.calls[0] as unknown as [string, string]
+			expect(JSON.parse(data).MessageId).toBe('Host_PostmessageReady')
+			expect(target).toBe('http://eo')
+
+			wrapper.unmount()
+		})
 	})
 
 	afterEach(() => {

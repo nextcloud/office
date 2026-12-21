@@ -18,10 +18,17 @@ const documentLoaded = message('App_LoadingStatus', { Status: 'Document_Loaded' 
 
 function setup() {
 	const hostWindow = new EventTarget()
+	const editorWindow = { postMessage: vi.fn() }
 	const scope = effectScope()
-	const channel = scope.run(() => useEditorMessages({ editorUrl, hostWindow }))!
+	const channel = scope.run(() => useEditorMessages({ editorUrl, editorWindow, hostWindow }))!
 	const receive = (data: unknown, origin = editorOrigin) => hostWindow.dispatchEvent(new MessageEvent('message', { data, origin }))
-	return { hostWindow, scope, channel, receive }
+	// What the editor received, as [MessageId, targetOrigin, data was a string]
+	const sent = () => editorWindow.postMessage.mock.calls.map(([data, target]) => [
+		typeof data === 'string' ? JSON.parse(data).MessageId : data,
+		target,
+		typeof data === 'string',
+	])
+	return { hostWindow, editorWindow, scope, channel, receive, sent }
 }
 
 describe('useEditorMessages', () => {
@@ -30,6 +37,7 @@ describe('useEditorMessages', () => {
 	afterEach(() => {
 		stop?.()
 		stop = undefined
+		vi.restoreAllMocks()
 	})
 
 	it('raises documentLoaded for a Document_Loaded message from the editor\'s origin', () => {
@@ -98,5 +106,116 @@ describe('useEditorMessages', () => {
 		receive(documentLoaded)
 
 		expect(loaded).not.toHaveBeenCalled()
+	})
+
+	describe('the Host_PostmessageReady handshake', () => {
+		it('tells the editor the host is ready, as a string to the editor\'s origin, once the document is loaded', () => {
+			const { scope, receive, sent } = setup()
+			stop = () => scope.stop()
+
+			receive(documentLoaded)
+
+			expect(sent()).toEqual([['Host_PostmessageReady', editorOrigin, true]])
+		})
+
+		it('sends it before the page\'s own documentLoaded handlers post anything', () => {
+			const { scope, channel, receive, sent } = setup()
+			stop = () => scope.stop()
+			channel.onDocumentLoaded(() => channel.post('Get_User_State'))
+
+			receive(documentLoaded)
+
+			expect(sent().map(([id]) => id)).toEqual(['Host_PostmessageReady', 'Get_User_State'])
+		})
+
+		it('sends it again when a reloaded editor reports its document loaded again', () => {
+			const { scope, receive, sent } = setup()
+			stop = () => scope.stop()
+
+			receive(documentLoaded)
+			receive(documentLoaded)
+
+			expect(sent().map(([id]) => id)).toEqual(['Host_PostmessageReady', 'Host_PostmessageReady'])
+		})
+
+		it.each(['Frame_Ready', 'Initialized'])('does not send it for Collabora\'s %s, before the document is loaded', (status) => {
+			const { scope, receive, sent } = setup()
+			stop = () => scope.stop()
+
+			receive(message('App_LoadingStatus', { Status: status }))
+
+			expect(sent()).toEqual([])
+		})
+
+		it('does not send it for a Document_Loaded from another origin', () => {
+			const { scope, receive, sent } = setup()
+			stop = () => scope.stop()
+
+			receive(documentLoaded, 'https://cloud.example')
+
+			expect(sent()).toEqual([])
+		})
+	})
+
+	describe('post', () => {
+		it('sends nothing before the handshake, as Collabora would ignore it', () => {
+			const { scope, channel, sent } = setup()
+			stop = () => scope.stop()
+			const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+
+			channel.post('Get_User_State')
+
+			expect(sent()).toEqual([])
+			expect(debug).toHaveBeenCalledWith(expect.any(String), 'Get_User_State')
+		})
+
+		it('sends a message as a string to the editor\'s origin after the handshake', () => {
+			const { scope, channel, editorWindow, receive } = setup()
+			stop = () => scope.stop()
+			receive(documentLoaded)
+
+			channel.post('Get_User_State', { a: 1 })
+
+			const [data, target] = editorWindow.postMessage.mock.calls[1]
+			expect(target).toBe(editorOrigin)
+			expect(JSON.parse(data)).toEqual({ MessageId: 'Get_User_State', SendTime: expect.any(Number), Values: { a: 1 } })
+		})
+
+		it('still raises documentLoaded when the editor frame has no window to answer', () => {
+			const hostWindow = new EventTarget()
+			const scope = effectScope()
+			stop = () => scope.stop()
+			const channel = scope.run(() => useEditorMessages({ editorUrl, editorWindow: () => null, hostWindow }))!
+			const loaded = vi.fn()
+			channel.onDocumentLoaded(loaded)
+
+			hostWindow.dispatchEvent(new MessageEvent('message', { data: documentLoaded, origin: editorOrigin }))
+
+			expect(loaded).toHaveBeenCalledOnce()
+		})
+	})
+
+	describe('messages the page does not handle', () => {
+		it('drops them with a debug log naming only the id', () => {
+			const { scope, receive } = setup()
+			stop = () => scope.stop()
+			const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+
+			receive(message('UI_Sharing', { wdUserSession: 'session-secret' }))
+
+			expect(debug).toHaveBeenCalledOnce()
+			expect(debug.mock.calls[0]).toContain('UI_Sharing')
+			expect(JSON.stringify(debug.mock.calls)).not.toContain('session-secret')
+		})
+
+		it('logs nothing for a message from another origin', () => {
+			const { scope, receive } = setup()
+			stop = () => scope.stop()
+			const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+
+			receive(message('UI_Sharing'), 'https://cloud.example')
+
+			expect(debug).not.toHaveBeenCalled()
+		})
 	})
 })

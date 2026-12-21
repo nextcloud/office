@@ -34,7 +34,10 @@ const editorAction = editorUrlObject.toString()
 // every WOPI URL.
 const accessHeader = `${data.accessTokenHeader}: ${accessToken}`
 
-const { onDocumentLoaded, onClose } = useEditorMessages({ editorUrl: data.editorUrl })
+const { onDocumentLoaded, onClose } = useEditorMessages({
+	editorUrl: data.editorUrl,
+	editorWindow: () => iframeRef.value?.contentWindow,
+})
 
 onDocumentLoaded(() => {
 	document.title = data.fileName

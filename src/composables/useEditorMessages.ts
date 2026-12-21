@@ -4,11 +4,15 @@
  */
 
 import { createEventHook, useEventListener } from '@vueuse/core'
-import { parseEditorMessage } from '../utils/editorMessages.ts'
+import { toValue } from 'vue'
+import type { MaybeRefOrGetter } from 'vue'
+import { hostMessage, parseEditorMessage } from '../utils/editorMessages.ts'
 
 export interface UseEditorMessagesOptions {
 	/** The URL the editor page loads; only its origin may send messages. */
 	editorUrl: string
+	/** The editor's window, where the page's messages go: the iframe's `contentWindow`. */
+	editorWindow: MaybeRefOrGetter<Pick<Window, 'postMessage'> | null | undefined>
 	/** The window the editor's messages arrive on. Defaults to `window`. */
 	hostWindow?: EventTarget
 }
@@ -18,12 +22,22 @@ export interface UseEditorMessagesOptions {
  * from the editor's origin only and raises one event per thing the page acts
  * on, whichever editor sent it. The listener goes with the calling scope.
  *
+ * Once the editor reports its document loaded, the page answers with
+ * Host_PostmessageReady before anything else: Collabora ignores host messages
+ * until it arrives, and Euro-Office ignores the message itself. Messages go
+ * only to the editor's origin, as strings, which both editors require.
+ *
  * @param options where the editor is and where its messages arrive
  */
 export function useEditorMessages(options: UseEditorMessagesOptions) {
 	const editorOrigin = new URL(options.editorUrl).origin
 	const documentLoaded = createEventHook<void>()
 	const close = createEventHook<void>()
+	let ready = false
+
+	function send(id: string, values: Record<string, unknown>): void {
+		toValue(options.editorWindow)?.postMessage(hostMessage(id, values), editorOrigin)
+	}
 
 	useEventListener(options.hostWindow ?? window, 'message', (event: MessageEvent) => {
 		if (event.origin !== editorOrigin) {
@@ -32,16 +46,37 @@ export function useEditorMessages(options: UseEditorMessagesOptions) {
 		const message = parseEditorMessage(event.data)
 		switch (message?.event?.type) {
 		case 'documentLoaded':
+			send('Host_PostmessageReady', {})
+			ready = true
 			documentLoaded.trigger()
 			break
 		case 'close':
 			close.trigger()
 			break
+		default:
+			// Values can carry session ids, so only the id is logged
+			console.debug('[office] Ignoring a message from the editor', message?.id ?? '(unreadable)')
 		}
 	})
+
+	/**
+	 * Sends a message to the editor; before the handshake it is dropped, as
+	 * Collabora would ignore it.
+	 *
+	 * @param id the message's `MessageId`
+	 * @param values the message's `Values`
+	 */
+	function post(id: string, values: Record<string, unknown> = {}): void {
+		if (!ready) {
+			console.debug('[office] Not sending a message before the editor has loaded the document', id)
+			return
+		}
+		send(id, values)
+	}
 
 	return {
 		onDocumentLoaded: documentLoaded.on,
 		onClose: close.on,
+		post,
 	}
 }

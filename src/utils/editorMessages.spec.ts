@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { parseEditorMessage } from './editorMessages.ts'
+import { hostMessage, parseEditorMessage } from './editorMessages.ts'
 
 // Shapes as each editor's WOPI page sends them: a JSON string with MessageId,
 // SendTime and Values. Euro-Office adds ui-language and wdUserSession to every
@@ -67,5 +67,18 @@ describe('parseEditorMessage', () => {
 		['a number', 42],
 	])('returns null for %s', (_label, data) => {
 		expect(parseEditorMessage(data)).toBeNull()
+	})
+})
+
+describe('hostMessage', () => {
+	it('builds a JSON string with the id and values, which both editors can read', () => {
+		const message = hostMessage('Host_PostmessageReady', { a: 1 })
+
+		expect(typeof message).toBe('string')
+		expect(JSON.parse(message)).toEqual({ MessageId: 'Host_PostmessageReady', SendTime: expect.any(Number), Values: { a: 1 } })
+	})
+
+	it('sends empty values when none are given', () => {
+		expect(JSON.parse(hostMessage('Get_User_State')).Values).toEqual({})
 	})
 })

@@ -57,3 +57,15 @@ function toEvent(id: string, values: Record<string, unknown>): EditorEvent | nul
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null
 }
+
+/**
+ * Builds a host→editor WOPI postMessage. Both editors read only strings:
+ * Euro-Office drops anything else, and Collabora JSON-parses the data.
+ *
+ * @param id the message's `MessageId`
+ * @param values the message's `Values`
+ * @return the message as a JSON string
+ */
+export function hostMessage(id: string, values: Record<string, unknown> = {}): string {
+	return JSON.stringify({ MessageId: id, SendTime: Date.now(), Values: values })
+}
