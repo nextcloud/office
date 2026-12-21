@@ -516,6 +516,52 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->controller($headers)->getFile(82)->getStatus());
 	}
 
+	/** @return array<string, array{int, array<string, string>, int}> */
+	public static function expectedSizes(): array {
+		return [
+			'larger than expected' => [101, ['X-WOPI-MaxExpectedSize' => '100'], Http::STATUS_PRECONDITION_FAILED],
+			'as large as expected' => [100, ['X-WOPI-MaxExpectedSize' => '100'], Http::STATUS_OK],
+			'smaller than expected' => [99, ['X-WOPI-MaxExpectedSize' => '100'], Http::STATUS_OK],
+			'a byte when none is expected' => [1, ['X-WOPI-MaxExpectedSize' => '0'], Http::STATUS_PRECONDITION_FAILED],
+			'an empty file when none is expected' => [0, ['X-WOPI-MaxExpectedSize' => '0'], Http::STATUS_OK],
+			'a range of a file larger than expected' => [101, ['X-WOPI-MaxExpectedSize' => '100', 'Range' => 'bytes=0-9'], Http::STATUS_PRECONDITION_FAILED],
+			'no size given' => [101, [], Http::STATUS_OK],
+			'letters' => [101, ['X-WOPI-MaxExpectedSize' => 'abc'], Http::STATUS_OK],
+			'negative' => [101, ['X-WOPI-MaxExpectedSize' => '-1'], Http::STATUS_OK],
+			'past the largest integer' => [101, ['X-WOPI-MaxExpectedSize' => '99999999999999999999'], Http::STATUS_OK],
+			'empty' => [101, ['X-WOPI-MaxExpectedSize' => ''], Http::STATUS_OK],
+		];
+	}
+
+	/**
+	 * A file larger than the editor says it can take is refused before any of it is read. No size,
+	 * or one that isn't a whole number, means no check.
+	 *
+	 * @param array<string, string> $headers
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('expectedSizes')]
+	public function testAGetFileLargerThanTheEditorExpectsIs412(int $size, array $headers, int $status): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$file = $this->createMock(File::class);
+		$file->method('getSize')->willReturn($size);
+		$file->method('getPermissions')->willReturn(Constants::PERMISSION_ALL);
+		$file->method('isReadable')->willReturn(true);
+		$file->method('getStorage')->willReturn($this->createMock(IStorage::class));
+		$file->expects($status === Http::STATUS_PRECONDITION_FAILED ? $this->never() : $this->any())->method('fopen')
+			->willReturnCallback(static function () use ($size) {
+				$body = fopen('php://memory', 'w+b');
+				assert(is_resource($body));
+				fwrite($body, str_repeat('x', $size));
+				rewind($body);
+				return $body;
+			});
+		$this->mockFileLookup($file);
+
+		$response = $this->controller($headers)->getFile(82);
+
+		$this->assertSame($status, $response->getStatus());
+	}
+
 	/** A full temporary directory is named as such, not blamed on the editor's request. */
 	public function testAFullTemporaryDirectoryLeavesTheDocumentAloneAndSaysSo(): void {
 		$this->lockedFileForPut(expectWrite: false);

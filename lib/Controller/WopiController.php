@@ -176,6 +176,10 @@ class WopiController extends Controller {
 
 	/** $file's bytes, or the range the request asks for. */
 	private function fileContents(File $file): Http\Response {
+		if ($this->exceedsExpectedSize($file)) {
+			return new JSONResponse(['message' => 'The file is larger than the editor expects'], Http::STATUS_PRECONDITION_FAILED);
+		}
+
 		if ($file->getSize() === 0) {
 			$empty = new Http\Response();
 			$empty->addHeader('Content-Type', 'application/octet-stream');
@@ -194,6 +198,17 @@ class WopiController extends Controller {
 		$response = new StreamResponse($resource);
 		$response->addHeader('Content-Type', 'application/octet-stream');
 		return $response;
+	}
+
+	/**
+	 * Whether $file is larger than the editor's X-WOPI-MaxExpectedSize, counting the whole file for a
+	 * Range request too. Without the header there is no check: MS-WOPI's 2 GiB default for a missing
+	 * one would refuse large files to editors that don't send it. A value that isn't a whole number
+	 * is ignored, as nothing defines a refusal for it.
+	 */
+	private function exceedsExpectedSize(File $file): bool {
+		$expected = filter_var($this->request->getHeader('X-WOPI-MaxExpectedSize'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+		return $expected !== false && $file->getSize() > $expected;
 	}
 
 	/**
