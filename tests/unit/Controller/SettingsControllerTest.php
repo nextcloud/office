@@ -14,6 +14,8 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\Service\EditorCapabilitiesStore;
 use OCA\Office\Service\EditorServerClient;
+use OCA\Office\Service\EditorSettingsWriter;
+use OCA\Office\Service\WopiAllowlist;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\AuthorizedAdminSetting;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -23,6 +25,7 @@ use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
 use OCP\IAppConfig;
 use OCP\IRequest;
+use OCP\Security\Ip\IFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -93,7 +96,7 @@ final class SettingsControllerTest extends TestCase {
 			$logger,
 		);
 
-		return new SettingsController('office', $this->createMock(IRequest::class), $appConfig, $discovery, $refresher);
+		return new SettingsController('office', $this->createMock(IRequest::class), $appConfig, new EditorSettingsWriter($appConfig, $discovery, $refresher, new WopiAllowlist($this->createMock(IFactory::class))));
 	}
 
 	public function testSavingANewEditorUrlFetchesItsDiscoveryRightAway(): void {

@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Service;
+
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Exception\InvalidEditorSettingException;
+use OCP\IAppConfig;
+
+/**
+ * Saves the editor server settings, then reads discovery and capabilities from the editor they
+ * name, as the admin page and occ both do.
+ */
+final class EditorSettingsWriter {
+	/** @psalm-suppress PossiblyUnusedMethod Constructed by the DI container */
+	public function __construct(
+		private IAppConfig $appConfig,
+		private DiscoveryService $discoveryService,
+		private EditorCapabilitiesRefresher $capabilitiesRefresher,
+		private WopiAllowlist $allowlist,
+	) {
+	}
+
+	/**
+	 * @param ?string $allowlist the editors' addresses for the WOPI caller check; null keeps it
+	 * @param bool $acceptUnsigned also replace a discovery with proof keys by one without; always
+	 *                             for a new editor URL
+	 * @return bool false when an editor is set and its discovery could not be read; the settings
+	 *              are saved either way
+	 * @throws InvalidEditorSettingException before anything is saved
+	 */
+	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
+		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
+			if ($value !== '') {
+				// MySQL and PostgreSQL refuse to store it, after the settings before it were saved.
+				if (!mb_check_encoding($value, 'UTF-8')) {
+					throw new InvalidEditorSettingException("$field is not valid UTF-8");
+				}
+				$parsed = parse_url($value);
+				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
+					throw new InvalidEditorSettingException("$field must use the http or https scheme");
+				}
+				if (isset($parsed['user']) || isset($parsed['pass'])) {
+					throw new InvalidEditorSettingException("$field must not contain credentials");
+				}
+			}
+		}
+
+		// The caller check skips an entry it can't read, so a typo would narrow or empty the list.
+		$allowlistEntries = null;
+		if ($allowlist !== null) {
+			$allowlistEntries = $this->allowlist->entries($allowlist);
+			// Separators alone would be stored and refuse every caller.
+			if ($allowlistEntries === [] && trim($allowlist) !== '') {
+				throw new InvalidEditorSettingException('wopi_allowlist has no IP addresses or ranges; leave it empty to let any address call');
+			}
+			$invalid = $this->allowlist->invalidEntries($allowlist);
+			if ($invalid !== []) {
+				throw new InvalidEditorSettingException('wopi_allowlist has entries that are not IP addresses or ranges: ' . implode(', ', $invalid));
+			}
+		}
+
+		$wopiUrl = rtrim($wopiUrl, '/');
+		// The stored URL may have been set by hand with a trailing slash; it names the same editor.
+		$editorChanged = $wopiUrl !== rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
+		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
+		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
+		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));
+		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disableCertificateVerification ? 'yes' : 'no');
+		if ($allowlistEntries !== null) {
+			$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', implode(', ', $allowlistEntries));
+		}
+
+		// The discovery document and proof keys belong to the editor at wopi_url: forget the
+		// previous editor's, but keep a working copy when the save fails to fetch from the same one.
+		if ($editorChanged) {
+			$this->discoveryService->resetCache();
+		}
+		if ($wopiUrl === '') {
+			return true;
+		}
+		// Fetch now, so the file actions don't wait for the background job and the admin sees
+		// whether Nextcloud reaches the editor server.
+		// Accepting an editor that stopped signing switches the proof checks off: only on a deliberate
+		// change of editor or when the caller says so, never on a rerun with the same settings.
+		if (!$this->discoveryService->refresh(force: true, acceptUnsigned: $acceptUnsigned || $editorChanged)) {
+			return false;
+		}
+		// The capabilities too, once discovery shows the editor answers, so an unreachable one
+		// costs one timeout. They are stored by URL, so the previous editor's no longer read.
+		$this->capabilitiesRefresher->refresh();
+		return true;
+	}
+}

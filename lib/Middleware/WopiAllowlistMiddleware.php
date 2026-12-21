@@ -13,6 +13,7 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Exception\WopiCallerNotAllowedException;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiAllowlist;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
@@ -32,6 +33,7 @@ final class WopiAllowlistMiddleware extends Middleware {
 		private IRequest $request,
 		private IAppConfig $appConfig,
 		private IFactory $ipFactory,
+		private WopiAllowlist $allowlist,
 		private LoggerInterface $logger,
 		private LogThrottle $logThrottle,
 	) {
@@ -55,18 +57,18 @@ final class WopiAllowlistMiddleware extends Middleware {
 			throw new WopiCallerNotAllowedException('Unparsable caller address');
 		}
 
-		$entries = preg_split('/[\s,;|]+/', $allowlist, -1, PREG_SPLIT_NO_EMPTY);
-		foreach ($entries === false ? [] : $entries as $entry) {
-			try {
-				if ($this->ipFactory->rangeFromString($entry)->contains($address)) {
-					return;
-				}
-			} catch (\InvalidArgumentException) {
+		foreach ($this->allowlist->entries($allowlist) as $entry) {
+			$range = $this->allowlist->range($entry);
+			if ($range === null) {
 				// A typo must not open or close the allowlist silently: skip the entry and say so,
 				// once an hour rather than on every WOPI request.
 				if ($this->logThrottle->allows('wopi-allowlist-invalid', 3600)) {
 					$this->logger->warning('Ignoring invalid wopi_allowlist entry {entry}', ['entry' => $entry]);
 				}
+				continue;
+			}
+			if ($range->contains($address)) {
+				return;
 			}
 		}
 

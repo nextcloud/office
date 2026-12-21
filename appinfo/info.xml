@@ -29,6 +29,9 @@
 			<step>OCA\Office\Migration\RefreshEditorCapabilities</step>
 		</install>
 	</repair-steps>
+	<commands>
+		<command>OCA\Office\Command\SetupCommand</command>
+	</commands>
 	<settings>
 		<admin>OCA\Office\Settings\Admin</admin>
 	</settings>
