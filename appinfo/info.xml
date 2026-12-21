@@ -18,6 +18,7 @@
 		<job>OCA\Office\BackgroundJob\CleanupJob</job>
 		<job>OCA\Office\BackgroundJob\RefreshDiscoveryJob</job>
 		<job>OCA\Office\BackgroundJob\ReleaseExpiredLocksJob</job>
+		<job>OCA\Office\BackgroundJob\RetryStuckLocksJob</job>
 		<job>OCA\Office\BackgroundJob\RefreshEditorCapabilitiesJob</job>
 	</background-jobs>
 	<repair-steps>

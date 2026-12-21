@@ -19,14 +19,13 @@ use OCA\Office\BackgroundJob\ReleaseExpiredLocksJob;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
+use OCA\Office\Service\ExpiredLocks;
 use OCA\Office\Service\FilesLockMirror;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\DB\QueryBuilder\IQueryBuilder;
-use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Server;
-use Psr\Log\LoggerInterface;
 
 class CleanupJobTest extends IntegrationTestCase {
 	private function runCleanupJob(): void {
@@ -149,11 +148,7 @@ class CleanupJobTest extends IntegrationTestCase {
 	private function smallBatchLockJob(): ReleaseExpiredLocksJob {
 		return new ReleaseExpiredLocksJob(
 			Server::get(ITimeFactory::class),
-			Server::get(WopiLockMapper::class),
-			Server::get(FilesLockMirror::class),
-			Server::get(IAppConfig::class),
-			Server::get(LoggerInterface::class),
-			batchSize: 2,
+			new ExpiredLocks(Server::get(WopiLockMapper::class), Server::get(FilesLockMirror::class), batchSize: 2),
 		);
 	}
 
