@@ -216,7 +216,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$this->runSetup([]);
 
-		$this->assertStringContainsString("wopi_allowlist: 192.0.2.10, bad[31m\n", $this->tester->getDisplay());
+		$this->assertStringContainsString("wopi_allowlist: 192.0.2.10, bad [31m\n", $this->tester->getDisplay());
 		$this->assertStringNotContainsString("\x1b", $this->tester->getDisplay());
 
 		$this->runSetup(['--output' => 'json']);
@@ -227,7 +227,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	public function testPrintsARefusedValueWithoutControlCharacters(): void {
 		$this->assertSame(2, $this->runSetup(['--allowlist' => "x\x1by"]), $this->tester->getDisplay());
 
-		$this->assertStringContainsString('not IP addresses or ranges: xy. Nothing was saved.', $this->tester->getDisplay());
+		$this->assertStringContainsString('not IP addresses or ranges: x y. Nothing was saved.', $this->tester->getDisplay());
 		$this->assertStringNotContainsString("\x1b", $this->tester->getDisplay());
 	}
 

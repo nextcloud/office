@@ -76,7 +76,7 @@ final class OfficeCheckReportTest extends TestCase {
 	public function testLinesLeaveOutControlCharacters(): void {
 		$report = new OfficeCheckReport(true, [['id' => 'a', 'name' => "A\x07", 'result' => SetupResult::success("b\x1b[31mc\x7f\nd")]]);
 
-		$this->assertSame(['✓ A: b[31mcd'], $report->lines('No editor server.'));
+		$this->assertSame(['✓ A : b [31mc d'], $report->lines('No editor server.'));
 	}
 
 	public function testLinesStartWithTheHintWhenNoEditorServerIsSet(): void {

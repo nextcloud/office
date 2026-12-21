@@ -49,7 +49,7 @@ final class EditorSettingsWriter {
 					throw new InvalidEditorSettingException("$field is not valid UTF-8");
 				}
 				// Before parse_url(), which rewrites them.
-				if (preg_match('/[\x00-\x1F\x7F]/', $value) === 1) {
+				if (preg_match('/\p{Cc}/u', $value) === 1) {
 					throw new InvalidEditorSettingException("$field must not contain control characters");
 				}
 				$parsed = parse_url($value);

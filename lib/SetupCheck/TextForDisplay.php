@@ -11,9 +11,9 @@ namespace OCA\Office\SetupCheck;
 
 /** Settings and results as the occ commands print them in plain output. */
 final class TextForDisplay {
-	/** The text without control characters. */
+	/** The text with each run of control characters as one space. */
 	public static function of(string $text): string {
-		// Byte by byte, so that text which isn't UTF-8 is still shown.
-		return (string)preg_replace('/[\x00-\x1F\x7F]/', '', $text);
+		// Scrubbed first: the pattern needs UTF-8, and text that isn't is still shown.
+		return (string)preg_replace('/\p{Cc}+/u', ' ', mb_scrub($text, 'UTF-8'));
 	}
 }

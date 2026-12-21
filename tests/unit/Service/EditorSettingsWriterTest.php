@@ -148,6 +148,7 @@ final class EditorSettingsWriterTest extends TestCase {
 			'a callback URL that is not UTF-8' => ['https://new-eo.example.com', "https://nc.example.com/\xfe", '10.0.0.2', 'callback_url is not valid UTF-8'],
 			'an editor URL with a line break in it' => ["https://new-eo.\nexample.com", '', '10.0.0.2', 'wopi_url must not contain control characters'],
 			'a callback URL with an escape character' => ['https://new-eo.example.com', "https://nc.example.com/\x1b", '10.0.0.2', 'callback_url must not contain control characters'],
+			'an editor URL with a C1 control character' => ["https://new-eo.example.com/\u{009B}31m", '', '10.0.0.2', 'wopi_url must not contain control characters'],
 			'an allowlist entry with a control character' => ['https://new-eo.example.com', '', "10.0.0.2\n10.0.0.3\x1b", 'entries that are not IP addresses or ranges'],
 		];
 	}
