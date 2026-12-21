@@ -116,13 +116,13 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertStringContainsString('are not IP addresses or ranges and are ignored: editor.example.com.', $this->tester->getDisplay());
 	}
 
-	/** Information on the admin overview, but a script that set up office needs to see it. */
+	/** Not shown on the admin overview, but a script that set up office needs to see it. */
 	public function testExitsWithAWarningWithoutAnEditorServer(): void {
 		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', '');
 
 		$this->assertSame(1, $this->check());
 
-		$this->assertStringContainsString('ℹ Office editor server: No editor server is set up.', $this->tester->getDisplay());
+		$this->assertStringStartsWith("⚠ No editor server is set up: set one in the Office admin settings.\n", $this->tester->getDisplay());
 	}
 
 	public function testReportsAsJsonWhetherAnEditorServerIsSet(): void {
@@ -132,7 +132,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 
 		$report = $this->json();
 		$this->assertFalse($report['configured']);
-		$this->assertSame(['name' => 'Office editor server', 'severity' => 'info', 'description' => 'No editor server is set up.'], $report['checks'][0]);
+		$this->assertSame(['name' => 'Office editor server', 'severity' => 'success', 'description' => ''], $report['checks'][0], 'as on the admin overview');
 	}
 
 	public function testReportsEveryCheckAsJson(): void {

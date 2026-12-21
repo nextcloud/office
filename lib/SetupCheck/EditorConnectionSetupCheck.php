@@ -51,8 +51,10 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 	#[\Override]
 	public function run(): SetupResult {
 		$editorUrl = rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
+		// The overview lists every result but success, and office is enabled by default; occ
+		// office:check reports a missing editor server instead.
 		if ($editorUrl === '') {
-			return SetupResult::info($this->l10n->t('No editor server is set up.'));
+			return SetupResult::success();
 		}
 		$shownUrl = UrlForDisplay::withoutCredentials($editorUrl);
 

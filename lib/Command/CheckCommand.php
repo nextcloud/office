@@ -60,6 +60,9 @@ final class CheckCommand extends Command {
 
 		$report = $this->checks->checkNow();
 		if ($format === 'plain') {
+			if (!$report->configured) {
+				$output->writeln('⚠ No editor server is set up: set one in the Office admin settings.');
+			}
 			// Results quote configured values; they are printed as text, not as console markup.
 			foreach ($report->toArray()['checks'] as ['name' => $name, 'severity' => $severity, 'description' => $description]) {
 				$output->writeln(match ($severity) {

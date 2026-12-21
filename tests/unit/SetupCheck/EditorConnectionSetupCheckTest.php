@@ -41,13 +41,17 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		$this->discovery->method('isAvailable')->willReturn($stored);
 	}
 
-	public function testSaysWhenNoEditorServerIsSetUp(): void {
+	/**
+	 * The overview lists every result but success, and office is enabled by default: an install
+	 * that never set up an editor isn't told about it there. occ office:check says so instead.
+	 */
+	public function testPassesSilentlyWhenNoEditorServerIsSetUp(): void {
 		unset($this->appConfigValues['wopi_url']);
 
 		$result = $this->check->run();
 
-		$this->assertSame(SetupResult::INFO, $result->getSeverity());
-		$this->assertSame('No editor server is set up.', $result->getDescription());
+		$this->assertSame(SetupResult::SUCCESS, $result->getSeverity());
+		$this->assertNull($result->getDescription());
 	}
 
 	public function testPassesWithARecentFetchAndSaysWhen(): void {
