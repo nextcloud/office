@@ -20,7 +20,10 @@ use Psr\Log\LoggerInterface;
 final class SaveLock {
 	private const string ID_PREFIX = 'office-save:';
 
-	/** How long the lock lasts if PHP dies during the save. */
+	/**
+	 * How long the lock lasts if PHP dies during the save. It is also the limit for a save that goes
+	 * on: once its write takes longer, another editor can lock the file and one of the two is lost.
+	 */
 	private const int SECONDS = 60;
 
 	private const int WAITS = 20;
@@ -45,7 +48,9 @@ final class SaveLock {
 	 */
 	public function release(int $fileId, string $lockId): void {
 		try {
-			$this->locks->expire($fileId, $lockId);
+			if ($this->locks->expire($fileId, $lockId) !== null) {
+				$this->logger->warning('The lock office held while saving file {fileId} ended before the save did. It lasts {seconds} seconds. Another editor may have locked or saved the file meanwhile.', ['fileId' => $fileId, 'seconds' => self::SECONDS]);
+			}
 		} catch (\Throwable $e) {
 			// The document is saved, and the lock runs out by itself.
 			$this->logger->warning('Could not release the lock office held while saving file {fileId}', ['fileId' => $fileId, 'exception' => $e]);

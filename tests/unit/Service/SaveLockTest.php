@@ -87,6 +87,20 @@ final class SaveLockTest extends TestCase {
 		$this->assertSame('editor', SaveLock::shown('editor'));
 	}
 
+	public function testASaveThatOutlastedItsLockIsLogged(): void {
+		$this->locks->method('expire')->willReturn('');
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('ended before the save did'));
+
+		$this->saveLock->release(7, 'id');
+	}
+
+	public function testAReleaseInTimeIsNotLogged(): void {
+		$this->locks->method('expire')->willReturn(null);
+		$this->logger->expects($this->never())->method('warning');
+
+		$this->saveLock->release(7, 'id');
+	}
+
 	public function testAReleaseThatFailsIsLogged(): void {
 		$this->locks->method('expire')->willThrowException(new \RuntimeException('no database'));
 		$this->logger->expects($this->once())->method('warning');
