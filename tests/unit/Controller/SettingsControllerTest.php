@@ -130,7 +130,7 @@ final class SettingsControllerTest extends TestCase {
 	public function testTheFailedFetchMessageQuotesTheUrlAsSaved(): void {
 		$calls = [];
 
-		$response = $this->controller('https://eo.example.com', $calls, fetches: false)->setAdmin(' https://eo.example.com/ ');
+		$response = $this->controller('https://eo.example.com', $calls, fetches: false)->setAdmin(' https://eo.example.com / ');
 
 		$this->assertStringContainsString('read from https://eo.example.com/hosting/discovery.', $response->getData()['error']);
 	}

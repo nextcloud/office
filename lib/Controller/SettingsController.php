@@ -59,7 +59,7 @@ class SettingsController extends Controller {
 			return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
 		if (!$reached) {
-			$wopiUrl = rtrim(trim($wopi_url), '/');
+			$wopiUrl = EditorSettingsWriter::normalise($wopi_url);
 			return new DataResponse([
 				'error' => "Settings saved, but the editor server's discovery could not be read from $wopiUrl/hosting/discovery. The Nextcloud log has the details.",
 			], Http::STATUS_BAD_GATEWAY);

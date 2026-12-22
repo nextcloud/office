@@ -154,6 +154,7 @@ final class EditorSettingsWriterTest extends TestCase {
 			// A badly filled script variable, not a wish to clear the setting.
 			'an editor URL of a space only' => [' ', '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
 			'a callback URL of a line break only' => ['https://new-eo.example.com', "\n", '10.0.0.2', 'callback_url must not contain spaces or control characters'],
+			'an editor URL of a slash only' => ['/', '', '10.0.0.2', 'wopi_url must use the http or https scheme'],
 			'an allowlist entry with a control character' => ['https://new-eo.example.com', '', "10.0.0.2\n10.0.0.3\x1b", 'entries that are not IP addresses or ranges'],
 		];
 	}
@@ -277,6 +278,28 @@ final class EditorSettingsWriterTest extends TestCase {
 
 		$this->assertSame(0, $this->resets);
 		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
+	}
+
+	/** A script repeats such a URL: it must not count as a new editor, which forgets the proof keys. */
+	public function testARepeatedUrlWithWhiteSpaceBeforeItsSlashIsTheSameEditor(): void {
+		$writer = $this->writer(editorAnswers: false);
+
+		$writer->save('https://eo.example.com /', 'https://office.example.com / ', 'https://nc.example.com //', false);
+		$writer->save('https://eo.example.com /', 'https://office.example.com / ', 'https://nc.example.com //', false);
+
+		$this->assertSame(0, $this->resets);
+		$this->assertSame(['discovery', 'discovery'], $this->fetches, 'an unsigned discovery is not accepted');
+		$this->assertSame('https://eo.example.com', $this->config['wopi_url']);
+		$this->assertSame('https://office.example.com', $this->config['public_wopi_url']);
+		$this->assertSame('https://nc.example.com', $this->config['callback_url']);
+	}
+
+	public function testAStoredUrlWithWhiteSpaceBeforeItsSlashIsTheSameEditor(): void {
+		$this->config['wopi_url'] = 'https://eo.example.com /';
+
+		$this->writer()->save('https://eo.example.com', '', '', false);
+
+		$this->assertSame(0, $this->resets);
 	}
 
 	public function testNoEditorFetchesNothing(): void {
