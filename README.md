@@ -243,6 +243,10 @@ rechecked hourly; a proof that doesn't verify triggers one reread (at most every
 minutes) to pick up regenerated keys. Verification uses the phpseclib 3 that Nextcloud
 ships.
 
+A request is also only answered while discovery is stored for the configured editor
+server. With no address, or with a new address whose discovery hasn't been read yet,
+a request with a valid token gets 503.
+
 ---
 
 ## Editor integration
