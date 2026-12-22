@@ -57,4 +57,28 @@ final class LockDuringSaveTest extends ScenarioTestCase {
 		$held = Server::get(WopiLockMapper::class)->findByFileId($file);
 		$this->assertSame($status === 200, $held !== null && !$held->isExpired(), 'a session that lost its access keeps nobody else out');
 	}
+
+	/** Two sessions of a document may use the same lock ID: the lock is then as much the other one's. */
+	public function testARefusedLockLeavesTheLockOfASessionWithTheSameId(): void {
+		$file = $this->userFolder($this->u1)->newFile('/empty.odt', '')->getId();
+		$share = $this->share($this->u1, ['path' => '/empty.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$saves = Server::get(SaveLock::class);
+		$locks = Server::get(WopiLockMapper::class);
+		$save = $saves->take($file);
+		$this->assertNotNull($save);
+
+		$waiting = $editor;
+		[$lock] = $this->sendUntilTheyWait([static function (Client $client) use ($editor, &$waiting): PromiseInterface {
+			$waiting = $editor->through($client);
+			return $waiting->lockAsync();
+		}], 1);
+		$this->unshare($this->u1, $share['id']);
+		$saves->release($file, $save);
+		$this->assertNotNull($waiting->lockId());
+		$this->assertNull($locks->lock($file, $waiting->lockId()), 'the other session has the lock');
+
+		$this->assertStatus(404, $lock->wait(), 'LOCK');
+		$this->assertFalse($locks->findByFileId($file)?->isExpired() ?? true, 'the other session still has it');
+	}
 }
