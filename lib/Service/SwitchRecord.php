@@ -17,7 +17,8 @@ use OCP\IAppConfig;
  * part-way can be finished: first what it is changing, and once every legacy app is disabled only
  * the apps whose Files locks are left to release. The second replaces the first in one write: an
  * app enabled again after that write is the admin's rollback. A run killed before it looks
- * unfinished, even if its last app was already disabled.
+ * unfinished, even if its last app was already disabled. The list stays while an app on it has a
+ * lock that couldn't be released.
  */
 final class SwitchRecord {
 	private const KEY = 'switch_pending';

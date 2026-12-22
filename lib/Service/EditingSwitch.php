@@ -115,25 +115,32 @@ final class EditingSwitch {
 
 		// The switch is made. From here an app that is enabled again is the admin's rollback, and a
 		// rerun has only the locks left to release, for which it needs no editor server.
-		$toRelease = [...$disabled, ...$others];
-		$this->recordReleasing($toRelease);
 		// Only now: an undo enables the apps again, and their locks with them are theirs to keep.
-		$outcome = $this->releaseLocks($toRelease);
-		$this->forgetRecord();
+		$outcome = $this->releaseAndRecordTheRest([...$disabled, ...$others]);
 		return new SwitchResult($disabled, $outcome['released'], $outcome['not_released']);
 	}
 
 	/**
-	 * Releases the Files locks a run killed after its last disable left. For a switch that is made
+	 * Releases the Files locks earlier runs left, killed or unable to. For a switch that is made
 	 * (PreflightReport::isSwitched()): it disables nothing.
 	 */
 	public function releaseLeftLocks(): SwitchResult {
-		$left = $this->preflight->run()->locksLeft ?? [];
-		// The killed run may not have got to recording this.
-		$this->recordReleasing($left);
-		$outcome = $this->releaseLocks($left);
-		$this->forgetRecord();
+		$outcome = $this->releaseAndRecordTheRest($this->preflight->run()->locksLeft ?? []);
 		return new SwitchResult([], $outcome['released'], $outcome['not_released']);
+	}
+
+	/**
+	 * Records that the switch is made, releases these apps' Files locks, and keeps on record the
+	 * apps with a lock that couldn't be released or read, for the next run.
+	 *
+	 * @param list<string> $appIds
+	 * @return array{released: array<string, int>, not_released: array<string, list<int>|null>}
+	 */
+	private function releaseAndRecordTheRest(array $appIds): array {
+		$this->recordReleasing($appIds);
+		$outcome = $this->releaseLocks($appIds);
+		$this->recordLeft(array_keys($outcome['not_released']));
+		return $outcome;
 	}
 
 	/**
@@ -153,22 +160,28 @@ final class EditingSwitch {
 		return ['released' => $released, 'not_released' => $notReleased];
 	}
 
-	/** @param list<string> $appIds */
-	private function recordReleasing(array $appIds): void {
+	/**
+	 * @param list<string> $appIds
+	 * @return bool whether it could be written
+	 */
+	private function recordReleasing(array $appIds): bool {
 		try {
 			$this->record->releasing($appIds);
+			return true;
 		} catch (\Throwable $e) {
-			$this->logger->error('Could not record that the switch to Nextcloud Office is made', ['exception' => $e]);
+			$this->logger->error('Could not record which Files locks the switch to Nextcloud Office has left', ['exception' => $e]);
+			return false;
 		}
 	}
 
 	/** @param list<string> $appIds disabled apps that may still hold Files locks */
 	private function recordLeft(array $appIds): void {
-		if ($appIds === []) {
-			$this->forgetRecord();
-		} else {
-			$this->recordReleasing($appIds);
+		if ($appIds !== [] && ($this->recordReleasing($appIds) || $this->record->change() === null)) {
+			return;
 		}
+		// Also where the record can't be replaced and still says a switch is being made: a rerun
+		// would undo a rollback, which is worse than forgetting which locks are left.
+		$this->forgetRecord();
 	}
 
 	private function forgetRecord(): void {

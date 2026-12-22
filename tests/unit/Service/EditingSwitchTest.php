@@ -44,6 +44,8 @@ final class EditingSwitchTest extends TestCase {
 	private bool $failToActivate = false;
 	private bool $failToRecord = false;
 	private bool $failToForget = false;
+	private bool $failToRecordTheMadeSwitch = false;
+	private bool $filesLockEnabled = true;
 	private bool $locksUnreadableOnceDisabled = false;
 	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
 	private array $storedEnabled = [];
@@ -89,6 +91,9 @@ final class EditingSwitchTest extends TestCase {
 			if ($this->failToRecord && $key === 'switch_pending') {
 				throw new \RuntimeException('database gone');
 			}
+			if ($this->failToRecordTheMadeSwitch && $key === 'switch_pending' && str_starts_with($value, '{"release"')) {
+				throw new \RuntimeException('database gone');
+			}
 			if ($this->failToActivate && $key === 'editing_activated') {
 				throw new \RuntimeException('database gone');
 			}
@@ -122,9 +127,12 @@ final class EditingSwitchTest extends TestCase {
 			return $file;
 		});
 		$lockManager = $this->createStub(ILockManager::class);
-		$lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$lockManager->method('isLockProviderAvailable')->willReturnCallback(fn (): bool => $this->filesLockEnabled);
 		$lockManager->method('unlock')->willReturnCallback(function (LockContext $lock): void {
-			$this->calls[] = 'unlock ' . $lock->getOwner() . ' #' . $lock->getNode()->getId();
+			$owner = $lock->getOwner();
+			$fileId = $lock->getNode()->getId();
+			$this->calls[] = "unlock $owner #$fileId";
+			$this->appLocks[$owner] = array_values(array_diff($this->appLocks[$owner] ?? [], [$fileId]));
 		});
 
 		$record = new SwitchRecord($appConfig);
@@ -346,6 +354,29 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
 	}
 
+	public function testAFailedReapplyThatCanNotPutTheListBackLeavesNoRecordOfAChange(): void {
+		// The record of the change would make a rerun disable eurooffice, which was enabled again.
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->failToDisable = 'eurooffice';
+		$this->failToRecordTheMadeSwitch = true;
+
+		$this->refusal();
+
+		$this->assertArrayNotHasKey('switch_pending', $this->config['office']);
+	}
+
+	public function testAListThatCanNotBeRewrittenIsKept(): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->appLocks = ['richdocuments' => [5]];
+		$this->filesLockEnabled = false;
+		$this->failToRecord = true;
+
+		$this->switch()->releaseLeftLocks();
+
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+	}
+
 	public function testAnAppThatCouldNotBeEnabledAgainKeepsItsLocksOnRecord(): void {
 		$this->enabled = ['richdocuments', 'eurooffice'];
 		$this->failToDisable = 'eurooffice';
@@ -454,6 +485,7 @@ final class EditingSwitchTest extends TestCase {
 
 		$this->assertSame(['richdocuments'], $result->disabled);
 		$this->assertSame(['richdocuments' => null], $result->notReleased);
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
 	}
 
 	public function testAFailedSwitchReleasesNoLock(): void {
@@ -554,6 +586,34 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['eurooffice'], $this->refusal()->details['restored']);
 		$this->assertNotContains('enable richdocuments', $this->calls);
 		$this->assertNotContains('delete office/editing_activated', $this->calls);
+	}
+
+	public function testLocksThatCouldNotBeReleasedAreTriedAgainByTheNextRun(): void {
+		$this->enabled = ['richdocuments', 'eurooffice'];
+		$this->appLocks = ['richdocuments' => [5]];
+		$this->filesLockEnabled = false;
+
+		$this->assertSame(['richdocuments' => [5]], $this->switch()->activate()->notReleased);
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+
+		$this->assertSame(['richdocuments' => [5]], $this->switch()->releaseLeftLocks()->notReleased);
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+
+		$this->filesLockEnabled = true;
+		$this->assertSame(['richdocuments' => 1], $this->switch()->releaseLeftLocks()->released);
+		$this->assertArrayNotHasKey('switch_pending', $this->config['office']);
+	}
+
+	public function testAMadeSwitchThatCanNotBeRecordedStillCountsAndLeavesNoOldRecord(): void {
+		// The old record says the switch is being made: a rerun would undo a rollback.
+		$this->enabled = ['richdocuments'];
+		$this->appLocks = ['richdocuments' => [5]];
+		$this->filesLockEnabled = false;
+		$this->failToRecordTheMadeSwitch = true;
+
+		$this->assertSame(['richdocuments'], $this->switch()->activate()->disabled);
+		$this->assertArrayNotHasKey('switch_pending', $this->config['office']);
+		$this->assertSame(['Could not record which Files locks the switch to Nextcloud Office has left: database gone'], array_values(array_unique($this->errors)));
 	}
 
 	public function testARecordThatCanNotBeClearedStillSaysTheSwitchIsMade(): void {

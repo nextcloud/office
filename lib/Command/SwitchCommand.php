@@ -69,7 +69,8 @@ final class SwitchCommand extends Command {
 				and turns editing in Nextcloud Office on. Once switched, running it again disables nothing.
 				A run that was stopped part-way is finished by the next one. Once it has recorded that
 				every app is disabled, only Files locks are left, and an app enabled again since then
-				counts as a rollback. Before that, the next run disables such an app too.
+				counts as a rollback. Before that, the next run disables such an app too. Files locks
+				that couldn't be released are tried again by the next --confirm that exits 0.
 
 				Only one run may be active at a time. Nothing prevents a second one: where several
 				containers start together, let one of them run it.
@@ -95,13 +96,13 @@ final class SwitchCommand extends Command {
 		$report = $this->preflight->run();
 
 		if ($report->isSwitched()) {
-			if ($report->locksLeft === null) {
+			if (($report->locksLeft ?? []) === []) {
 				$output->writeln('Editing in Nextcloud Office is already on. Nothing changed.');
 				return self::SUCCESS;
 			}
-			$output->writeln('Editing in Nextcloud Office is already on, but the switch was stopped before it finished.');
+			$output->writeln('Editing in Nextcloud Office is already on, but an app it disabled may still hold Files locks.');
 			if (!$input->getOption('confirm')) {
-				$output->writeln('Nothing changed. Run again with --confirm to release any Files locks it left.');
+				$output->writeln('Nothing changed. Run again with --confirm to release them.');
 				return self::SUCCESS;
 			}
 			$this->printLocks($this->switch->releaseLeftLocks(), $output, $errors);
@@ -116,7 +117,7 @@ final class SwitchCommand extends Command {
 			$left = array_values(array_diff($report->locksLeft ?? [], $report->legacyApps));
 			if ($left !== []) {
 				$errors->writeln(sprintf(
-					'The switch was stopped before it finished, so %s may still hold Files locks. --confirm releases them once %s is disabled again, with --reapply or by hand.',
+					'%s may still hold Files locks. --confirm releases them once %s is disabled again, with --reapply or by hand.',
 					$this->names->list($left), $this->names->list($report->legacyApps),
 				));
 			}

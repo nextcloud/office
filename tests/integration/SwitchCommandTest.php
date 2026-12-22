@@ -216,6 +216,16 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->assertSame('', $appConfig->getValueString(Application::APP_ID, 'switch_pending', '', lazy: true));
 	}
 
+	public function testARecordWithNoLocksLeftIsNoNews(): void {
+		// Killed at its very end, after a switch with nothing to disable.
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->setValueString(Application::APP_ID, 'switch_pending', '{"release":[]}', lazy: true);
+		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
+
+		$this->assertSame(0, $this->occ([]));
+		$this->assertSame("Editing in Nextcloud Office is already on. Nothing changed.\n", $this->tester->getDisplay());
+	}
+
 	/** @return array<string, array{string}> */
 	public static function recordsOfAMadeSwitch(): array {
 		return [
@@ -230,7 +240,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
 
 		$this->assertSame(0, $this->occ([]));
-		$this->assertStringContainsString('stopped before it finished', $this->tester->getDisplay());
+		$this->assertStringContainsString('may still hold Files locks', $this->tester->getDisplay());
 		$this->assertSame($record, $this->pendingRecord(), 'a dry run changes nothing');
 
 		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
@@ -247,7 +257,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 
 		foreach ([[], ['--confirm' => true]] as $input) {
 			$this->assertSame(5, $this->occ($input), $this->tester->getDisplay());
-			$this->assertStringContainsString('stopped before it finished, so Stub eurooffice (eurooffice) may still hold Files locks', $this->tester->getErrorOutput());
+			$this->assertStringContainsString('Stub eurooffice (eurooffice) may still hold Files locks', $this->tester->getErrorOutput());
 			$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
 			$this->assertSame($record, $this->pendingRecord());
 		}
