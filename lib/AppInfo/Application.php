@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace OCA\Office\AppInfo;
 
+use OCA\Files_Versions\Events\VersionRestoredEvent;
 use OCA\Office\Capabilities;
 use OCA\Office\Listener\AppDisabledListener;
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\FileCreatedFromTemplateListener;
+use OCA\Office\Listener\FileWrittenListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
 use OCA\Office\Listener\LoadNavigationEntryListener;
 use OCA\Office\Listener\NodeDeletedListener;
@@ -30,6 +32,7 @@ use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\Collaboration\Resources\LoadAdditionalScriptsEvent;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
+use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\Files\Template\FileCreatedFromTemplateEvent;
 use OCP\Files\Template\RegisterTemplateCreatorEvent;
 use OCP\IAppConfig;
@@ -61,6 +64,10 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(FileCreatedFromTemplateEvent::class, FileCreatedFromTemplateListener::class);
 		$context->registerEventListener(BeforeNodeDeletedEvent::class, NodeDeletedListener::class);
 		$context->registerEventListener(NodeDeletedEvent::class, NodeDeletedListener::class);
+		// Ahead of other apps' listeners: one that fails keeps those after it from running.
+		$context->registerEventListener(NodeWrittenEvent::class, FileWrittenListener::class, 1000);
+		// The event of an app that may not be there; then nothing sends it.
+		$context->registerEventListener(VersionRestoredEvent::class, FileWrittenListener::class, 1000);
 		$context->registerEventListener(ShareDeletedEvent::class, ShareDeletedListener::class);
 		$context->registerEventListener(BeforeUserDeletedEvent::class, UserDeletedListener::class);
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);

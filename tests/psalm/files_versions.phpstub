@@ -1,0 +1,21 @@
+<?php
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * What office uses of the files_versions app, which isn't part of the public server API.
+ */
+
+namespace OCA\Files_Versions\Versions {
+	interface IVersion {
+		public function getSourceFile(): \OCP\Files\FileInfo;
+	}
+}
+
+namespace OCA\Files_Versions\Events {
+	class VersionRestoredEvent extends \OCP\EventDispatcher\Event {
+		public function getVersion(): \OCA\Files_Versions\Versions\IVersion {
+		}
+	}
+}

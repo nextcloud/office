@@ -27,7 +27,7 @@ image=office-wopi-validator
 # rename groups run only because office_validator/ adds DeleteFile, which office doesn't
 # offer. None of the counted tests is a test of DeleteFile: they use it to set up or clean up,
 # and the group that tests it needs containers, so it is skipped.
-min_passed=52
+min_passed=53
 
 app_php() {
 	if [ -z "${OFFICE_IT_CONTAINER:-}" ]; then

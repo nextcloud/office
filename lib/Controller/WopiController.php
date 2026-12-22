@@ -19,6 +19,7 @@ use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\FilesLockMirror;
+use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\FreeName;
 use OCA\Office\Service\LogThrottle;
@@ -77,6 +78,7 @@ class WopiController extends Controller {
 		private EncryptionKeyLoader $encryptionKeyLoader,
 		private FolderLock $folderLock,
 		private FilesLockMirror $filesLock,
+		private FileVersion $fileVersion,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -136,7 +138,7 @@ class WopiController extends Controller {
 		return new JSONResponse([
 			'BaseFileName' => $file->getName(),
 			'Size' => $file->getSize(),
-			'Version' => (string)$file->getMTime(),
+			'Version' => $this->fileVersion->of($file),
 			'UserId' => $isAnonymous ? 'Guest-' . substr(md5($wopi->getTokenHash()), 0, 8) : $wopi->getEditorUid(),
 			'OwnerId' => $wopi->getOwnerUid(),
 			'UserFriendlyName' => $displayName,
@@ -325,7 +327,20 @@ class WopiController extends Controller {
 		}
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
-		$response->addHeader('X-WOPI-ItemVersion', (string)$file->getMTime());
+		try {
+			// Read once the write has let go of the file: a write by someone else just after it can be counted
+			// in here, unless the lock provider keeps the file locked until the request ends (the database one does).
+			$response->addHeader('X-WOPI-ItemVersion', $this->fileVersion->of($file));
+		} catch (\Throwable $e) {
+			// The document is saved: an error here must not tell the editor otherwise.
+			$context = ['fileId' => $fileId, 'exception' => $e];
+			// One key for all files: a table that can't be read fails for each of them.
+			if ($this->logThrottle->allows('version-after-save-failed', 3600)) {
+				$this->logger->error('Could not work out the version of file {fileId} after a save (repeats within an hour, for any file, are logged at debug level)', $context);
+			} else {
+				$this->logger->debug('Could not work out the version of file {fileId} after a save', $context);
+			}
+		}
 		return $response;
 	}
 
