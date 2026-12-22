@@ -335,8 +335,8 @@ class WopiController extends Controller {
 			// The document is saved: an error here must not tell the editor otherwise.
 			$context = ['fileId' => $fileId, 'exception' => $e];
 			// One key for all files: a table that can't be read fails for each of them.
-			if ($this->logThrottle->allows('version-after-save-failed', 86400)) {
-				$this->logger->error('Could not work out the version of file {fileId} after a save (repeats within a day, for any file, are logged at debug level)', $context);
+			if ($this->logThrottle->allows('version-after-save-failed', 3600)) {
+				$this->logger->error('Could not work out the version of file {fileId} after a save (repeats within an hour, for any file, are logged at debug level)', $context);
 			} else {
 				$this->logger->debug('Could not work out the version of file {fileId} after a save', $context);
 			}

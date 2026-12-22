@@ -52,7 +52,7 @@ final class FileWrittenListenerTest extends TestCase {
 		$this->handle(new Event());
 	}
 
-	public function testADatabaseErrorIsLoggedOnceADayAndTheUploadsGoOn(): void {
+	public function testADatabaseErrorIsLoggedOnceAnHourAndTheUploadsGoOn(): void {
 		$this->writeCounts->method('increase')->willThrowException(new \RuntimeException('no database'));
 		$this->logger->expects($this->once())->method('error');
 		$this->logger->expects($this->once())->method('debug');

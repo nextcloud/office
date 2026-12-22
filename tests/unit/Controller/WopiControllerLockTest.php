@@ -616,7 +616,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertNull($this->header($response, 'X-WOPI-ItemVersion'));
 	}
 
-	public function testAVersionThatCannotBeReadIsAnErrorOnceADay(): void {
+	public function testAVersionThatCannotBeReadIsAnErrorOnceAnHour(): void {
 		$this->lockedFileForPut(expectWrite: null);
 		$this->writeCounts = $this->createMock(WriteCounts::class);
 		$this->writeCounts->method('of')->willThrowException(new \RuntimeException('no database'));

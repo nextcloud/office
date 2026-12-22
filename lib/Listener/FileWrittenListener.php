@@ -44,10 +44,11 @@ final class FileWrittenListener implements IEventListener {
 		} catch (NotFoundException) {
 			// Gone already: nobody is left to be told its Version.
 		} catch (\Throwable $e) {
-			// What fails here usually fails for every write on the server.
+			// What fails here usually fails for every write on the server. An hour, not a day, so that
+			// an error that passes doesn't hide a lasting one for long.
 			$message = 'Could not count a write to a file. An editor may go on using its earlier copy of it.';
-			if ($this->logThrottle->allows('write-not-counted', 86400)) {
-				$this->logger->error($message . ' (repeats within a day are logged at debug level)', ['exception' => $e]);
+			if ($this->logThrottle->allows('write-not-counted', 3600)) {
+				$this->logger->error($message . ' (repeats within an hour are logged at debug level)', ['exception' => $e]);
 			} else {
 				$this->logger->debug($message, ['exception' => $e]);
 			}
