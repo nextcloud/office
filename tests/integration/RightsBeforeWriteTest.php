@@ -91,6 +91,18 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 		$this->assertNull($this->davFileId($this->u1, '/reports/empty.odt'));
 	}
 
+	/** The write would stop where the quota ends, and leave the document cut off there. */
+	public function testASaveThatNoLongerFitsLeavesTheDocumentAlone(): void {
+		$this->limitOwnersRoom();
+		$session = $this->sessionOn('/reports', link: false);
+		$this->assertStatus(200, $session->lock(), 'LOCK');
+
+		$answer = $this->during($session, ['X-WOPI-Override' => 'PUT', 'X-WOPI-Lock' => (string)$session->lockId()], $this->fillOwnersRoom(...), str_repeat('.', 300_000));
+
+		$this->assertSame(507, $answer, 'PutFile');
+		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, self::PATH));
+	}
+
 	/** @return array<string, array{string, ?array<string, int|string>, int, ?string}> what is shared, what becomes of the share (null: removed), the answer, and who gets the copy */
 	public static function copies(): array {
 		$noDownloads = ['attributes' => '[{"scope":"permissions","key":"download","value":false}]'];

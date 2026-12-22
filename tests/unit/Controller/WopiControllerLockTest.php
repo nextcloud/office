@@ -974,6 +974,17 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
 	}
 
+	public function testABodyThatNoLongerFitsOnceItHasArrivedIsNotWritten(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->freeSpace = 50;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '50'], fn () => ArrivingBody::open(str_repeat('x', 50), function (): void {
+			$this->freeSpace = 49;
+		}))->putFile(82)->getStatus();
+
+		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
+	}
+
 	public function testABodyWithoutContentLengthThatOutgrowsTheFreeSpaceIsNotWritten(): void {
 		$this->lockedFileForPut(expectWrite: null);
 		$this->freeSpace = 49;

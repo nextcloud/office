@@ -293,6 +293,12 @@ class WopiController extends Controller {
 					return $refusal;
 				}
 
+				// Other files can have taken the room since the body arrived. The write would then stop at the
+				// quota and leave a document cut short.
+				if (!self::fits($spooled, $file)) {
+					return self::notEnoughStorage();
+				}
+
 				// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
 				// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
 				// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
