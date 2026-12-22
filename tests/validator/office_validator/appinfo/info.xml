@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!--
+  - SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>office_validator</id>
+	<name>Nextcloud Office validator stand-in</name>
+	<summary>DeleteFile for the WOPI validator. For test servers only.</summary>
+	<description>Lets the WOPI validator delete the files it creates. tests/validator/run.sh installs it and removes it again; it is never released.</description>
+	<version>1.0.0</version>
+	<licence>agpl</licence>
+	<author>Nextcloud GmbH</author>
+	<namespace>OfficeValidator</namespace>
+	<category>office</category>
+	<bugs>https://github.com/nextcloud/office/issues</bugs>
+	<dependencies>
+		<nextcloud min-version="36" max-version="36"/>
+	</dependencies>
+</info>

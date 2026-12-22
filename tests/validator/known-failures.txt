@@ -7,8 +7,17 @@
 # X-WOPI-ItemVersion is the mtime in seconds, so a PutFile within the same second keeps it
 files.PutFileReturnsDifferentVersion
 
-# The validator CLI sends no real proof, and the app accepts unsigned requests from an
-# editor server without proof keys. WopiProofTest covers proof checks.
-ProofKeys.CurrentInvalid.OldValidSignedWithOldKey
-ProofKeys.CurrentInvalid.OldInvalid
-ProofKeys.TimestampOlderThan20Min
+# Accepted: Save As never overwrites a file, so OverwriteRelativeTarget is answered with 501
+PutRelativeFile.RelativeNameConflictOverwriteTrue
+PutRelativeFile.RelativeNameConflictOverwriteTrueLocked
+
+# Accepted: RenameFile answers with the name and its extension, which Euro-Office needs to show
+# the right title
+PutRelativeAndRenameFile.RenameShouldSucceed
+PutRelativeAndRenameFile.FileNameAfterRenameIsCorrectlyEncoded
+PutRelativeAndRenameFile.RenamingALockedFileWithACorrectLockHeaderValueShouldSucceed
+PutRelativeAndRenameFile.RenameShouldNotChangeFileExtension
+
+# Accepted: deleting a file ends its editing sessions, so the next request has an unknown token
+# and gets 401, not 404
+PutRelativeAndRenameFile.RenamingADeletedFileShouldReturnA404
