@@ -75,7 +75,7 @@ final class SetupCommand extends Command {
 				not given keeps its current setting. Nothing is saved if any value is refused.
 
 				Exit codes:
-				  0  saved, and every check passed
+				  0  saved, and every check passed or only has information
 				  1  saved, but no editor server is set or a check warns
 				  2  nothing was saved (a value was refused, or a stored setting couldn't be
 				     read), saving failed part-way, or the settings were saved and a check or

@@ -15,6 +15,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SetupCommand;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
@@ -42,6 +43,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 	protected function tearDown(): void {
 		static::$editor->signDiscovery(true);
+		$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		$changedAllowlist = $this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist') !== '';
 		foreach (['public_wopi_url', 'callback_url', 'wopi_allowlist', 'disable_certificate_verification'] as $key) {
 			$this->appConfig->deleteKey(Application::APP_ID, $key);
@@ -89,6 +91,17 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertNotNull(Server::get(DiscoveryService::class)->get(), 'discovery from the editor just set');
 		$this->assertStringContainsString('✓ Nextcloud Office editor server: Discovery read from ' . static::$editor->url . ' at ', $this->tester->getDisplay());
 		$this->assertStringContainsString('✓ Nextcloud Office editor server proof keys: The editor server signs its requests', $this->tester->getDisplay());
+	}
+
+	/** Information, not a warning: the switch is a step of its own, after the setup. */
+	public function testSaysThatEditingIsStillOffAndHowToTurnItOn(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+
+		$this->assertSame(0, $this->runSetup(['--wopi-url' => static::$editor->url]), $this->tester->getDisplay());
+		$this->assertMatchesRegularExpression('/^ℹ Editing in Nextcloud Office: .* stays off until "occ office:switch --confirm" is run\.$/m', $this->tester->getDisplay());
+
+		$this->assertSame(0, $this->runSetup(['--output' => 'json']), $this->tester->getDisplay());
+		$this->assertSame('info', $this->severities()['editing']);
 	}
 
 	public function testAnEditorThatDoesNotAnswerIsSavedAndExitsTwo(): void {

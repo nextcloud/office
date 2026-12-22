@@ -15,6 +15,7 @@ namespace OCA\Office\Tests\Integration;
 
 use OC\Installer;
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Command\CheckCommand;
 use OCA\Office\Command\SwitchCommand;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
@@ -214,6 +215,15 @@ class SwitchCommandTest extends IntegrationTestCase {
 		$this->assertSame('yes', $appConfig->getValueString('richdocuments', 'enabled'));
 		$this->assertFalse($this->availability()->isActivated(), 'the switch had not been made before run 1');
 		$this->assertSame('', $appConfig->getValueString(Application::APP_ID, 'switch_pending', '', lazy: true));
+	}
+
+	public function testOfficeCheckWarnsWhileALegacyAppIsEnabledAgain(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
+		$this->enableStandIn('richdocuments');
+		$check = new CommandTester(Server::get(CheckCommand::class));
+
+		$this->assertSame(1, $check->execute([]), $check->getDisplay());
+		$this->assertMatchesRegularExpression('/^⚠ Editing in Nextcloud Office: .*"occ app:disable richdocuments"/m', $check->getDisplay());
 	}
 
 	public function testARecordWithNoLocksLeftIsNoNews(): void {

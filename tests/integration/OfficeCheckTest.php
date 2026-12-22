@@ -15,6 +15,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\CheckCommand;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
@@ -49,6 +50,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$appConfig->deleteKey(Application::APP_ID, 'last_save_failure');
 		$appConfig->deleteKey(Application::APP_ID, 'callback_url');
 		$appConfig->deleteKey(Application::APP_ID, 'wopi_allowlist');
+		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		if ($appConfig->getValueString(Application::APP_ID, 'wopi_url') !== static::$editor->url) {
 			$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
 		}
@@ -121,6 +123,18 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertSame(1, $this->check());
 
 		$this->assertStringContainsString('are not IP addresses or ranges and are ignored: editor.example.com.', $this->tester->getDisplay());
+	}
+
+	/** Information, not a warning: the switch is a step of its own, after the setup. */
+	public function testSaysThatEditingIsStillOffAndHowToTurnItOn(): void {
+		Server::get(IAppConfig::class)->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+
+		[$exit, $out] = self::occ('office:check');
+		$this->assertSame(0, $exit, $out);
+		$this->assertMatchesRegularExpression('/^ℹ Editing in Nextcloud Office: .* stays off until "occ office:switch --confirm" is run\.$/m', $out);
+
+		$this->assertSame(0, $this->check(['--output' => 'json']), $this->tester->getDisplay());
+		$this->assertSame('info', array_column($this->json()['checks'], 'severity', 'id')['editing']);
 	}
 
 	/** Not shown on the admin overview, but a script that set up office needs to see it. */
