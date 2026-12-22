@@ -177,15 +177,25 @@ final class OfficeCheckTest extends IntegrationTestCase {
 
 	public function testAFailureIsLoggedAndPrintedWithoutControlCharacters(): void {
 		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('refresh')->willThrowException(new \RuntimeException("a\x1bb"));
+		$discovery->method('refresh')->willThrowException(new \RuntimeException("<info>a\x1bb</info>"));
 		$logger = $this->createMock(LoggerInterface::class);
-		$logger->expects($this->once())->method('error')->with('occ office:check failed', $this->arrayHasKey('exception'));
+		$logger->expects($this->exactly(3))->method('error')->with('occ office:check failed', $this->arrayHasKey('exception'));
 		$checks = new OfficeSetupChecks(Server::get(IAppConfig::class), $discovery, Server::get(EditorCapabilitiesRefresher::class), [], $logger);
 		$this->tester = new CommandTester(new CheckCommand($checks, $logger));
 
 		$this->assertSame(2, $this->check(), $this->tester->getDisplay());
 
-		$this->assertSame("Checking the editor server failed: a b. The Nextcloud log has the details.\n", $this->tester->getDisplay());
+		$this->assertSame("Checking the editor server failed: <info>a b</info>. The Nextcloud log has the details.\n", $this->tester->getDisplay(), 'printed as text, not as console markup');
+
+		// JSON carries the message as it is.
+		$message = "Checking the editor server failed: <info>a\x1bb</info>. The Nextcloud log has the details.";
+		$this->assertSame(2, $this->check(['--output' => 'json']), $this->tester->getDisplay());
+		$this->assertSame(['error' => $message], $this->json());
+		$this->assertStringNotContainsString("\n ", $this->tester->getDisplay());
+
+		$this->assertSame(2, $this->check(['--output' => 'json_pretty']), $this->tester->getDisplay());
+		$this->assertSame(['error' => $message], $this->json());
+		$this->assertStringContainsString("\n    \"error\"", $this->tester->getDisplay());
 	}
 
 	public function testRefusesAnUnknownOutputFormat(): void {
