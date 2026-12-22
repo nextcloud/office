@@ -616,6 +616,17 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertNull($this->header($response, 'X-WOPI-ItemVersion'));
 	}
 
+	public function testAVersionThatCannotBeReadIsAnErrorOnceADay(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->writeCounts = $this->createMock(WriteCounts::class);
+		$this->writeCounts->method('of')->willThrowException(new \RuntimeException('no database'));
+		$this->logger->expects($this->once())->method('error');
+		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('version of file'));
+
+		$this->putFile([]);
+		$this->putFile([]);
+	}
+
 	/** Built without its constructor, which needs a running server for its translated message. */
 	private static function storageOffline(): StorageNotAvailableException {
 		return (new \ReflectionClass(StorageNotAvailableException::class))->newInstanceWithoutConstructor();

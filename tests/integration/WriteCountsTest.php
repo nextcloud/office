@@ -15,10 +15,12 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\BackgroundJob\ForgetRemovedFilesJob;
 use OCA\Office\Db\WriteCounts;
 use OCA\Office\Listener\FileWrittenListener;
+use OCA\Office\Service\LogThrottle;
 use OCP\BackgroundJob\IJobList;
 use OCP\DB\Exception;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\NodeWrittenEvent;
+use OCP\ICacheFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Server;
@@ -94,7 +96,7 @@ final class WriteCountsTest extends ScenarioTestCase {
 		$logger = $this->createMock(LoggerInterface::class);
 		$logger->expects($this->once())->method('error');
 		// Oracle, MySQL, PostgreSQL and SQLite all refuse a table that isn't there.
-		$broken = new FileWrittenListener(new WriteCounts($db, 'office_no_such_table'), $logger);
+		$broken = new FileWrittenListener(new WriteCounts($db, 'office_no_such_table'), $logger, $this->unthrottled());
 
 		$db->beginTransaction();
 		$this->counts()->of(2_000_000_002);
@@ -121,7 +123,7 @@ final class WriteCountsTest extends ScenarioTestCase {
 		} catch (Exception) {
 			// Swallowed, as another app might.
 		}
-		(new FileWrittenListener($this->counts(), $this->createMock(LoggerInterface::class)))->handle(new NodeWrittenEvent($file));
+		(new FileWrittenListener($this->counts(), $this->createMock(LoggerInterface::class), $this->unthrottled()))->handle(new NodeWrittenEvent($file));
 		$db->rollBack();
 
 		$this->assertFalse($db->inTransaction());
@@ -171,6 +173,10 @@ final class WriteCountsTest extends ScenarioTestCase {
 		$response = static::$http->put('/remote.php/dav/files/' . $this->u1 . $path, ['auth' => [$this->u1, self::PASSWORD], 'body' => bin2hex(random_bytes(4))]);
 		$this->assertStatus(204, $response, 'PUT ' . $path);
 		return $response;
+	}
+
+	private function unthrottled(): LogThrottle {
+		return new LogThrottle($this->createMock(ICacheFactory::class));
 	}
 
 	private function counts(): WriteCounts {
