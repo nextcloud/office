@@ -35,28 +35,42 @@ final class LegacyAppLockRelease {
 	}
 
 	/**
-	 * @return array{released: int, not_released: list<int>} file ids it couldn't release
+	 * Never throws: it runs once the switch is made. A lock that is gone by the end counts as
+	 * released, whoever released it.
+	 *
+	 * @return array{released: int, not_released: list<int>} files the app still holds a lock on
 	 */
 	public function release(string $appId): array {
-		if (!$this->lockManager->isLockProviderAvailable()) {
-			return ['released' => 0, 'not_released' => []];
+		$held = $this->held($appId) ?? [];
+		if ($held === [] || !$this->lockManager->isLockProviderAvailable()) {
+			// With files_lock disabled its locks stay stored, and count again once it is enabled.
+			return ['released' => 0, 'not_released' => $held];
 		}
 
-		$released = 0;
-		$notReleased = [];
-		foreach ($this->holds->appLockedFileIds($appId) as $fileId) {
+		$failed = [];
+		foreach ($held as $fileId) {
 			try {
 				$node = $this->rootFolder->getFirstNodeById($fileId);
 				if ($node === null) {
 					throw new \RuntimeException('The file is gone');
 				}
 				$this->lockManager->unlock(new LockContext($node, ILock::TYPE_APP, $appId));
-				$released++;
 			} catch (\Throwable $e) {
-				$notReleased[] = $fileId;
+				$failed[] = $fileId;
 				$this->logger->warning("Could not release $appId's Files lock on file {fileId}", ['fileId' => $fileId, 'exception' => $e]);
 			}
 		}
-		return ['released' => $released, 'not_released' => $notReleased];
+		$notReleased = $failed === [] ? [] : array_values(array_intersect($failed, $this->held($appId) ?? $failed));
+		return ['released' => count($held) - count($notReleased), 'not_released' => $notReleased];
+	}
+
+	/** @return list<int>|null null if they couldn't be read */
+	private function held(string $appId): ?array {
+		try {
+			return $this->holds->appLockedFileIds($appId);
+		} catch (\Throwable $e) {
+			$this->logger->error("Could not read which files $appId holds a Files lock on", ['exception' => $e]);
+			return null;
+		}
 	}
 }

@@ -31,6 +31,10 @@ final class LegacyAppLockReleaseTest extends TestCase {
 	/** @var list<int> files that no longer exist */
 	private array $gone = [];
 	private bool $providerAvailable = true;
+	/** @var list<int> files whose lock another run releases just before this one does */
+	private array $releasedElsewhere = [];
+	/** the lock table can't be read from this read on; null for never */
+	private ?int $unreadableFrom = null;
 	/** @var list<string> the apps whose locks were looked up */
 	private array $lookedUp = [];
 
@@ -38,6 +42,9 @@ final class LegacyAppLockReleaseTest extends TestCase {
 		$holds = $this->createStub(LegacyAppHolds::class);
 		$holds->method('appLockedFileIds')->willReturnCallback(function (string $owner): array {
 			$this->lookedUp[] = $owner;
+			if ($this->unreadableFrom !== null && count($this->lookedUp) >= $this->unreadableFrom) {
+				throw new \RuntimeException('database gone');
+			}
 			$ids = [];
 			foreach ($this->locks as $fileId => [$type, $lockOwner]) {
 				if ($type === ILock::TYPE_APP && $lockOwner === $owner) {
@@ -59,6 +66,9 @@ final class LegacyAppLockReleaseTest extends TestCase {
 		$lockManager->method('isLockProviderAvailable')->willReturnCallback(fn (): bool => $this->providerAvailable);
 		$lockManager->method('unlock')->willReturnCallback(function (LockContext $context): void {
 			$id = $context->getNode()->getId();
+			if (in_array($id, $this->releasedElsewhere, true)) {
+				unset($this->locks[$id]);
+			}
 			if (!isset($this->locks[$id])) {
 				throw new PreConditionNotMetException('No lock found');
 			}
@@ -98,11 +108,31 @@ final class LegacyAppLockReleaseTest extends TestCase {
 		$this->assertSame(['released' => 1, 'not_released' => [77]], $this->release('eurooffice'));
 	}
 
-	public function testWithoutALockProviderThereIsNothingToRelease(): void {
+	public function testWithoutALockProviderReportsTheStoredLocksAsNotReleased(): void {
 		$this->providerAvailable = false;
 		$this->locks = [10 => [ILock::TYPE_APP, 'richdocuments']];
 
+		$this->assertSame(['released' => 0, 'not_released' => [10]], $this->release('richdocuments'));
+	}
+
+	public function testALockAnotherRunReleasedMeanwhileCountsAsReleased(): void {
+		$this->locks = [10 => [ILock::TYPE_APP, 'richdocuments'], 11 => [ILock::TYPE_APP, 'richdocuments']];
+		$this->releasedElsewhere = [10];
+
+		$this->assertSame(['released' => 2, 'not_released' => []], $this->release('richdocuments'));
+	}
+
+	public function testLocksThatCanNotBeListedDoNotFailTheSwitch(): void {
+		$this->locks = [10 => [ILock::TYPE_APP, 'richdocuments']];
+		$this->unreadableFrom = 1;
+
 		$this->assertSame(['released' => 0, 'not_released' => []], $this->release('richdocuments'));
-		$this->assertSame([], $this->lookedUp);
+	}
+
+	public function testAFailedUnlockStaysReportedWhenTheLocksCanNotBeReadAgain(): void {
+		$this->gone = [77];
+		$this->unreadableFrom = 2;
+
+		$this->assertSame(['released' => 0, 'not_released' => [77]], $this->release('richdocuments'));
 	}
 }
