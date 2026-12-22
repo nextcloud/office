@@ -206,7 +206,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->sleeps[] = $microseconds;
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->tokenIssuer, $urlGenerator, $discovery);
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->filenameValidator, $this->tokenIssuer, $urlGenerator, $discovery);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).

@@ -10,11 +10,13 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
+use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Wopi\BrowserFacingUrl;
 use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
@@ -30,6 +32,7 @@ final class RelativeFileCreator {
 	public function __construct(
 		private IRootFolder $rootFolder,
 		private FolderLock $folderLock,
+		private IFilenameValidator $filenameValidator,
 		private WopiTokenIssuer $tokenIssuer,
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
@@ -69,6 +72,7 @@ final class RelativeFileCreator {
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
 	 * @throws WopiRequestRefused if another request holds the folder for too long
+	 * @throws FreeNameNotAllowedException if the name is taken and the next free one isn't allowed
 	 * @throws LockedException if the new file is locked
 	 * @throws NotPermittedException
 	 */
@@ -78,7 +82,7 @@ final class RelativeFileCreator {
 			if ($taken !== null) {
 				throw new RelativeTargetExistsException($taken->getId());
 			}
-			return $folder->newFile($exactName ? $name : FreeName::in($folder, $name), $content);
+			return $folder->newFile($exactName ? $name : FreeName::in($this->filenameValidator, $folder, $name), $content);
 		});
 	}
 

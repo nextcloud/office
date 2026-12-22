@@ -322,6 +322,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		return new RelativeFileCreator(
 			$this->createMock(IRootFolder::class),
 			$this->folderLock(),
+			$this->createMock(IFilenameValidator::class),
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),

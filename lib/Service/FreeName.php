@@ -9,8 +9,10 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
+use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Wopi\WopiFileName;
 use OCP\Files\Folder;
+use OCP\Files\IFilenameValidator;
 
 /**
  * The name a file gets in a folder where the wanted one may be taken.
@@ -19,13 +21,29 @@ final class FreeName {
 	/**
 	 * $name if it is free, else the next free "name (2).ext". Where that is longer than a name can be, the
 	 * wanted name is shortened and looked up again, as the shorter one can be taken too.
+	 *
+	 * @param string $name one Nextcloud allows
+	 * @throws FreeNameNotAllowedException
 	 */
-	public static function in(Folder $folder, string $name): string {
-		$free = $folder->getNonExistingName($name);
+	public static function in(IFilenameValidator $validator, Folder $folder, string $name): string {
+		$wanted = $name;
+		$free = self::next($folder, $name);
 		while (($excess = strlen($free) - WopiFileName::MAX_BYTES) > 0) {
 			$name = WopiFileName::shortened($name, strlen($name) - $excess);
-			$free = $folder->getNonExistingName($name);
+			$free = self::next($folder, $name);
+		}
+		if ($free !== $wanted && !WopiFileName::isAllowed($validator, $free)) {
+			throw new FreeNameNotAllowedException();
 		}
 		return $free;
+	}
+
+	/** Core counts up the last number in brackets, and one too long for an integer never gets anywhere. */
+	private static function next(Folder $folder, string $name): string {
+		if (preg_match('/\(\d{16,}\)(?!.*\(\d+\))/', $name) === 1 && $folder->nodeExists($name)) {
+			['filename' => $base] = $parts = pathinfo($name);
+			$name = $base . ' (2)' . (isset($parts['extension']) ? '.' . $parts['extension'] : '');
+		}
+		return $folder->getNonExistingName($name);
 	}
 }

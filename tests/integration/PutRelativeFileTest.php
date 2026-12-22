@@ -170,6 +170,25 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertSame('Minutes 10_30.odt', self::json($response)['Name']);
 	}
 
+	/** The " (2)" of the next free name can break a rule the wanted name keeps. */
+	public function testAFreeNameTheAdminForbidsIsRefused(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
+		$this->upload($this->u1, 'template.odt', '/taken-by-another.odt');
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$config = Server::get(IConfig::class);
+		$before = $config->getSystemValue('forbidden_filename_characters', null);
+		$config->setSystemValue('forbidden_filename_characters', ['(']);
+		try {
+			self::waitForWebServerConfig();
+			$response = $editor->putRelative('a copy', 'taken-by-another.odt');
+		} finally {
+			$before === null ? $config->deleteSystemValue('forbidden_filename_characters') : $config->setSystemValue('forbidden_filename_characters', $before);
+			self::waitForWebServerConfig();
+		}
+
+		$this->assertStatus(400, $response, 'Save As');
+	}
+
 	/** Taking out a control character must not turn a target into a path or nothing, nor a repair change its type. */
 	public function testATargetWithoutANameOrItsTypeOnceRepairedIsRefused(): void {
 		$file = $this->upload($this->u1, 'template.odt', '/original.odt');

@@ -12,6 +12,7 @@ namespace OCA\Office\Controller;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\SpooledBody;
@@ -546,6 +547,8 @@ class WopiController extends Controller {
 			$response = new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
 			$response->addHeader('X-WOPI-Lock', $this->currentLockId($e->fileId));
 			return $response;
+		} catch (FreeNameNotAllowedException) {
+			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		} catch (NotPermittedException) {
 			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
 		} catch (LockedException|StorageNotAvailableException $e) {
@@ -627,9 +630,7 @@ class WopiController extends Controller {
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
 		// A name that isn't valid UTF-7 decodes to null, refused here as an empty one.
 		if ($newBaseName === '' || !WopiFileName::isAllowed($this->filenameValidator, $newName)) {
-			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
-			$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
-			return $response;
+			return $this->nameRefused();
 		}
 
 		// Lock check: an active lock must be matched by the client's X-WOPI-Lock.
@@ -650,7 +651,7 @@ class WopiController extends Controller {
 		try {
 			// move() writes over a file that has the name, so picking a free one and moving hold the folder.
 			$file = $this->folderLock->whileHeld($folder, function () use ($file, $folder, $newName): Node {
-				$newPath = $folder->getPath() . '/' . FreeName::in($folder, $newName);
+				$newPath = $folder->getPath() . '/' . FreeName::in($this->filenameValidator, $folder, $newName);
 				try {
 					$this->lockManager->runInScope(
 						new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
@@ -663,6 +664,8 @@ class WopiController extends Controller {
 				}
 				return $file;
 			});
+		} catch (FreeNameNotAllowedException) {
+			return $this->nameRefused();
 		} catch (OwnerLockedException) {
 			return $this->lockConflict('', 'File is locked by another user');
 		} catch (WopiRequestRefused $e) {
@@ -674,6 +677,11 @@ class WopiController extends Controller {
 		}
 
 		return new JSONResponse(['Name' => $file->getName()]);
+	}
+	private function nameRefused(): JSONResponse {
+		$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
+		$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
+		return $response;
 	}
 
 	/**

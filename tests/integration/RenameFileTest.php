@@ -14,9 +14,11 @@ use GuzzleHttp\Handler\CurlMultiHandler;
 use GuzzleHttp\HandlerStack;
 use OC\Lock\DBLockingProvider;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Lock\ILockingProvider;
 use OCP\Server;
+use Psr\Http\Message\ResponseInterface;
 
 /**
  * RENAME_FILE to a name that is taken, on a real server: the file gets a free name and the other file stays.
@@ -87,6 +89,31 @@ final class RenameFileTest extends ScenarioTestCase {
 		$this->assertSame('the other file', $this->davContent($this->u1, '/rename-shared/Taken.odt'));
 	}
 
+	public function testTheNextFreeNameFollowsTheAdminsRulesToo(): void {
+		$file = $this->documents('rename-brackets');
+		$editor = $this->editing($this->u1, $file);
+
+		$response = $this->withForbiddenCharacters(['('], static fn (): ResponseInterface => $editor->rename('Taken'));
+
+		$this->assertStatus(400, $response, 'RENAME_FILE');
+		$this->assertNotSame('', $response->getHeaderLine('X-WOPI-InvalidFileNameError'));
+		$this->assertSame($file, $this->davFileId($this->u1, '/rename-brackets/doc.odt'));
+	}
+
+	/** Core counts such a number up as a float, which never gets anywhere. */
+	public function testANumberTooLongToCountUpGetsOneOfItsOwn(): void {
+		$file = $this->documents('rename-number');
+		foreach (['x (99999999999999999999)', 'x (1.0E+20)'] as $name) {
+			$this->userFolder($this->u1)->newFile("/rename-number/$name.odt", 'the other file');
+		}
+		$editor = $this->editing($this->u1, $file)->through(new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'timeout' => 20, 'handler' => $this->signing(new CurlMultiHandler())]));
+
+		$response = $editor->rename('x (99999999999999999999)');
+
+		$this->assertStatus(200, $response, 'RENAME_FILE');
+		$this->assertSame('x (99999999999999999999) (2).odt', json_decode((string)$response->getBody(), true)['Name']);
+	}
+
 	/**
 	 * Moving a file writes over one that has the name. So a rename waits while another office request
 	 * puts a file into the folder, and picks its name after that.
@@ -97,12 +124,10 @@ final class RenameFileTest extends ScenarioTestCase {
 		$key = 'office/put-relative/' . $this->userFolder($this->u1)->get('/rename-race')->getId();
 		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
 		$sending = new CurlMultiHandler();
-		$stack = HandlerStack::create($sending);
-		$stack->push(static::$editor->signingMiddleware());
 
 		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
-			$response = $editor->through(new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $stack]))->renameAsync('Arriving');
+			$response = $editor->through(new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]))->renameAsync('Arriving');
 			for ($until = microtime(true) + 3; microtime(true) < $until;) {
 				$sending->tick();
 			}
@@ -116,5 +141,28 @@ final class RenameFileTest extends ScenarioTestCase {
 		$this->assertStatus(200, $renamed, 'RENAME_FILE');
 		$this->assertSame('Arriving (2).odt', json_decode((string)$renamed->getBody(), true)['Name']);
 		$this->assertSame('put there meanwhile', $this->davContent($this->u1, '/rename-race/Arriving.odt'));
+	}
+
+	private function signing(CurlMultiHandler $handler): HandlerStack {
+		$stack = HandlerStack::create($handler);
+		$stack->push(static::$editor->signingMiddleware());
+		return $stack;
+	}
+
+	/**
+	 * @param list<string> $characters
+	 * @param \Closure(): ResponseInterface $request
+	 */
+	private function withForbiddenCharacters(array $characters, \Closure $request): ResponseInterface {
+		$config = Server::get(IConfig::class);
+		$before = $config->getSystemValue('forbidden_filename_characters', null);
+		$config->setSystemValue('forbidden_filename_characters', $characters);
+		try {
+			self::waitForWebServerConfig();
+			return $request();
+		} finally {
+			$before === null ? $config->deleteSystemValue('forbidden_filename_characters') : $config->setSystemValue('forbidden_filename_characters', $before);
+			self::waitForWebServerConfig();
+		}
 	}
 }
