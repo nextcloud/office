@@ -11,11 +11,21 @@ namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Client;
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Db\WindowClaims;
+use OCA\Office\Service\DiscoveryFetchLog;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorServerClient;
 use OCA\Office\Service\EditorSettingsWriter;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Http\Client\IClient;
+use OCP\Http\Client\IClientService;
+use OCP\Http\Client\IResponse;
 use OCP\IAppConfig;
+use OCP\ICacheFactory;
+use OCP\IDBConnection;
 use OCP\Server;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * WOPI requests are answered only while discovery is stored for the configured editor server:
@@ -134,6 +144,45 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 
 		$this->assertSame(200, $this->checkFileInfo(static::$editor)->getStatusCode());
 		$this->assertSame(200, $this->putFile(static::$editor)->getStatusCode());
+	}
+
+	/** The save is another process's: it goes past this one's config cache, straight to the database. */
+	public function testDiscardsDiscoveryFromAnAddressSavedOverWhileItWasRead(): void {
+		$appConfig = Server::get(IAppConfig::class);
+		$before = $appConfig->getValueString(Application::APP_ID, 'proof_keys');
+
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnCallback(function (): IResponse {
+			$query = Server::get(IDBConnection::class)->getQueryBuilder();
+			$query->update('appconfig')
+				->set('configvalue', $query->createNamedParameter(self::NOT_ANSWERING))
+				->where($query->expr()->eq('appid', $query->createNamedParameter(Application::APP_ID)))
+				->andWhere($query->expr()->eq('configkey', $query->createNamedParameter('wopi_url')))
+				->executeStatement();
+
+			$body = fopen('php://memory', 'r+');
+			fwrite($body, '<wopi-discovery><net-zone/><proof-key modulus="Q3Vy" exponent="AQAB"/></wopi-discovery>');
+			rewind($body);
+			$response = $this->createMock(IResponse::class);
+			$response->method('getBody')->willReturn($body);
+			return $response;
+		});
+		$clients = $this->createMock(IClientService::class);
+		$clients->method('newClient')->willReturn($client);
+		$discovery = new DiscoveryService(
+			new EditorServerClient($clients, $appConfig, Server::get(LoggerInterface::class)),
+			Server::get(ICacheFactory::class),
+			$appConfig,
+			Server::get(LoggerInterface::class),
+			Server::get(ITimeFactory::class),
+			Server::get(WindowClaims::class),
+			Server::get(DiscoveryFetchLog::class),
+		);
+
+		$this->assertFalse($discovery->refresh(force: true));
+
+		$this->assertSame($before, $appConfig->getValueString(Application::APP_ID, 'proof_keys'));
+		$this->assertFalse($discovery->isAvailable());
 	}
 
 	public function testAnUnknownTokenIsStill401(): void {

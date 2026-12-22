@@ -83,8 +83,7 @@ class DiscoveryService {
 	public function get(): ?string {
 		$stored = $this->appConfig->getValueString(Application::APP_ID, self::DISCOVERY_CONFIG, '', lazy: true);
 		[$url, $xml] = array_pad(explode("\n", $stored, 2), 2, '');
-		$sameEditor = EditorSettingsWriter::normalise($url) === EditorSettingsWriter::normalise($this->getEditorUrl());
-		return $sameEditor && $xml !== '' ? $xml : null;
+		return $this->isCurrentEditorUrl($url) && $xml !== '' ? $xml : null;
 	}
 
 	/**
@@ -128,6 +127,13 @@ class DiscoveryService {
 		}
 
 		$localCache->remove(self::FAILURE_CACHE_KEY);
+		// Another process may have saved a new address while this was read: then this is the
+		// previous editor's answer. The config cache would not show that save.
+		$this->appConfig->clearCache();
+		if (!$this->isCurrentEditorUrl($url)) {
+			$this->logger->info('Discarded the WOPI discovery of an editor server address that is no longer configured');
+			return false;
+		}
 		// Losing the proof keys would switch off the checks of who calls the WOPI endpoints.
 		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
 			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Nextcloud Office admin settings, or run occ office:setup --accept-unsigned-discovery, to accept it.');
@@ -534,6 +540,10 @@ class DiscoveryService {
 		$origin = ($parts['scheme'] ?? 'http') . '://' . $parts['host']
 			. (isset($parts['port']) ? ':' . $parts['port'] : '');
 		return $callbackUrl . substr($url, strlen($origin));
+	}
+
+	private function isCurrentEditorUrl(string $url): bool {
+		return EditorSettingsWriter::normalise($url) === EditorSettingsWriter::normalise($this->getEditorUrl());
 	}
 
 	private function getEditorUrl(): string {

@@ -59,6 +59,10 @@ final class DiscoveryServiceTest extends TestCase {
 	private int $fetches = 0;
 	/** @var list<string> The app config keys read, in order. */
 	private array $readKeys = [];
+	/** @var array<string, string> What another process wrote, unseen until the cache is dropped. */
+	private array $writtenElsewhere = [];
+	/** @var list<string> The app config keys written or deleted, in order. */
+	private array $writtenKeys = [];
 
 	protected function setUp(): void {
 		$this->clientService = $this->createMock(IClientService::class);
@@ -79,7 +83,11 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->appConfig->method('setValueString')->willReturnCallback($write);
 		$this->appConfig->method('setValueInt')->willReturnCallback($write);
 		$this->appConfig->method('setValueArray')->willReturnCallback($write);
+		$this->appConfig->method('clearCache')->willReturnCallback(function (): void {
+			$this->config = array_replace($this->config, $this->writtenElsewhere);
+		});
 		$this->appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
+			$this->writtenKeys[] = $key;
 			unset($this->config[$key], $this->lazyKeys[$key]);
 		});
 		$this->logger = $this->createMock(LoggerInterface::class);
@@ -127,6 +135,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	private function write(string $key, mixed $value, bool $lazy): bool {
 		$changed = ($this->config[$key] ?? null) !== $value;
+		$this->writtenKeys[] = $key;
 		$this->config[$key] = $value;
 		$this->lazyKeys[$key] = $lazy;
 		return $changed;
@@ -1412,6 +1421,29 @@ final class DiscoveryServiceTest extends TestCase {
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
 		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)));
+	}
+
+	/** A save in another process while the old address was being read. */
+	private function saveElsewhereDuringTheFetch(string $url): void {
+		$this->fetchesReturn([self::SIGNING], function () use ($url): void {
+			$this->writtenElsewhere = ['wopi_url' => $url];
+		});
+	}
+
+	public function testRefreshDiscardsAnAnswerWhenTheAddressChangedWhileFetching(): void {
+		$this->saveElsewhereDuringTheFetch('http://new-eo');
+
+		$this->assertFalse($this->request()->refresh(force: true));
+
+		$this->assertSame([], array_values(array_intersect($this->writtenKeys, ['discovery', 'supported_mimes', 'proof_keys', 'proof_keys_checked_at'])));
+	}
+
+	public function testRefreshKeepsAnAnswerWhenOnlyTheSpellingOfTheAddressChanged(): void {
+		$this->saveElsewhereDuringTheFetch(' http://eo/ ');
+
+		$this->assertTrue($this->request()->refresh(force: true));
+
+		$this->assertSame(self::SIGNING, $this->request()->get());
 	}
 
 	/** The background job's fetch, then a WOPI request reading the keys from it. */
