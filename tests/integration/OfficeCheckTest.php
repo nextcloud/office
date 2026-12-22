@@ -19,6 +19,7 @@ use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use OCP\Server;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
@@ -115,6 +116,18 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertSame(1, $this->check());
 
 		$this->assertStringContainsString('⚠ Nextcloud Office editor server calls to Nextcloud: The host of the callback URL http://office-callback-host.invalid is not one of Nextcloud\'s trusted domains', $this->tester->getDisplay());
+	}
+
+	public function testWarnsWithoutACallbackUrlWhenNextcloudHasSeveralNames(): void {
+		$config = Server::get(IConfig::class);
+		$domains = $config->getSystemValue('trusted_domains', []);
+		$config->setSystemValue('trusted_domains', ['localhost', 'office-one.invalid', 'office-two.invalid']);
+		try {
+			$this->assertSame(1, $this->check(), $this->tester->getDisplay());
+			$this->assertStringContainsString('⚠ Nextcloud Office editor server calls to Nextcloud: Nextcloud has more than one trusted domain, but no callback URL is set.', $this->tester->getDisplay());
+		} finally {
+			$config->setSystemValue('trusted_domains', $domains);
+		}
 	}
 
 	public function testWarnsAboutAllowlistEntriesNextcloudCannotParse(): void {

@@ -12,6 +12,7 @@ namespace OCA\Office\SetupCheck;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Service\WopiAllowlist;
 use OCP\IAppConfig;
+use OCP\IConfig;
 use OCP\IL10N;
 use OCP\Security\ITrustedDomainHelper;
 use OCP\SetupCheck\ISetupCheck;
@@ -25,6 +26,7 @@ use OCP\SetupCheck\SetupResult;
 final class EditorCallbackSetupCheck implements ISetupCheck {
 	public function __construct(
 		private IAppConfig $appConfig,
+		private IConfig $config,
 		private ITrustedDomainHelper $trustedDomainHelper,
 		private WopiAllowlist $allowlist,
 		private IL10N $l10n,
@@ -56,6 +58,9 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		}
 
 		$warnings = [];
+		if ($callbackUrl === '' && $this->canBeOpenedUnderSeveralNames()) {
+			$warnings[] = $this->l10n->t('Nextcloud has more than one trusted domain, but no callback URL is set. People who open the same document under different domains can\'t edit it together. Set the callback URL in the Nextcloud Office admin settings, or with "occ office:setup --callback-url=<URL>".');
+		}
 		// Nextcloud answers a request for any other host with an error page before office sees it.
 		if ($callbackUrl !== '' && !$this->trustedDomainHelper->isTrustedUrl($callbackUrl)) {
 			$warnings[] = $this->l10n->t('The host of the callback URL %s is not one of Nextcloud\'s trusted domains, so Nextcloud refuses the editor server\'s calls, unless a proxy in front of Nextcloud changes the host. Add it to "trusted_domains" in config.php.', [UrlForDisplay::of($callbackUrl)]);
@@ -85,6 +90,33 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		return SetupResult::success($this->l10n->t('Nothing in Nextcloud\'s configuration blocks the editor server\'s calls. Whether the editor server reaches %s, and whether its address is in the WOPI allowlist, is not tested from here. Requests the WOPI allowlist turns away are only in the Nextcloud log.', [
 			$callbackUrl !== '' ? UrlForDisplay::of($callbackUrl) : $this->l10n->t('the address users open Nextcloud at'),
 		]));
+	}
+
+	/**
+	 * Whether users can reach Nextcloud under more than one host name. Without a callback URL
+	 * the WOPI address carries the name the user came through, and editors tell documents apart
+	 * by that address. http and https on one name are not told apart here.
+	 */
+	private function canBeOpenedUnderSeveralNames(): bool {
+		// Every link then carries this name, unless it only applies to requests from some proxies.
+		if ($this->config->getSystemValueString('overwritehost') !== '' && $this->config->getSystemValueString('overwritecondaddr') === '') {
+			return false;
+		}
+
+		$domains = [];
+		/** @var mixed $domain */
+		foreach ((array)$this->config->getSystemValue('trusted_domains', []) as $domain) {
+			if (!is_string($domain)) {
+				continue;
+			}
+			$domain = strtolower($domain);
+			// Loopback names only reach Nextcloud from the server itself.
+			if (preg_match('/^(localhost|127\.0\.0\.1|::1|\[::1\])(:\d+)?$/', $domain) !== 1) {
+				$domains[$domain] = true;
+			}
+		}
+
+		return count($domains) > 1 || str_contains(implode(' ', array_keys($domains)), '*');
 	}
 
 	private static function isPlainHttpUrl(string $url): bool {
