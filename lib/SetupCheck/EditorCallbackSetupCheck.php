@@ -69,9 +69,9 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		if ($allowlistSet && $entries === []) {
 			return SetupResult::error($this->l10n->t('The WOPI allowlist has no IP address or range, so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.'));
 		}
-		// Not quoted with an "@" in the list, which is no address: where the parts of a value pasted
-		// there by mistake end can't be told.
-		$quoted = str_contains($allowlist, '@') ? '…' : implode(', ', $invalid);
+		// Not quoted with an "@" or "://" in the list, which no address holds: where the parts of a
+		// value pasted there by mistake end can't be told.
+		$quoted = str_contains($allowlist, '@') || str_contains($allowlist, '://') ? '…' : implode(', ', $invalid);
 		if ($entries !== [] && count($invalid) === count($entries)) {
 			return SetupResult::error($this->l10n->t('No entry of the WOPI allowlist is an IP address or range (%s), so Nextcloud refuses every request from the editor server and no document can be opened or saved. Correct it, or empty it to allow any address.', [$quoted]));
 		}

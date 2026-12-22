@@ -161,20 +161,22 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 	}
 
 	/**
-	 * With an "@" anywhere in the list, no entry is quoted: the list is split on commas and spaces,
-	 * so the parts of one mistyped value can land in entries without it.
+	 * With an "@" or "://" anywhere in the list, no entry is quoted: the list is split on commas and
+	 * spaces, so the parts of one mistyped value can land in entries without it.
 	 *
 	 * @return array<string, array{string}>
 	 */
-	public static function allowlistsWithAnAt(): array {
+	public static function allowlistsThatAreNotQuoted(): array {
 		return [
 			'no usable entry' => ['admin:s3 cret@editor'],
 			'some usable entries' => ['10.0.0.1, admin:s3,cret@editor'],
+			'a URL with a secret in its query' => ['http://editor/?admin=s3cret, 10.0.0.1'],
+			'the only entry a URL' => ['http://editor/?admin=s3cret'],
 		];
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider('allowlistsWithAnAt')]
-	public function testDoesNotQuoteAnAllowlistThatHoldsAnAt(string $allowlist): void {
+	#[\PHPUnit\Framework\Attributes\DataProvider('allowlistsThatAreNotQuoted')]
+	public function testDoesNotQuoteAnAllowlistThatMayHoldASecret(string $allowlist): void {
 		$this->appConfigValues['wopi_allowlist'] = $allowlist;
 
 		$description = (string)$this->check->run()->getDescription();
