@@ -21,6 +21,7 @@ use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\EncryptionMode;
+use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
@@ -204,7 +205,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->sleeps[] = $microseconds;
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, $this->lockingProvider, $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator, $this->sleeper);
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
