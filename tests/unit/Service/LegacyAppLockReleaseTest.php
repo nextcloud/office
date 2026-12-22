@@ -28,8 +28,8 @@ use Psr\Log\NullLogger;
 final class LegacyAppLockReleaseTest extends TestCase {
 	/** @var array<int, array{int, string}> file id => [lock type, owner] */
 	private array $locks = [];
-	/** @var list<int> files that no longer exist */
-	private array $gone = [];
+	/** @var list<int> files on no mounted storage */
+	private array $unreachable = [];
 	private bool $providerAvailable = true;
 	/** @var list<int> files whose lock another run releases just before this one does */
 	private array $releasedElsewhere = [];
@@ -51,11 +51,11 @@ final class LegacyAppLockReleaseTest extends TestCase {
 					$ids[] = $fileId;
 				}
 			}
-			return [...$ids, ...$this->gone];
+			return [...$ids, ...$this->unreachable];
 		});
 		$rootFolder = $this->createStub(IRootFolder::class);
 		$rootFolder->method('getFirstNodeById')->willReturnCallback(function (int $id): ?File {
-			if (in_array($id, $this->gone, true)) {
+			if (in_array($id, $this->unreachable, true)) {
 				return null;
 			}
 			$file = $this->createStub(File::class);
@@ -103,7 +103,7 @@ final class LegacyAppLockReleaseTest extends TestCase {
 
 	public function testReportsALockItCouldNotRelease(): void {
 		$this->locks = [10 => [ILock::TYPE_APP, 'eurooffice']];
-		$this->gone = [77];
+		$this->unreachable = [77];
 
 		$this->assertSame(['released' => 1, 'not_released' => [77]], $this->release('eurooffice'));
 	}
@@ -130,7 +130,7 @@ final class LegacyAppLockReleaseTest extends TestCase {
 	}
 
 	public function testAFailedUnlockStaysReportedWhenTheLocksCanNotBeReadAgain(): void {
-		$this->gone = [77];
+		$this->unreachable = [77];
 		$this->unreadableFrom = 2;
 
 		$this->assertSame(['released' => 0, 'not_released' => [77]], $this->release('richdocuments'));

@@ -22,6 +22,7 @@ use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\IAppConfig;
+use OCP\IDBConnection;
 use OCP\Server;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -122,6 +123,25 @@ class LegacyAppFilesLockTest extends ScenarioTestCase {
 		}
 		$this->assertStringContainsString('Released the Files locks of Stub richdocuments (richdocuments) on 1 files.', $occ->getDisplay());
 		$this->assertSame([], Server::get(LegacyAppHolds::class)->appLockedFileIds('richdocuments'));
+	}
+
+	public function testTheLockOfAFileThatIsGoneIsNotReported(): void {
+		$this->enableStandIn('richdocuments');
+		$this->lockAsApp('richdocuments');
+		// files_lock keeps the lock of a deleted file.
+		$fileId = $this->file->getId();
+		$this->file->getStorage()->getCache()->remove($this->file->getInternalPath());
+		Server::get(IAppConfig::class)->deleteKey('office', EditingAvailability::ACTIVATED);
+
+		try {
+			$occ = new CommandTester(Server::get(SwitchCommand::class));
+			$this->assertSame(0, $occ->execute(['--confirm' => true], ['capture_stderr_separately' => true]));
+			$this->assertSame('', $occ->getErrorOutput());
+		} finally {
+			$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+			$left = $qb->delete('files_lock')->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId)))->executeStatement();
+		}
+		$this->assertSame(1, $left, 'files_lock still had the lock');
 	}
 
 	public function testTheSwitchLeavesAUsersLockAlone(): void {

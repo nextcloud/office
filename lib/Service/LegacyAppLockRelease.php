@@ -53,7 +53,7 @@ final class LegacyAppLockRelease {
 			try {
 				$node = $this->rootFolder->getFirstNodeById($fileId);
 				if ($node === null) {
-					throw new \RuntimeException('The file is gone');
+					throw new \RuntimeException('The file is on no mounted storage');
 				}
 				$this->lockManager->unlock(new LockContext($node, ILock::TYPE_APP, $appId));
 			} catch (\Throwable $e) {

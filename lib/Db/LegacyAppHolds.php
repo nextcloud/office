@@ -11,6 +11,7 @@ namespace OCA\Office\Db;
 
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\Lock\ILock;
 use OCP\IDBConnection;
 
@@ -30,12 +31,14 @@ class LegacyAppHolds {
 	public function __construct(
 		private IDBConnection $db,
 		private ITimeFactory $timeFactory,
+		private IFileAccess $fileAccess,
 	) {
 	}
 
 	/**
 	 * The files an app holds a files_lock app lock on. files_lock keeps the owner of an app lock,
-	 * the app id, in its user_id column.
+	 * the app id, in its user_id column. It also keeps the lock of a file that was deleted since:
+	 * that one blocks nobody and can't be released without the file, so it isn't listed.
 	 *
 	 * @return list<int>
 	 */
@@ -51,7 +54,12 @@ class LegacyAppHolds {
 		$result = $qb->executeQuery();
 		$ids = array_map(intval(...), $result->fetchFirstColumn());
 		$result->closeCursor();
-		return $ids;
+
+		$existing = [];
+		foreach (array_chunk($ids, IQueryBuilder::MAX_IN_PARAMETERS) as $chunk) {
+			$existing += $this->fileAccess->getByFileIds($chunk);
+		}
+		return array_values(array_filter($ids, static fn (int $id): bool => isset($existing[$id])));
 	}
 
 	/**
