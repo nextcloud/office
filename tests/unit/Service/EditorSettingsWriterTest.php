@@ -151,6 +151,9 @@ final class EditorSettingsWriterTest extends TestCase {
 			'an editor URL with a C1 control character' => ["https://new-eo.example.com/\u{009B}31m", '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
 			'an editor URL with a space in it' => ['https://new-eo.example.com/office suite', '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
 			'a callback URL ending in a pasted non-breaking space' => ['https://new-eo.example.com', "https://nc.example.com\u{00A0}", '10.0.0.2', 'callback_url must not contain spaces or control characters'],
+			// A badly filled script variable, not a wish to clear the setting.
+			'an editor URL of a space only' => [' ', '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
+			'a callback URL of a line break only' => ['https://new-eo.example.com', "\n", '10.0.0.2', 'callback_url must not contain spaces or control characters'],
 			'an allowlist entry with a control character' => ['https://new-eo.example.com', '', "10.0.0.2\n10.0.0.3\x1b", 'entries that are not IP addresses or ranges'],
 		];
 	}

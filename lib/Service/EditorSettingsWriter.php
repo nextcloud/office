@@ -38,11 +38,14 @@ final class EditorSettingsWriter {
 	 * @throws EditorDiscoveryFailedException after the settings were saved
 	 */
 	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
+		$given = ['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl];
 		// White space around a URL, as pasting leaves it, is no part of it.
 		$wopiUrl = trim($wopiUrl);
 		$publicWopiUrl = trim($publicWopiUrl);
 		$callbackUrl = trim($callbackUrl);
-		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
+		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $url) {
+			// Nothing but white space is checked as given: only '' clears a setting.
+			$value = $url === '' ? $given[$field] : $url;
 			if ($value !== '') {
 				// MySQL and PostgreSQL refuse to store it, after the settings before it were saved.
 				if (!mb_check_encoding($value, 'UTF-8')) {
