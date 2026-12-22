@@ -281,9 +281,8 @@ class WopiController extends Controller {
 			}
 
 			try {
-				// Before the checks: they must see the file as it is after the wait.
-				$waited = $this->readerWait->untilWritable($file);
-				$saved = $this->checkAndWrite($fileId, $file, $spooled, $waited ? $mtimeOnArrival : null);
+				// The wait comes before the checks: they must see the file as it is afterwards.
+				$saved = $this->readerWait->whenWritable($file, fn (bool $waited): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $waited ? $mtimeOnArrival : null));
 				if ($saved instanceof JSONResponse) {
 					return $saved;
 				}
@@ -382,6 +381,8 @@ class WopiController extends Controller {
 			}
 
 			$body = $spooled->stream;
+			// The second try of a save writes the whole body too.
+			rewind($body);
 			$this->writeWithLock($file, function () use ($file, $body): void {
 				$this->encryptionKeyLoader->beforeOverwrite($file);
 				$file->putContent($body);

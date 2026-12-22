@@ -149,6 +149,8 @@ final class WopiControllerLockTest extends TestCase {
 	private bool $storageOffline = false;
 	/** The lock the file holds, and its modification time: a test changes them while a body arrives. */
 	private ?string $heldLock = 'eo-lock';
+	/** How many writes find the file locked although it was free just before. */
+	private int $lockedOutWrites = 0;
 	/** @var array{taken: int, released: int} how often a save took the file's own lock, and gave it back */
 	private array $lockBalance = ['taken' => 0, 'released' => 0];
 	private int $mtime = self::MTIME;
@@ -479,6 +481,10 @@ final class WopiControllerLockTest extends TestCase {
 		})
 			->method('putContent')
 			->willReturnCallback(function (mixed $data): void {
+				if ($this->lockedOutWrites-- > 0) {
+					fread($data, 3);
+					throw new LockedException('files/report.docx');
+				}
 				$this->writes++;
 				$this->written = is_resource($data) ? (string)stream_get_contents($data) : (string)$data;
 				$this->mtime = self::SAVED_MTIME;
@@ -790,6 +796,23 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([250_000, 250_000, 250_000], $this->sleeps);
 		$this->assertSame(1, $this->lockBalance['taken']);
 		$this->assertSame($this->lockBalance['taken'], $this->lockBalance['released'], 'the write takes the lock itself');
+	}
+
+	public function testASaveLockedOutAtTheWriteIsCheckedAndWrittenOnceMore(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->lockedOutWrites = 1;
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+		$this->assertSame('new content', $this->written);
+		$this->assertSame(1, $this->writes);
+	}
+
+	public function testASaveLockedOutTwiceIsRefused(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->lockedOutWrites = 2;
+
+		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
+		$this->assertSame(0, $this->writes);
 	}
 
 	public function testASaveIsRefusedWithoutAWriteWhenTheReaderTakesTooLong(): void {
@@ -1130,7 +1153,8 @@ final class WopiControllerLockTest extends TestCase {
 	public function testASaveOverAFileLockedWhileItIsOpenedForItsKeyIsAConflict(): void {
 		$this->encrypted = true;
 		$file = $this->lockedFileForPut(expectWrite: false);
-		$file->expects($this->once())->method('fopen')->willThrowException(new LockedException('files/report.docx'));
+		// The save's second try included.
+		$file->expects($this->exactly(2))->method('fopen')->willThrowException(new LockedException('files/report.docx'));
 
 		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
 	}
