@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\HandlerStack;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\IConfig;
@@ -187,6 +189,22 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		}
 
 		$this->assertStatus(400, $response, 'Save As');
+	}
+
+	/** Core counts up the last number in brackets before the last period, and never finishes with one this long. */
+	public function testANumberTooLongToCountUpGetsOneOfItsOwn(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
+		foreach (['y (99999999999999999999).(5)', 'y (1.0E+20).(5)'] as $name) {
+			$this->userFolder($this->u1)->newFile($name, 'the other file');
+		}
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$stack = HandlerStack::create();
+		$stack->push(static::$editor->signingMiddleware());
+
+		$response = $editor->through(new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'timeout' => 20, 'handler' => $stack]))->putRelative('a copy', 'y (99999999999999999999).(5)');
+
+		$this->assertStatus(200, $response, 'Save As');
+		$this->assertSame('y (99999999999999999999) (2).(5)', self::json($response)['Name']);
 	}
 
 	/** Taking out a control character must not turn a target into a path or nothing, nor a repair change its type. */

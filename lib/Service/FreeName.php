@@ -57,11 +57,15 @@ final class FreeName {
 		return mb_strtolower($name) === mb_strtolower($file->getName()) && $storage->file_exists($path);
 	}
 
-	/** Core counts up the last number in brackets, and one too long for an integer never gets anywhere. */
+	/**
+	 * Core counts up the last number in brackets before the last period, and one too long for an integer
+	 * never gets anywhere.
+	 */
 	private static function next(Folder $folder, string $name): string {
-		if (preg_match('/\(\d{16,}\)(?!.*\(\d+\))/', $name) === 1 && $folder->nodeExists($name)) {
-			['filename' => $base] = $parts = pathinfo($name);
-			$name = $base . ' (2)' . (isset($parts['extension']) ? '.' . $parts['extension'] : '');
+		$period = (int)strrpos($name, '.');
+		$base = $period > 0 ? substr($name, 0, $period) : $name;
+		if (preg_match('/\(\d{16,}\)(?!.*\(\d+\))/', $base) === 1 && $folder->nodeExists($name)) {
+			$name = $base . ' (2)' . substr($name, strlen($base));
 		}
 		return $folder->getNonExistingName($name);
 	}

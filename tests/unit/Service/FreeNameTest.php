@@ -37,6 +37,7 @@ final class FreeNameTest extends TestCase {
 			],
 			'a number too long to count up, free' => ['x (99999999999999999999).docx', [], 'x (99999999999999999999).docx'],
 			'a number too long to count up, taken' => ['x (99999999999999999999).docx', ['x (99999999999999999999).docx'], 'x (99999999999999999999) (2).docx'],
+			'a number after the last period does not count' => ['x (99999999999999999999).(5)', ['x (99999999999999999999).(5)'], 'x (99999999999999999999) (2).(5)'],
 			'such a number before one that counts' => ['x (99999999999999999999) (5).docx', ['x (99999999999999999999) (5).docx'], 'x (99999999999999999999) (6).docx'],
 			'cut between characters' => [str_repeat('日', 81) . '.docx', [str_repeat('日', 81) . '.docx'], str_repeat('日', 80) . '.docx'],
 		];
