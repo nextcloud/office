@@ -120,7 +120,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', '');
 
 		$this->assertSame(1, $this->occ(['--confirm' => true]));
-		$this->assertStringContainsString('No editor server is configured', $this->tester->getErrorOutput());
+		$this->assertStringContainsString('No editor server is configured. Set one with occ office:setup.', $this->tester->getErrorOutput());
 		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
 		$this->assertFalse($this->availability()->isActivated());
 	}

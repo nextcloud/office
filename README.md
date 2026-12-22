@@ -48,7 +48,7 @@ docker compose exec --user www-data nextcloud php occ app:enable office
 
 Editing stays off until the switch to this app is made. Once the editor server is
 set up (Administration settings > Connected accounts > Nextcloud Office, or
-`occ config:app:set office wopi_url`), run:
+`occ office:setup`), run:
 
 ```bash
 docker compose exec --user www-data nextcloud php occ office:switch --confirm

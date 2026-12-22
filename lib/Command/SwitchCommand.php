@@ -164,7 +164,7 @@ final class SwitchCommand extends Command {
 
 	private function printReport(PreflightReport $report, OutputInterface $output, OutputInterface $errors): void {
 		if (!$report->connectionConfigured) {
-			$errors->writeln('No editor server is configured (app config office wopi_url).');
+			$errors->writeln('No editor server is configured. Set one with occ office:setup.');
 		}
 		if ($report->legacyApps === []) {
 			$output->writeln('No app that opens office files needs to be disabled.');
