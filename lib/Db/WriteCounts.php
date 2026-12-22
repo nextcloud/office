@@ -42,7 +42,9 @@ class WriteCounts {
 	/**
 	 * Count a write, if the file has a count. The caller may be in a transaction that isn't office's;
 	 * a failure here is then undone to a savepoint, because PostgreSQL would refuse everything that
-	 * follows in that transaction.
+	 * follows in that transaction. The savepoint is set by hand: with beginTransaction() the
+	 * connection would count a level too many once setting or undoing it fails, and the caller's own
+	 * commit or rollback would go wrong.
 	 *
 	 * @throws Exception
 	 */
@@ -56,12 +58,11 @@ class WriteCounts {
 			return;
 		}
 
-		$this->db->beginTransaction();
+		$this->db->executeStatement('SAVEPOINT office_write_count');
 		try {
 			$qb->executeStatement();
-			$this->db->commit();
 		} catch (\Throwable $e) {
-			$this->db->rollBack();
+			$this->db->executeStatement('ROLLBACK TO SAVEPOINT office_write_count');
 			throw $e;
 		}
 	}

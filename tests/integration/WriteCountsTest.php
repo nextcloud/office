@@ -15,6 +15,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\BackgroundJob\ForgetRemovedFilesJob;
 use OCA\Office\Db\WriteCounts;
 use OCA\Office\Listener\FileWrittenListener;
+use OCP\DB\Exception;
 use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -73,6 +74,26 @@ final class WriteCountsTest extends ScenarioTestCase {
 		$this->assertTrue($this->hasRow(2_000_000_002), 'written before the failure');
 		$this->assertTrue($this->hasRow(2_000_000_003), 'written after the failure');
 		$this->counts()->forget([2_000_000_002, 2_000_000_003]);
+	}
+
+	/** PostgreSQL then refuses every further statement, the count's savepoint included. */
+	public function testAWriteInATransactionThatHasAlreadyFailedLeavesTheRollbackToItsOwner(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/in-a-failed-transaction.odt');
+		$count = $this->counts()->of($file->getId());
+		$db = Server::get(IDBConnection::class);
+
+		$db->beginTransaction();
+		try {
+			$db->executeStatement('UPDATE office_no_such_table SET writes = 1');
+			$this->fail('the table exists');
+		} catch (Exception) {
+			// Swallowed, as another app might.
+		}
+		(new FileWrittenListener($this->counts(), $this->createMock(LoggerInterface::class)))->handle(new NodeWrittenEvent($file));
+		$db->rollBack();
+
+		$this->assertFalse($db->inTransaction());
+		$this->assertSame($count, $this->counts()->of($file->getId()), 'rolled back, and the connection still works');
 	}
 
 	public function testAWriteToAFileNeverOpenedInOfficeCostsOneQuery(): void {
