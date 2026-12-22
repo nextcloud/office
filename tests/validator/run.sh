@@ -78,6 +78,14 @@ on_server php "$server_root/occ" app:enable --force "$stand_in" >/dev/null
 file_and_keys="$(app_php tests/validator/setup.php)"
 read -r file_id token proof_key old_proof_key <<<"$file_and_keys"
 
+# A server still on its old app config lets every request through unchecked, and the run would
+# pass. One unsigned request shows that the test proof keys are in force.
+status="$(on_server curl -s -o /dev/null -w '%{http_code}' "$base_url/index.php/apps/office/wopi/files/$file_id?access_token=$token" || true)"
+if [ "$status" != 500 ]; then
+	echo "An unsigned WOPI request got $status instead of 500: the test proof keys aren't checked. See the Nextcloud log." >&2
+	exit 1
+fi
+
 # The validator reaches the server as the tests do: on this host, or inside the container.
 network=host
 if [ -n "${OFFICE_IT_CONTAINER:-}" ]; then
