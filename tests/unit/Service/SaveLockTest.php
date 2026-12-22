@@ -36,6 +36,13 @@ final class SaveLockTest extends TestCase {
 		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor'));
 	}
 
+	/** '' is what lock() answers when the holder let go between its queries. */
+	public function testAnEditorGetsTheLockWhenItWasLetGoInTheMiddleOfTheTry(): void {
+		$this->locks->method('lock')->willReturnOnConsecutiveCalls('', null);
+
+		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor'));
+	}
+
 	public function testAnEditorIsRefusedAtOnceWhenAnotherHoldsTheLock(): void {
 		$this->locks->method('lock')->willReturn('another editor');
 		$this->sleeper->expects($this->never())->method('sleep');

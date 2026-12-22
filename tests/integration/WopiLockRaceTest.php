@@ -183,16 +183,62 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** An editor refused the lock would open the document read-only. */
 	public function testALockWaitsForASaveToFinish(): void {
 		$fileId = $this->newFile('');
-		$saves = new SaveLock(Server::get(WopiLockMapper::class), $this->createMock(Sleeper::class), Server::get(LoggerInterface::class));
+		$saves = $this->saveLock();
 		$own = $saves->take($fileId);
 		$this->assertNotNull($own);
 		$this->assertLessThanOrEqual(time() + 60, Server::get(WopiLockMapper::class)->findByFileId($fileId)?->getExpiry(), 'gone within a minute if PHP dies during the save');
 		$sleeper = $this->createMock(Sleeper::class);
 		$sleeper->expects($this->once())->method('sleep')->willReturnCallback(static fn () => $saves->release($fileId, $own));
 
-		$lock = $this->send(Server::get(IDBConnection::class), $fileId, $this->generateToken($this->fileById($fileId))->token(), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'], $sleeper);
+		$lock = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'], $sleeper);
 
 		$this->assertSame(Http::STATUS_OK, $lock->getStatus());
+		$this->assertSame('lock-b', $this->lockOfRecord($fileId));
+	}
+
+	/** @return array<string, array{int}> after how many of the LOCK's queries the save ends */
+	public static function momentsInALock(): array {
+		return [
+			'after the LOCK\'s first try to take it' => [3],
+			'after its second try' => [5],
+		];
+	}
+
+	/** Nobody holds the file then, so a refusal would be for nothing. */
+	#[DataProvider('momentsInALock')]
+	public function testALockIsGrantedWhenASaveEndsInTheMiddleOfIt(int $afterQueries): void {
+		$fileId = $this->newFile('');
+		$saves = $this->saveLock();
+		$own = (string)$saves->take($fileId);
+		$connection = $this->appConnectionWith([$afterQueries => static fn () => $saves->release($fileId, $own)]);
+
+		$lock = $this->send($connection, $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b']);
+
+		$this->assertSame(Http::STATUS_OK, $lock->getStatus());
+		$this->assertSame('lock-b', $this->lockOfRecord($fileId));
+	}
+
+	/** @return array<string, array{int}> after how many of the LOCK's queries the save runs */
+	public static function momentsForAWholeSave(): array {
+		return [
+			'after the LOCK\'s try to take it' => [3],
+			'once the LOCK has found no lock' => [4],
+		];
+	}
+
+	#[DataProvider('momentsForAWholeSave')]
+	public function testALockIsGrantedWhenAWholeSaveRunsInTheMiddleOfIt(int $afterQueries): void {
+		$fileId = $this->newFile('');
+
+		[$lock, $save] = $this->interleave(
+			$fileId,
+			['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'],
+			['X-WOPI-Override' => 'PUT', 'Content-Length' => '5'],
+			$afterQueries,
+		);
+
+		$this->assertSame([Http::STATUS_OK, Http::STATUS_OK], [$save->getStatus(), $lock->getStatus()]);
+		$this->assertSame('saved', $this->contentOf($fileId));
 		$this->assertSame('lock-b', $this->lockOfRecord($fileId));
 	}
 
@@ -201,11 +247,19 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$fileId = $this->newFile('');
 		$this->insertLock($fileId, 'abandoned-lock', time() - 60);
 
-		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->generateToken($this->fileById($fileId))->token(), ['X-WOPI-Override' => 'PUT', 'Content-Length' => '5']);
+		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'PUT', 'Content-Length' => '5']);
 
 		$this->assertSame(Http::STATUS_OK, $save->getStatus());
 		$this->assertFalse($this->isLocked($fileId));
 		$this->assertNotNull($this->lockOfRecord($fileId));
+	}
+
+	private function saveLock(): SaveLock {
+		return new SaveLock(Server::get(WopiLockMapper::class), $this->createMock(Sleeper::class), Server::get(LoggerInterface::class));
+	}
+
+	private function tokenFor(int $fileId): string {
+		return $this->generateToken($this->fileById($fileId))->token();
 	}
 
 	private function isLocked(int $fileId): bool {

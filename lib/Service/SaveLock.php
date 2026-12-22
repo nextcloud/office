@@ -60,7 +60,8 @@ final class SaveLock {
 	 */
 	public function lockAfterSave(int $fileId, string $lockId): ?string {
 		$holder = $this->locks->lock($fileId, $lockId);
-		for ($waits = 0; $holder !== null && self::isOffices($holder) && $waits < self::WAITS; $waits++) {
+		// '' when a save let go between the queries of that try: nobody holds the file.
+		for ($waits = 0; $holder !== null && ($holder === '' || self::isOffices($holder)) && $waits < self::WAITS; $waits++) {
 			$this->sleeper->sleep(self::WAIT_MICROSECONDS);
 			$holder = $this->locks->lock($fileId, $lockId);
 		}

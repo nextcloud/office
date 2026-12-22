@@ -50,21 +50,28 @@ trait ConnectionInterleaving {
 	 * The app's connection, running $between once, right after the $afterQueries-th query made
 	 * through it (a read's rows are fetched first, so nothing is left open while $between runs).
 	 */
-	private function appConnectionThen(callable $between, int $afterQueries): IDBConnection {
+	private function appConnectionThen(\Closure $between, int $afterQueries): IDBConnection {
+		return $this->appConnectionWith([$afterQueries => $between]);
+	}
+
+	/**
+	 * As appConnectionThen(), at several moments.
+	 *
+	 * @param array<int, \Closure(): void> $after what runs right after a query, by the query's number from 1
+	 */
+	private function appConnectionWith(array $after): IDBConnection {
 		$app = Server::get(IDBConnection::class);
 		$this->assertInstanceOf(ConnectionAdapter::class, $app);
 
-		return new class($app->getInner(), $between, $afterQueries) extends ConnectionAdapter {
-			/** @var callable|null */
-			private $between;
+		return new class($app->getInner(), $after) extends ConnectionAdapter {
+			private int $queries = 0;
 
+			/** @param array<int, \Closure(): void> $after */
 			public function __construct(
 				Connection $inner,
-				callable $between,
-				private int $queriesLeft,
+				private array $after,
 			) {
 				parent::__construct($inner);
-				$this->between = $between;
 			}
 
 			#[\Override]
@@ -75,27 +82,18 @@ trait ConnectionInterleaving {
 
 			#[\Override]
 			public function executeQuery(string $sql, array $params = [], $types = []): IResult {
+				$query = ++$this->queries;
 				$rows = parent::executeQuery($sql, $params, $types)->fetchAll();
-				$this->runBetween();
+				($this->after[$query] ?? null)?->__invoke();
 				return new ArrayResult($rows);
 			}
 
 			#[\Override]
 			public function executeStatement($sql, array $params = [], array $types = []): int {
+				$query = ++$this->queries;
 				$affected = parent::executeStatement($sql, $params, $types);
-				$this->runBetween();
+				($this->after[$query] ?? null)?->__invoke();
 				return $affected;
-			}
-
-			private function runBetween(): void {
-				if (--$this->queriesLeft > 0) {
-					return;
-				}
-				$between = $this->between;
-				$this->between = null;
-				if ($between !== null) {
-					$between();
-				}
 			}
 		};
 	}
