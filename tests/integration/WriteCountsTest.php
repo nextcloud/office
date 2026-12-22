@@ -15,6 +15,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\BackgroundJob\ForgetRemovedFilesJob;
 use OCA\Office\Db\WriteCounts;
 use OCA\Office\Listener\FileWrittenListener;
+use OCP\BackgroundJob\IJobList;
 use OCP\DB\Exception;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\NodeWrittenEvent;
@@ -60,6 +61,17 @@ final class WriteCountsTest extends ScenarioTestCase {
 		}
 
 		$this->assertSame($count + 1, $this->counts()->of($file->getId()));
+	}
+
+	/** Otherwise a Version given out before could come round again for other content. */
+	public function testACountThatIsLostStartsAtAnotherNumber(): void {
+		$before = $this->counts()->of(2_000_000_005);
+		$this->counts()->forget([2_000_000_005]);
+		try {
+			$this->assertNotSame($before, $this->counts()->of(2_000_000_005));
+		} finally {
+			$this->counts()->forget([2_000_000_005]);
+		}
 	}
 
 	/** Two requests ask about a new file at once: whichever row is stored, both answer the same number. */
@@ -136,6 +148,10 @@ final class WriteCountsTest extends ScenarioTestCase {
 		$ours = array_values(array_filter($queries, static fn (string $line): bool => str_contains($line, 'office_')));
 		$this->assertCount(1, $ours, 'office adds one query to an upload');
 		$this->assertStringContainsString('office_write_counts', $ours[0]);
+	}
+
+	public function testTheJobIsRegistered(): void {
+		$this->assertTrue(Server::get(IJobList::class)->has(ForgetRemovedFilesJob::class, null));
 	}
 
 	public function testTheJobForgetsRemovedFilesAndKeepsTheRest(): void {
