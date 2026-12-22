@@ -240,11 +240,17 @@ class SwitchCommandTest extends IntegrationTestCase {
 	}
 
 	public function testARollbackAfterARunKilledWhileReleasingIsLeftAlone(): void {
-		$this->leaveARunKilledAfterItsLastDisable('{"release":["richdocuments"]}');
+		$this->placeStandIn('eurooffice');
+		$record = '{"release":["richdocuments","eurooffice"]}';
+		$this->leaveARunKilledAfterItsLastDisable($record);
 		Server::get(IAppManager::class)->enableApp('richdocuments');
 
-		$this->assertSame(5, $this->occ(['--confirm' => true]), $this->tester->getDisplay());
-		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
+		foreach ([[], ['--confirm' => true]] as $input) {
+			$this->assertSame(5, $this->occ($input), $this->tester->getDisplay());
+			$this->assertStringContainsString('stopped before it finished, so Stub eurooffice (eurooffice) may still hold Files locks', $this->tester->getErrorOutput());
+			$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
+			$this->assertSame($record, $this->pendingRecord());
+		}
 	}
 
 	public function testSaysThatItFinishesASwitchStoppedBeforeItsLastDisable(): void {

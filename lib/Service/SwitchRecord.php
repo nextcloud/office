@@ -15,8 +15,9 @@ use OCP\IAppConfig;
 /**
  * How far a switch to Nextcloud Office got, kept in one app config key so that a run killed
  * part-way can be finished: first what it is changing, and once every legacy app is disabled only
- * the apps whose Files locks are left to release. The two are never stored together, so an app
- * enabled again after the last disable is always the admin's rollback.
+ * the apps whose Files locks are left to release. The second replaces the first in one write: an
+ * app enabled again after that write is the admin's rollback. A run killed before it looks
+ * unfinished, even if its last app was already disabled.
  */
 final class SwitchRecord {
 	private const KEY = 'switch_pending';

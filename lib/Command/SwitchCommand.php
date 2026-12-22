@@ -67,8 +67,9 @@ final class SwitchCommand extends Command {
 				the editor server's discovery, so --confirm can still exit 3 where it exits 0.
 				With --confirm, disables richdocuments, eurooffice, onlyoffice and officeonline where enabled,
 				and turns editing in Nextcloud Office on. Once switched, running it again disables nothing.
-				A run that was stopped part-way is finished by the next one; after its last disable only
-				Files locks are left, and an app enabled again since then counts as a rollback.
+				A run that was stopped part-way is finished by the next one. Once it has recorded that
+				every app is disabled, only Files locks are left, and an app enabled again since then
+				counts as a rollback. Before that, the next run disables such an app too.
 
 				Only one run may be active at a time. Nothing prevents a second one: where several
 				containers start together, let one of them run it.
@@ -98,9 +99,9 @@ final class SwitchCommand extends Command {
 				$output->writeln('Editing in Nextcloud Office is already on. Nothing changed.');
 				return self::SUCCESS;
 			}
-			$output->writeln('Editing in Nextcloud Office is already on, but the switch was stopped before it finished releasing Files locks.');
+			$output->writeln('Editing in Nextcloud Office is already on, but the switch was stopped before it finished.');
 			if (!$input->getOption('confirm')) {
-				$output->writeln('Nothing changed. Run again with --confirm to release them.');
+				$output->writeln('Nothing changed. Run again with --confirm to release any Files locks it left.');
 				return self::SUCCESS;
 			}
 			$this->printLocks($this->switch->releaseLeftLocks(), $output, $errors);
@@ -112,6 +113,13 @@ final class SwitchCommand extends Command {
 				'Editing in Nextcloud Office was switched on, and %s has been enabled again since: that is the rollback. Nothing changed. Run with --confirm --reapply to disable it again.',
 				$this->names->list($report->legacyApps),
 			));
+			$left = array_values(array_diff($report->locksLeft ?? [], $report->legacyApps));
+			if ($left !== []) {
+				$errors->writeln(sprintf(
+					'The switch was stopped before it finished, so %s may still hold Files locks. --confirm releases them once %s is disabled again, with --reapply or by hand.',
+					$this->names->list($left), $this->names->list($report->legacyApps),
+				));
+			}
 			return self::EXIT_ROLLED_BACK;
 		}
 
