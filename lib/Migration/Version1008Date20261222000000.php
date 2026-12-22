@@ -27,7 +27,7 @@ final class Version1008Date20261222000000 extends SimpleMigrationStep {
 		$table = $schema->createTable('office_write_counts');
 		$table->addColumn('file_id', Types::BIGINT, ['notnull' => true]);
 		$table->addColumn('writes', Types::BIGINT, ['notnull' => true]);
-		$table->setPrimaryKey(['file_id'], 'office_write_counts_pk');
+		$table->setPrimaryKey(['file_id']);
 
 		return $schema;
 	}
