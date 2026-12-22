@@ -77,8 +77,13 @@ final class WopiSession {
 	}
 
 	public function lock(): ResponseInterface {
+		return $this->last = $this->lockAsync()->wait();
+	}
+
+	/** For a LOCK sent while the server has something else going on. */
+	public function lockAsync(): PromiseInterface {
 		$this->lockId ??= 'rd-scenario-' . bin2hex(random_bytes(6));
-		return $this->last = $this->http->post($this->url(''), ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => $this->lockId]]);
+		return $this->http->postAsync($this->url(''), ['headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => $this->lockId]]);
 	}
 
 	public function unlock(): ResponseInterface {

@@ -29,25 +29,45 @@ final class SaveLockTest extends TestCase {
 		$this->saveLock = new SaveLock($this->locks, $this->sleeper, $this->logger);
 	}
 
-	public function testAnEditorGetsTheLockOnceTheSaveIsDone(): void {
+	public function testAnEditorGetsTheLockOnceTheSaveIsDoneAndItsAccessIsCheckedAgain(): void {
 		$this->locks->method('lock')->willReturnOnConsecutiveCalls($this->savesOwnId(), $this->savesOwnId(), null);
+		$this->locks->expects($this->never())->method('expire');
 		$this->sleeper->expects($this->exactly(2))->method('sleep');
+		$checks = 0;
 
-		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor'));
+		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor', static function () use (&$checks): void {
+			$checks++;
+		}));
+		$this->assertSame(1, $checks);
+	}
+
+	public function testAnEditorWhoLostAccessDuringTheWaitGivesTheLockBack(): void {
+		$this->locks->method('lock')->willReturnOnConsecutiveCalls($this->savesOwnId(), null);
+		$this->locks->expects($this->once())->method('expire')->with(7, 'editor');
+
+		$this->expectExceptionMessage('no access');
+		$this->saveLock->lockAfterSave(7, 'editor', static fn () => throw new \RuntimeException('no access'));
+	}
+
+	public function testAnEditorWhoDidNotWaitIsNotCheckedAgain(): void {
+		$this->locks->method('lock')->willReturn(null);
+
+		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor', $this->notAsked(...)));
 	}
 
 	/** '' is what lock() answers when the holder let go between its queries. */
 	public function testAnEditorGetsTheLockWhenItWasLetGoInTheMiddleOfTheTry(): void {
 		$this->locks->method('lock')->willReturnOnConsecutiveCalls('', null);
 
-		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor'));
+		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor', static function (): void {
+		}));
 	}
 
 	public function testAnEditorIsRefusedAtOnceWhenAnotherHoldsTheLock(): void {
 		$this->locks->method('lock')->willReturn('another editor');
 		$this->sleeper->expects($this->never())->method('sleep');
 
-		$this->assertSame('another editor', $this->saveLock->lockAfterSave(7, 'editor'));
+		$this->assertSame('another editor', $this->saveLock->lockAfterSave(7, 'editor', $this->notAsked(...)));
 	}
 
 	public function testAnEditorWaitsFiveSecondsAtMost(): void {
@@ -58,7 +78,7 @@ final class SaveLockTest extends TestCase {
 			$waited += $microseconds;
 		});
 
-		$this->assertSame($id, $this->saveLock->lockAfterSave(7, 'editor'));
+		$this->assertSame($id, $this->saveLock->lockAfterSave(7, 'editor', $this->notAsked(...)));
 		$this->assertSame(5_000_000, $waited);
 	}
 
@@ -72,6 +92,10 @@ final class SaveLockTest extends TestCase {
 		$this->logger->expects($this->once())->method('warning');
 
 		$this->saveLock->release(7, 'id');
+	}
+
+	private function notAsked(): void {
+		$this->fail('the access was checked again');
 	}
 
 	private function savesOwnId(): string {

@@ -627,7 +627,13 @@ class WopiController extends Controller {
 			$this->holdInFiles($file);
 			return $this->lockOkResponse();
 		}
-		$holder = $this->saveLock->lockAfterSave($fileId, $lockId);
+		$holder = $this->saveLock->lockAfterSave($fileId, $lockId, function () use (&$file): void {
+			$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Write));
+			if (!$access->rights->has(WopiRight::Write)) {
+				throw WopiRequestRefused::forbidden('The session lost the Write right while its LOCK waited for a save');
+			}
+			$file = $access->file;
+		});
 		if ($holder !== null) {
 			return $this->lockConflict($holder, 'File is locked by another client');
 		}

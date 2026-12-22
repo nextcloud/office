@@ -56,14 +56,25 @@ final class SaveLock {
 	 * WopiLockMapper::lock() for an editor, which waits up to five seconds for a save to finish: an
 	 * editor refused a lock opens the document read-only.
 	 *
+	 * @param \Closure(): void $checkAgain throws if the editor may no longer have the lock. Called only
+	 *                                     after a wait; the lock is then given back.
 	 * @return string|null null when the editor has the lock, else the lock ID that holds the file
 	 */
-	public function lockAfterSave(int $fileId, string $lockId): ?string {
+	public function lockAfterSave(int $fileId, string $lockId, \Closure $checkAgain): ?string {
 		$holder = $this->locks->lock($fileId, $lockId);
 		// '' when a save let go between the queries of that try: nobody holds the file.
 		for ($waits = 0; $holder !== null && ($holder === '' || self::isOffices($holder)) && $waits < self::WAITS; $waits++) {
 			$this->sleeper->sleep(self::WAIT_MICROSECONDS);
 			$holder = $this->locks->lock($fileId, $lockId);
+		}
+		if ($holder === null && $waits > 0) {
+			try {
+				$checkAgain();
+			} catch (\Throwable $e) {
+				// Expired, for the reason release() gives.
+				$this->locks->expire($fileId, $lockId);
+				throw $e;
+			}
 		}
 		return $holder;
 	}
