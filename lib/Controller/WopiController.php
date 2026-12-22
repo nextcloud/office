@@ -628,7 +628,7 @@ class WopiController extends Controller {
 			return $this->lockOkResponse();
 		}
 		$holder = $this->saveLock->lockAfterSave($fileId, $lockId, function () use (&$file): void {
-			$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Write));
+			$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::Write));
 			if (!$access->rights->has(WopiRight::Write)) {
 				throw WopiRequestRefused::forbidden('The session lost the Write right while its LOCK waited for a save');
 			}
@@ -744,7 +744,7 @@ class WopiController extends Controller {
 	 * @throws WopiRequestRefused
 	 */
 	private function renameIn(Folder $folder, int $fileId, string $requestedName): Http\Response {
-		$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Rename));
+		$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::Rename));
 		if (!$access->rights->has(WopiRight::Rename)) {
 			throw WopiRequestRefused::forbidden('The session lost the right to rename while it waited for the folder');
 		}
