@@ -56,6 +56,18 @@ class CompareTest extends TestCase {
 		$this->assertSame(['Lock.Basic', 'Lock.Relative'], $result['nowPassing']);
 	}
 
+	public function testAFailureThatMayPassIsReportedNeitherWhenItFailsNorWhenItPasses(): void {
+		$result = compareValidatorOutput(self::OUTPUT, "Lock.Mismatch may-pass\nGetFile.Unauthorized\nLock.Basic may-pass\n");
+
+		$this->assertSame(['newFailures' => [], 'nowPassing' => [], 'passed' => 2], $result);
+	}
+
+	public function testTheMayPassMarkExcusesOnlyAPassOfItsOwnCase(): void {
+		$result = compareValidatorOutput(self::OUTPUT, "Lock.Mismatch\nGetFile.Unauthorized\nGetFile.Basic\nLock.Relative may-pass\n");
+
+		$this->assertSame(['GetFile.Basic', 'Lock.Relative'], $result['nowPassing']);
+	}
+
 	public function testSkippedTestsAreCountedOncePerMissingProperty(): void {
 		$this->assertSame(['SupportsCoauth' => 2, 'UserCanNotWriteRelative' => 1], skippedByProperty(self::OUTPUT));
 	}

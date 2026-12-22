@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+# SPDX-License-Identifier: MIT
+# Signs the validator's requests: its command line never hands proof keys to the test runner,
+# so it sends placeholders. Changes no test case and no expectation.
+diff --git a/src/WopiValidator/Program.cs b/src/WopiValidator/Program.cs
+index 3c7daa3..02b9798 100644
+--- a/src/WopiValidator/Program.cs
++++ b/src/WopiValidator/Program.cs
+@@ -32,7 +32,17 @@ namespace Microsoft.Office.WopiValidator
+ 
+ 			string userAgent = (inputTestCategory == TestCategory.OfficeNativeClient || testCategory == TestCategory.OfficeNativeClient) ? Constants.HeaderValues.OfficeNativeClientUserAgent : null;
+ 
+-			return new TestCaseExecutor(testExecutionData, options.WopiEndpoint, options.AccessToken, options.AccessTokenTtl, userAgent);
++			return new TestCaseExecutor(testExecutionData, options.WopiEndpoint, options.AccessToken, options.AccessTokenTtl, userAgent,
++				LoadProofKey("VALIDATOR_PROOF_KEY"), LoadProofKey("VALIDATOR_OLD_PROOF_KEY"));
++		}
++
++		// A base64 PKCS#8 private key from the environment. A missing or bad one stops the run:
++		// unsigned requests would pass for the wrong reason.
++		private static System.Security.Cryptography.RSACryptoServiceProvider LoadProofKey(string variable)
++		{
++			var key = new System.Security.Cryptography.RSACryptoServiceProvider();
++			key.ImportPkcs8PrivateKey(Convert.FromBase64String(Environment.GetEnvironmentVariable(variable)), out _);
++			return key;
+ 		}
+ 
+ 		private static async Task<int> Main(string[] args)

@@ -7,9 +7,12 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG VALIDATOR_REF=b37a6c27af243be5e7c78a3bee3ee605fcc90cb6
 WORKDIR /src
+# Hands the test proof keys to the test runner. The build fails if it no longer applies.
+COPY proof-keys.patch /tmp/
 RUN git init -q . \
 	&& git fetch -q --depth 1 https://github.com/microsoft/wopi-validator-core "$VALIDATOR_REF" \
 	&& git checkout -q FETCH_HEAD \
+	&& git apply /tmp/proof-keys.patch \
 	&& dotnet publish src/WopiValidator/WopiValidator.csproj -f net10.0 -c Release -o /out
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0
