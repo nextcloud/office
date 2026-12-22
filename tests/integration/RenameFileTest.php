@@ -107,11 +107,13 @@ final class RenameFileTest extends ScenarioTestCase {
 		$this->assertSame('put there meanwhile', $this->davContent($this->u1, '/rename-race/Arriving.odt'));
 	}
 
+	/** The session hasn't locked the document: files_lock would refuse the move otherwise. */
 	public function testAFileThatTookTheDocumentsPlaceDuringTheWaitIsLeftAlone(): void {
 		$file = $this->documents('rename-replaced');
 		$this->newFolder($this->u1, '/rename-elsewhere');
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
 
-		[$renamed] = $this->renamesWaitingWhile('rename-replaced', [[$this->editing($this->u1, $file), 'Wanted']], function (): void {
+		[$renamed] = $this->renamesWaitingWhile('rename-replaced', [[$editor, 'Wanted']], function (): void {
 			$this->dav('MOVE', '/rename-replaced/doc.odt', ['headers' => ['Destination' => self::baseUrl() . '/remote.php/dav/files/' . $this->u1 . '/rename-elsewhere/doc.odt']]);
 			$this->dav('PUT', '/rename-replaced/doc.odt', ['body' => 'another document']);
 		});
