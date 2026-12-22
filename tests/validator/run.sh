@@ -57,6 +57,8 @@ on_server() {
 }
 remove_stand_in() {
 	on_server test -e "$server_root/apps/$stand_in" || return 0
+	# Empty: a run stopped between making the folder and marking it.
+	on_server rmdir "$server_root/apps/$stand_in" 2>/dev/null && return 0
 	if ! on_server test -f "$server_root/apps/$stand_in/$stand_in_marker"; then
 		echo "$server_root/apps/$stand_in exists and isn't this script's copy. Remove it first." >&2
 		return 1
@@ -65,6 +67,8 @@ remove_stand_in() {
 	on_server rm -rf "$server_root/apps/$stand_in"
 }
 remove_stand_in
+# Refused here, a server with an editor never gets DeleteFile.
+app_php tests/validator/setup.php --check
 trap remove_stand_in EXIT
 on_server mkdir "$server_root/apps/$stand_in"
 on_server touch "$server_root/apps/$stand_in/$stand_in_marker"

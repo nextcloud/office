@@ -10,7 +10,7 @@ declare(strict_types=1);
  * discovery would, and creates the empty .wopitest file the WOPI validator works on and a
  * write token for it. Prints "<fileId> <token> <proofKey> <oldProofKey>", the keys as base64
  * PKCS#8 private keys for the validator to sign with. Run as the web server user, from the
- * app directory.
+ * app directory. With --check, only refuses an instance it mustn't change, and changes nothing.
  */
 
 use OCA\Office\AppInfo\Application;
@@ -34,7 +34,8 @@ $appConfig = Server::get(IAppConfig::class);
 $placeholder = 'http://127.0.0.1:9981';
 
 // The editor server's settings are replaced, and the validator calls from no fixed address.
-if (!in_array($appConfig->getValueString(Application::APP_ID, 'wopi_url'), ['', $placeholder], true)
+// 127.0.0.1:9 is the placeholder this script used to leave.
+if (!in_array($appConfig->getValueString(Application::APP_ID, 'wopi_url'), ['', $placeholder, 'http://127.0.0.1:9'], true)
 	|| $appConfig->getValueString(Application::APP_ID, 'wopi_allowlist') !== '') {
 	fwrite(STDERR, "An editor server or wopi_allowlist is set up. Use an instance without an editor server.\n");
 	exit(1);
@@ -48,6 +49,9 @@ $legacyApps = $availability->allowsAlongsideLegacyApps() ? [] : $availability->e
 if ($legacyApps !== []) {
 	fwrite(STDERR, 'Editing stays off while another office app is enabled, disable it first: ' . implode(', ', $legacyApps) . "\n");
 	exit(1);
+}
+if (in_array('--check', $argv, true)) {
+	exit(0);
 }
 
 $privateKeys = [];
@@ -66,23 +70,28 @@ foreach (['', 'old'] as $prefix) {
 // Discovery is read the way it is from an editor server, so the keys are stored as office
 // stores them.
 $root = sys_get_temp_dir() . '/office-validator-' . bin2hex(random_bytes(6));
-mkdir($root . '/hosting', 0700, true);
-file_put_contents($root . '/hosting/discovery', '<?xml version="1.0" encoding="utf-8"?><wopi-discovery><net-zone name="external-http"/><proof-key ' . implode(' ', $proofKey) . '/></wopi-discovery>');
-$server = proc_open(
-	[PHP_BINARY, '-S', substr($placeholder, strlen('http://')), '-t', $root],
-	[0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-	$pipes,
-);
-for ($attempt = 0; $attempt < 50 && !($socket = @fsockopen('127.0.0.1', 9981)); $attempt++) {
-	usleep(100_000);
+try {
+	mkdir($root . '/hosting', 0700, true);
+	file_put_contents($root . '/hosting/discovery', '<?xml version="1.0" encoding="utf-8"?><wopi-discovery><net-zone name="external-http"/><proof-key ' . implode(' ', $proofKey) . '/></wopi-discovery>');
+	$server = proc_open(
+		[PHP_BINARY, '-S', substr($placeholder, strlen('http://')), '-t', $root],
+		[0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+		$pipes,
+	);
+	for ($attempt = 0; $attempt < 50 && !($socket = @fsockopen('127.0.0.1', 9981)); $attempt++) {
+		usleep(100_000);
+	}
+	$appConfig->setValueString(Application::APP_ID, 'wopi_url', $placeholder);
+	$stored = Server::get(DiscoveryService::class)->refresh(force: true, acceptUnsigned: true);
+} finally {
+	if (isset($server) && is_resource($server)) {
+		proc_terminate($server);
+		proc_close($server);
+	}
+	@unlink($root . '/hosting/discovery');
+	@rmdir($root . '/hosting');
+	@rmdir($root);
 }
-$appConfig->setValueString(Application::APP_ID, 'wopi_url', $placeholder);
-$stored = Server::get(DiscoveryService::class)->refresh(force: true, acceptUnsigned: true);
-proc_terminate($server);
-proc_close($server);
-unlink($root . '/hosting/discovery');
-rmdir($root . '/hosting');
-rmdir($root);
 if (!$stored) {
 	fwrite(STDERR, "Could not read the discovery with the test proof keys; see the Nextcloud log.\n");
 	exit(1);
