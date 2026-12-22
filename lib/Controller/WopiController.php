@@ -24,6 +24,7 @@ use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\FreeName;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
+use OCA\Office\Service\SaveLock;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
@@ -79,6 +80,7 @@ class WopiController extends Controller {
 		private FolderLock $folderLock,
 		private FilesLockMirror $filesLock,
 		private FileVersion $fileVersion,
+		private SaveLock $saveLock,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -273,14 +275,18 @@ class WopiController extends Controller {
 				return $spooled;
 			}
 
+			$saveLock = null;
 			try {
+				// Before the file is looked up again, so that what is found can't change until the write.
+				$saveLock = $file->getSize() > 0 ? null : $this->saveLock->take($fileId);
+
 				// Everything that decides whether this save may land is checked again just before the
 				// write: another session can lock or change the file, or the right to write can go,
 				// while the body is copied. Where PHP streams the body to the script (one larger than
 				// post_max_size behind a front end that doesn't buffer it), that is the whole upload.
 				$file = $this->fileStillWritable();
 
-				$refusal = $this->lockRefusal($fileId, $file);
+				$refusal = $this->writeRefusal($fileId, $file, $saveLock !== null);
 				if ($refusal !== null) {
 					return $refusal;
 				}
@@ -311,6 +317,9 @@ class WopiController extends Controller {
 					$file->putContent($body);
 				});
 			} finally {
+				if ($saveLock !== null) {
+					$this->saveLock->release($fileId, $saveLock);
+				}
 				$spooled->discard();
 			}
 		} catch (WopiRequestRefused $e) {
@@ -437,6 +446,21 @@ class WopiController extends Controller {
 			return $this->lockConflict('', 'A lock is required to save a non-empty file');
 		}
 		return null;
+	}
+
+	/**
+	 * As lockRefusal(), just before the write. By now the save must hold a lock, also for an empty file:
+	 * office's own ($officeHoldsLock) or the session's.
+	 */
+	private function writeRefusal(int $fileId, File $file, bool $officeHoldsLock): ?JSONResponse {
+		if (!$officeHoldsLock) {
+			$holder = $this->currentLockId($fileId);
+			if ($holder === '') {
+				return $this->lockConflict('', 'The save holds no lock on the file');
+			}
+			return $holder === $this->request->getHeader('X-WOPI-Lock') ? null : $this->lockConflict($holder, 'File is locked');
+		}
+		return $file->getSize() > 0 ? $this->lockConflict('', 'A lock is required to save a non-empty file') : null;
 	}
 
 	/**
@@ -599,7 +623,7 @@ class WopiController extends Controller {
 			$this->holdInFiles($file);
 			return $this->lockOkResponse();
 		}
-		$holder = $this->wopiLockMapper->lock($fileId, $lockId);
+		$holder = $this->saveLock->lockAfterSave($fileId, $lockId);
 		if ($holder !== null) {
 			return $this->lockConflict($holder, 'File is locked by another client');
 		}
@@ -672,7 +696,7 @@ class WopiController extends Controller {
 	/** The WOPI lock on $fileId, or '' when it has none or it has expired. */
 	private function currentLockId(int $fileId): string {
 		$existing = $this->wopiLockMapper->findByFileId($fileId);
-		return ($existing !== null && !$existing->isExpired()) ? $existing->getLockId() : '';
+		return ($existing !== null && !$existing->isExpired()) ? SaveLock::shown($existing->getLockId()) : '';
 	}
 
 	/**
@@ -785,7 +809,7 @@ class WopiController extends Controller {
 
 	private function lockConflict(string $currentLockId, string $reason): JSONResponse {
 		$response = new JSONResponse([], Http::STATUS_CONFLICT);
-		$response->addHeader('X-WOPI-Lock', $currentLockId);
+		$response->addHeader('X-WOPI-Lock', SaveLock::shown($currentLockId));
 		$response->addHeader('X-WOPI-LockFailureReason', $reason);
 		return $response;
 	}

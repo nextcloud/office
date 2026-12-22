@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Service;
+
+use OCA\Office\Db\WopiLockMapper;
+use Psr\Log\LoggerInterface;
+
+/**
+ * The WOPI lock office itself holds while it saves an empty file nobody has locked, so that no
+ * editor can lock the file between the check and the write. Not held in Files, and never shown to
+ * an editor, which could use its ID.
+ */
+final class SaveLock {
+	private const string ID_PREFIX = 'office-save:';
+
+	/** How long the lock lasts if PHP dies during the save. */
+	private const int SECONDS = 60;
+
+	private const int WAITS = 20;
+	private const int WAIT_MICROSECONDS = 250_000;
+
+	public function __construct(
+		private WopiLockMapper $locks,
+		private Sleeper $sleeper,
+		private LoggerInterface $logger,
+	) {
+	}
+
+	/** @return string|null the ID to release it with, or null if the file is locked */
+	public function take(int $fileId): ?string {
+		$lockId = self::ID_PREFIX . bin2hex(random_bytes(16));
+		return $this->locks->lock($fileId, $lockId, self::SECONDS) === null ? $lockId : null;
+	}
+
+	/**
+	 * Expired rather than deleted: the row may have been an ended session's, and ReleaseExpiredLocksJob
+	 * needs it to release that session's lock in Files.
+	 */
+	public function release(int $fileId, string $lockId): void {
+		try {
+			$this->locks->expire($fileId, $lockId);
+		} catch (\Throwable $e) {
+			// The document is saved, and the lock runs out by itself.
+			$this->logger->warning('Could not release the lock office held while saving file {fileId}', ['fileId' => $fileId, 'exception' => $e]);
+		}
+	}
+
+	/**
+	 * WopiLockMapper::lock() for an editor, which waits up to five seconds for a save to finish: an
+	 * editor refused a lock opens the document read-only.
+	 *
+	 * @return string|null null when the editor has the lock, else the lock ID that holds the file
+	 */
+	public function lockAfterSave(int $fileId, string $lockId): ?string {
+		$holder = $this->locks->lock($fileId, $lockId);
+		for ($waits = 0; $holder !== null && self::isOffices($holder) && $waits < self::WAITS; $waits++) {
+			$this->sleeper->sleep(self::WAIT_MICROSECONDS);
+			$holder = $this->locks->lock($fileId, $lockId);
+		}
+		return $holder;
+	}
+
+	/** The lock ID an editor may be told: '' for office's own. */
+	public static function shown(string $lockId): string {
+		return self::isOffices($lockId) ? '' : $lockId;
+	}
+
+	private static function isOffices(string $lockId): bool {
+		return str_starts_with($lockId, self::ID_PREFIX);
+	}
+}

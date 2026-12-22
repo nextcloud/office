@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Unit\Service;
+
+use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Service\SaveLock;
+use OCA\Office\Service\Sleeper;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+final class SaveLockTest extends TestCase {
+	private WopiLockMapper&MockObject $locks;
+	private Sleeper&MockObject $sleeper;
+	private LoggerInterface&MockObject $logger;
+	private SaveLock $saveLock;
+
+	protected function setUp(): void {
+		$this->locks = $this->createMock(WopiLockMapper::class);
+		$this->sleeper = $this->createMock(Sleeper::class);
+		$this->logger = $this->createMock(LoggerInterface::class);
+		$this->saveLock = new SaveLock($this->locks, $this->sleeper, $this->logger);
+	}
+
+	public function testAnEditorGetsTheLockOnceTheSaveIsDone(): void {
+		$this->locks->method('lock')->willReturnOnConsecutiveCalls($this->savesOwnId(), $this->savesOwnId(), null);
+		$this->sleeper->expects($this->exactly(2))->method('sleep');
+
+		$this->assertNull($this->saveLock->lockAfterSave(7, 'editor'));
+	}
+
+	public function testAnEditorIsRefusedAtOnceWhenAnotherHoldsTheLock(): void {
+		$this->locks->method('lock')->willReturn('another editor');
+		$this->sleeper->expects($this->never())->method('sleep');
+
+		$this->assertSame('another editor', $this->saveLock->lockAfterSave(7, 'editor'));
+	}
+
+	public function testAnEditorWaitsFiveSecondsAtMost(): void {
+		$id = $this->savesOwnId();
+		$this->locks->method('lock')->willReturn($id);
+		$waited = 0;
+		$this->sleeper->method('sleep')->willReturnCallback(static function (int $microseconds) use (&$waited): void {
+			$waited += $microseconds;
+		});
+
+		$this->assertSame($id, $this->saveLock->lockAfterSave(7, 'editor'));
+		$this->assertSame(5_000_000, $waited);
+	}
+
+	public function testOnlyOfficesOwnLockIsHidden(): void {
+		$this->assertSame('', SaveLock::shown($this->savesOwnId()));
+		$this->assertSame('editor', SaveLock::shown('editor'));
+	}
+
+	public function testAReleaseThatFailsIsLogged(): void {
+		$this->locks->method('expire')->willThrowException(new \RuntimeException('no database'));
+		$this->logger->expects($this->once())->method('warning');
+
+		$this->saveLock->release(7, 'id');
+	}
+
+	private function savesOwnId(): string {
+		$locks = $this->createMock(WopiLockMapper::class);
+		$locks->method('lock')->willReturn(null);
+		return (string)(new SaveLock($locks, $this->sleeper, $this->logger))->take(7);
+	}
+}
