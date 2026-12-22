@@ -272,8 +272,8 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 | RefreshLock | `REFRESH_LOCK` | ✅ | |
 | GetLock | `GET_LOCK` | ✅ | |
 | UnlockAndRelock | `LOCK` + `X-WOPI-OldLock` | ✅ | |
-| RenameFile | `RENAME_FILE` | ✅ | Authenticated users only; conflict returns 400 + `X-WOPI-InvalidFileNameError` |
-| PutRelativeFile | `PUT_RELATIVE_FILE` | ⏳ Phase 6 | `UserCanNotWriteRelative: true` suppresses Save As in the editor UI |
+| RenameFile | `RENAME_FILE` | ✅ | Authenticated users only; a taken name gets the next free one, a name that isn't allowed returns 400 + `X-WOPI-InvalidFileNameError` |
+| PutRelativeFile | `PUT_RELATIVE` | ✅ | Authenticated users who may download the file; a suggested name is repaired and gets the next free one, an exact name that is taken returns 409 (or 501 when overwriting is asked for) |
 | DeleteFile | `DELETE` | — | Deletion is handled by NC outside WOPI |
 
 ### CheckFileInfo capability flags
@@ -286,7 +286,7 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 | `SupportsExtendedLockLength` | `true` | `lock_id` column is `VARCHAR(1024)` |
 | `SupportsRename` | per session | `true` for user tokens; `false` for share-link tokens, including logged-in users whose only access is the link |
 | `UserCanRename` | per session | `true` for user tokens; `false` for share-link tokens, including logged-in users whose only access is the link |
-| `UserCanNotWriteRelative` | `true` | PutRelativeFile deferred to Phase 6 |
+| `UserCanNotWriteRelative` | per request | `false` for users who may download the file; `true` for share-link tokens |
 | `UserCanWrite` | per request | the token's write right, narrowed to the share's current permissions for share-link sessions |
 | `IsAnonymousUser` | per session | `true` when no Nextcloud user is behind the session (anonymous share-link visitors) |
 | `HasContentRange` | `true` | partial file reads via HTTP Range are supported |

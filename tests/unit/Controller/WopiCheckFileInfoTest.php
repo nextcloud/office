@@ -15,6 +15,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\EncryptionMode;
+use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\Sleeper;
@@ -33,6 +34,7 @@ use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
+use OCP\Files\ISetupManager;
 use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\IAppConfig;
@@ -268,6 +270,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 			EditingState::on()->availability(),
 			new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))),
 			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
+			$this->createMock(ISetupManager::class),
 		);
 	}
 
@@ -300,7 +303,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$rootFolder->method('getUserFolder')->willReturn($userFolder);
 		$location = new WopiFileLocation($urlGenerator, $rootFolder);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader());
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock());
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();
@@ -312,16 +315,19 @@ final class WopiCheckFileInfoTest extends TestCase {
 		return new EncryptionKeyLoader($this->createMock(IUserSession::class), $this->createMock(LoggerInterface::class));
 	}
 
+	private function folderLock(): FolderLock {
+		return new FolderLock($this->createMock(ILockingProvider::class), $this->createMock(Sleeper::class));
+	}
+
 	/** A creator for tests that never reach PutRelativeFile. */
 	private function relativeFiles(): RelativeFileCreator {
 		return new RelativeFileCreator(
 			$this->createMock(IRootFolder::class),
-			$this->createMock(ILockingProvider::class),
+			$this->folderLock(),
+			$this->createMock(IFilenameValidator::class),
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),
-			$this->createMock(IFilenameValidator::class),
-			$this->createMock(Sleeper::class),
 		);
 	}
 }

@@ -9,6 +9,6 @@ declare(strict_types=1);
 
 namespace OCA\Office\Exception;
 
-/** The free name PutRelativeFile chose for a copy is not an allowed file name, e.g. too long once " (2)" is added. */
-final class RelativeTargetNotAllowedException extends \Exception {
+/** A name is taken, and the admin forbids what the next free one adds to it. */
+final class FreeNameNotAllowedException extends \Exception {
 }

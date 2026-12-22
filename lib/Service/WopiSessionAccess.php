@@ -13,6 +13,7 @@ use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRight;
+use OCP\Files\ISetupManager;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
@@ -29,7 +30,19 @@ final class WopiSessionAccess {
 		private EditingAvailability $availability,
 		private WopiUserScope $userScope,
 		private WopiAccessResolver $accessResolver,
+		private ISetupManager $setupManager,
 	) {
+	}
+
+	/**
+	 * now(), for a request that has waited: core keeps the shares and paths it read for the whole
+	 * request, and this makes it read them again. It still remembers who is in which group.
+	 *
+	 * @throws WopiRequestRefused as now()
+	 */
+	public function afterAWait(Wopi $wopi, Rights $asked): WopiAccess {
+		$this->setupManager->tearDown();
+		return $this->now($wopi, $asked);
 	}
 
 	/**

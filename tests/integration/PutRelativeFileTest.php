@@ -9,8 +9,11 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\HandlerStack;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\WopiTokenIssuer;
+use OCP\IConfig;
 use OCP\Server;
 
 /**
@@ -126,24 +129,118 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertNull($this->davFileId($this->u1, '/escape.odt'));
 	}
 
-	/** @return array<string, array{string, string, string}> target, document, the name " (2)" would give */
-	public static function freeNamesOverTheLengthLimit(): array {
-		$atLimit = str_repeat('a', 245) . '.docx';
-		$oneShort = str_repeat('b', 242) . '.docx';
+	/** @return array<string, array{string, string}> the target as sent, in UTF-7, and the name the copy gets */
+	public static function namesThatAreRepaired(): array {
 		return [
-			'a taken name at the limit' => [$atLimit, $atLimit, str_repeat('a', 245) . ' (2).docx'],
-			'an extension giving a taken name at the limit' => ['.docx', $atLimit, str_repeat('a', 245) . ' (2).docx'],
-			'a taken name that " (2)" takes one over' => [$oneShort, $oneShort, str_repeat('b', 242) . ' (2).docx'],
+			'a control character' => ['Re+AAE-port.odt', 'Report.odt'],
+			'an ending Nextcloud keeps for itself' => ['Copy.odt.part', 'Copy.odt'],
+			'two such endings' => ['Copy.odt.filepart.part', 'Copy.odt'],
+			'too long' => [str_repeat('n', 300) . '.odt', str_repeat('n', 246) . '.odt'],
+			'too long in bytes only' => [mb_convert_encoding(str_repeat('日', 100) . '.odt', 'UTF-7', 'UTF-8'), str_repeat('日', 82) . '.odt'],
 		];
 	}
 
-	/** A free name is the requested one plus " (2)": past the 250-byte limit, the target is refused and nothing is created. */
-	#[\PHPUnit\Framework\Attributes\DataProvider('freeNamesOverTheLengthLimit')]
-	public function testAFreeNameOverTheLengthLimitIsRefused(string $target, string $document, string $freeName): void {
-		$file = $this->upload($this->u1, 'template.odt', '/' . $document);
+	/** As the spec: a suggested name that isn't allowed is changed into one that is, never refused. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('namesThatAreRepaired')]
+	public function testASuggestedNameThatIsNotAllowedIsRepaired(string $target, string $name): void {
+		$this->deleteIfExists($this->u1, '/' . $name);
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
 		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
 
-		$this->assertStatus(400, $editor->putRelative('copy', $target), 'Save As');
-		$this->assertNull($this->davFileId($this->u1, '/' . $freeName));
+		$response = $editor->putRelative('a copy', $target);
+
+		$this->assertStatus(200, $response, 'Save As');
+		$this->assertSame($name, self::json($response)['Name']);
+		$this->assertSame('a copy', $this->davContent($this->u1, '/' . rawurlencode($name)));
+	}
+
+	public function testACharacterTheAdminForbidsIsReplaced(): void {
+		$config = Server::get(IConfig::class);
+		$before = $config->getSystemValue('forbidden_filename_characters', null);
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$config->setSystemValue('forbidden_filename_characters', [':']);
+		try {
+			self::waitForWebServerConfig();
+			$response = $editor->putRelative('a copy', 'Minutes 10:30.odt');
+		} finally {
+			$before === null ? $config->deleteSystemValue('forbidden_filename_characters') : $config->setSystemValue('forbidden_filename_characters', $before);
+			self::waitForWebServerConfig();
+		}
+
+		$this->assertStatus(200, $response, 'Save As');
+		$this->assertSame('Minutes 10_30.odt', self::json($response)['Name']);
+	}
+
+	/** The " (2)" of the next free name can break a rule the wanted name keeps. */
+	public function testAFreeNameTheAdminForbidsIsRefused(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
+		$this->upload($this->u1, 'template.odt', '/taken-by-another.odt');
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$config = Server::get(IConfig::class);
+		$before = $config->getSystemValue('forbidden_filename_characters', null);
+		$config->setSystemValue('forbidden_filename_characters', ['(']);
+		try {
+			self::waitForWebServerConfig();
+			$response = $editor->putRelative('a copy', 'taken-by-another.odt');
+		} finally {
+			$before === null ? $config->deleteSystemValue('forbidden_filename_characters') : $config->setSystemValue('forbidden_filename_characters', $before);
+			self::waitForWebServerConfig();
+		}
+
+		$this->assertStatus(400, $response, 'Save As');
+	}
+
+	/** Core counts up the last number in brackets before the last period, and never finishes with one this long. */
+	public function testANumberTooLongToCountUpGetsOneOfItsOwn(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
+		foreach (['y (99999999999999999999).(5)', 'y (1.0E+20).(5)'] as $name) {
+			$this->userFolder($this->u1)->newFile($name, 'the other file');
+		}
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$stack = HandlerStack::create();
+		$stack->push(static::$editor->signingMiddleware());
+
+		$response = $editor->through(new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'timeout' => 20, 'handler' => $stack]))->putRelative('a copy', 'y (99999999999999999999).(5)');
+
+		$this->assertStatus(200, $response, 'Save As');
+		$this->assertSame('y (99999999999999999999) (2).(5)', self::json($response)['Name']);
+	}
+
+	/** Taking out a control character must not turn a target into a path or nothing, nor a repair change its type. */
+	public function testATargetWithoutANameOrItsTypeOnceRepairedIsRefused(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+
+		$this->assertStatus(400, $editor->putRelative('escape', '+AAE-..'), 'the parent folder');
+		$this->assertStatus(400, $editor->putRelative('escape', '+AAE-'), 'nothing left');
+		$this->assertStatus(400, $editor->putRelative('a copy', 'n.' . str_repeat('x', 300)), 'a type that does not fit');
+	}
+
+	/** @return array<string, array{string, string, string}> target, document, the copy's name */
+	public static function takenNamesAtTheLengthLimit(): array {
+		$atLimit = str_repeat('a', 245) . '.docx';
+		$oneShort = str_repeat('b', 242) . '.docx';
+		return [
+			'a taken name at the limit' => [$atLimit, $atLimit, str_repeat('a', 241) . '.docx'],
+			'an extension giving a taken name at the limit' => ['.docx', $atLimit, str_repeat('a', 241) . '.docx'],
+			'a taken name that " (2)" takes one over' => [$oneShort, $oneShort, str_repeat('b', 241) . '.docx'],
+		];
+	}
+
+	/** A free name is the requested one plus " (2)": where that passes the 250-byte limit, the name is shortened. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('takenNamesAtTheLengthLimit')]
+	public function testAFreeNameOverTheLengthLimitIsShortened(string $target, string $document, string $freeName): void {
+		$this->deleteIfExists($this->u1, '/' . $freeName);
+		$file = $this->upload($this->u1, 'template.odt', '/' . $document);
+		$before = $this->davContent($this->u1, '/' . $document);
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+
+		$response = $editor->putRelative('copy', $target);
+
+		$this->assertStatus(200, $response, 'Save As');
+		$this->assertSame($freeName, self::json($response)['Name']);
+		$this->assertSame('copy', $this->davContent($this->u1, '/' . $freeName));
+		$this->assertSame($before, $this->davContent($this->u1, '/' . $document), 'the document is untouched');
 	}
 }

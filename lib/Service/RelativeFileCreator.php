@@ -10,19 +10,18 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
+use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Exception\RelativeTargetExistsException;
-use OCA\Office\Exception\RelativeTargetNotAllowedException;
+use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Wopi\BrowserFacingUrl;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
-use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IURLGenerator;
-use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
 
 /**
@@ -30,24 +29,13 @@ use OCP\Lock\LockedException;
  * name without overwriting anything, and how the editor is told about it.
  */
 final class RelativeFileCreator {
-	/**
-	 * The folder is held while the name is picked and the file is written. The body is spooled
-	 * before that, so the hold is the write from the spool to storage, long only on slow or remote
-	 * storage. Requests into one folder queue behind each other: 30 s (120 tries, 250 ms apart) is
-	 * a request's whole wait, not a wait per holder. Then 503, which Euro-Office reports as a
-	 * failed save without retrying.
-	 */
-	private const LOCK_ATTEMPTS = 120;
-	private const LOCK_RETRY_MICROSECONDS = 250_000;
-
 	public function __construct(
 		private IRootFolder $rootFolder,
-		private ILockingProvider $lockingProvider,
+		private FolderLock $folderLock,
+		private IFilenameValidator $filenameValidator,
 		private WopiTokenIssuer $tokenIssuer,
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
-		private IFilenameValidator $filenameValidator,
-		private Sleeper $sleeper,
 	) {
 	}
 
@@ -83,24 +71,19 @@ final class RelativeFileCreator {
 	 *
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
-	 * @throws RelativeTargetNotAllowedException if the free name is not allowed, e.g. " (2)" takes it past the length limit
-	 * @throws LockedException if another request holds the folder for too long
+	 * @throws WopiRequestRefused if another request holds the folder for too long
+	 * @throws FreeNameNotAllowedException if the name is taken and the next free one isn't allowed
+	 * @throws LockedException if the new file is locked
 	 * @throws NotPermittedException
 	 */
 	public function create(Folder $folder, string $name, bool $exactName, $content): File {
-		$key = 'office/put-relative/' . $folder->getId();
-		$this->acquire($key);
-		try {
+		return $this->folderLock->whileHeld($folder, function () use ($folder, $name, $exactName, $content): File {
 			$taken = $exactName ? $this->nodeAt($folder, $name) : null;
 			if ($taken !== null) {
 				throw new RelativeTargetExistsException($taken->getId());
 			}
-			$target = $exactName ? $name : $this->freeName($folder, $name);
-			$file = $folder->newFile($target, $content);
-		} finally {
-			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
-		}
-		return $file;
+			return $folder->newFile($exactName ? $name : FreeName::in($this->filenameValidator, $folder, $name), $content);
+		});
 	}
 
 	/** The node named $name in $folder, or null: one lookup, so nothing removes it between two. */
@@ -110,22 +93,6 @@ final class RelativeFileCreator {
 		} catch (NotFoundException) {
 			return null;
 		}
-	}
-
-	/**
-	 * The next free name in $folder. The requested name was checked; the free one can be longer,
-	 * and core would only refuse it while writing.
-	 *
-	 * @throws RelativeTargetNotAllowedException
-	 */
-	private function freeName(Folder $folder, string $name): string {
-		$free = $folder->getNonExistingName($name);
-		try {
-			$this->filenameValidator->validateFilename($free);
-		} catch (InvalidPathException $e) {
-			throw new RelativeTargetNotAllowedException('The free name for the copy is not allowed', 0, $e);
-		}
-		return $free;
 	}
 
 	/**
@@ -154,20 +121,5 @@ final class RelativeFileCreator {
 			'HostEditUrl' => $page,
 			'HostViewUrl' => $page,
 		];
-	}
-
-	/** @throws LockedException */
-	private function acquire(string $key): void {
-		for ($attempt = 1; ; $attempt++) {
-			try {
-				$this->lockingProvider->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
-				return;
-			} catch (LockedException $e) {
-				if ($attempt >= self::LOCK_ATTEMPTS) {
-					throw $e;
-				}
-				$this->sleeper->sleep(self::LOCK_RETRY_MICROSECONDS);
-			}
-		}
 	}
 }

@@ -12,13 +12,15 @@ namespace OCA\Office\Controller;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Exception\RelativeTargetExistsException;
-use OCA\Office\Exception\RelativeTargetNotAllowedException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\FolderLock;
+use OCA\Office\Service\FreeName;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
@@ -37,12 +39,12 @@ use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\Files\File;
+use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
-use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
@@ -53,10 +55,10 @@ use Psr\Log\LoggerInterface;
 
 class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
-	// Nextcloud's file name limit (oc_filecache), checked by IFilenameValidator.
-	private const int MAX_NAME_BYTES = 250;
 	// PostMessageOrigin for a session without an origin: a URL, so an editor's postMessage to it doesn't throw, whose origin is opaque and matches no page.
 	private const string NO_ORIGIN = 'about:invalid';
+	/** Both editors give up on a rename after 30 s: refuse well before that, or it happens after they said it failed. */
+	private const int RENAME_WAIT_SECONDS = 10;
 
 	private ?WopiRequestContext $context = null;
 
@@ -73,6 +75,7 @@ class WopiController extends Controller {
 		private WopiFileLocation $fileLocation,
 		private RelativeFileCreator $relativeFiles,
 		private EncryptionKeyLoader $encryptionKeyLoader,
+		private FolderLock $folderLock,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -513,8 +516,10 @@ class WopiController extends Controller {
 		// Overwriting isn't supported; asking for it matters only when the exact target exists.
 		$overwrite = $exact !== '' && strcasecmp($this->request->getHeader('X-WOPI-OverwriteRelativeTarget'), 'true') === 0;
 
-		// An empty name, a path separator or '..' is refused, not rewritten into something else.
 		$name = $exact !== '' ? WopiFileName::decode($exact) : WopiFileName::suggested($suggested, $source->getName());
+		if ($name !== null && $exact === '') {
+			$name = WopiFileName::repaired($this->filenameValidator, $name);
+		}
 		if ($name === null || trim($name) === '' || !WopiFileName::isAllowed($this->filenameValidator, $name)) {
 			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		}
@@ -544,7 +549,7 @@ class WopiController extends Controller {
 			$response = new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
 			$response->addHeader('X-WOPI-Lock', $this->currentLockId($e->fileId));
 			return $response;
-		} catch (RelativeTargetNotAllowedException) {
+		} catch (FreeNameNotAllowedException) {
 			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		} catch (NotPermittedException) {
 			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
@@ -608,7 +613,7 @@ class WopiController extends Controller {
 	 */
 	private static function nameMaxLength(string $currentName): int {
 		$extension = pathinfo($currentName, PATHINFO_EXTENSION);
-		return self::MAX_NAME_BYTES - ($extension !== '' ? strlen($extension) + 1 : 0);
+		return WopiFileName::MAX_BYTES - ($extension !== '' ? strlen($extension) + 1 : 0);
 	}
 
 	private function handleRenameFile(int $fileId, File $file): Http\Response {
@@ -617,8 +622,35 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-RequestedName is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$newBaseName = (string)WopiFileName::decode($requestedName);
+		try {
+			$folder = $file->getParent();
+			// move() writes over a file that has the name, so picking a free one and moving hold the folder.
+			return $this->folderLock->whileHeld($folder, fn (): Http\Response => $this->renameIn($folder, $fileId, $requestedName), self::RENAME_WAIT_SECONDS);
+		} catch (OwnerLockedException) {
+			return $this->lockConflict('', 'File is locked by another user');
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
+		} catch (\Throwable $e) {
+			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
 
+	/**
+	 * The rename itself, in a folder that may have been waited for: the file, the rights to it, its
+	 * lock and its name are looked up here and not before.
+	 *
+	 * @throws WopiRequestRefused
+	 */
+	private function renameIn(Folder $folder, int $fileId, string $requestedName): Http\Response {
+		$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Rename));
+		if (!$access->rights->has(WopiRight::Rename)) {
+			throw WopiRequestRefused::forbidden('The session lost the right to rename while it waited for the folder');
+		}
+		$file = $access->file;
+
+		$newBaseName = (string)WopiFileName::decode($requestedName);
 		// Euro-Office cuts a name to FileNameMaxLength in UTF-16 code units, which in UTF-8 can be
 		// up to three times as many bytes. Keep the longest start that fits, on a character
 		// boundary, and answer with the name that was kept.
@@ -627,9 +659,7 @@ class WopiController extends Controller {
 		$newName = $extension !== '' ? $newBaseName . '.' . $extension : $newBaseName;
 		// A name that isn't valid UTF-7 decodes to null, refused here as an empty one.
 		if ($newBaseName === '' || !WopiFileName::isAllowed($this->filenameValidator, $newName)) {
-			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
-			$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
-			return $response;
+			return $this->nameRefused();
 		}
 
 		// Lock check: an active lock must be matched by the client's X-WOPI-Lock.
@@ -641,37 +671,34 @@ class WopiController extends Controller {
 			}
 		}
 
-		// Reject if a file with the requested name already exists in the same directory.
+		// The folder that is held is the one the file was in when the request came.
+		$parent = $file->getParent();
+		if ($parent->getId() !== $folder->getId()) {
+			return $this->lockConflict($this->currentLockId($fileId), 'The file was moved to another folder');
+		}
+		if (FreeName::isTakenBy($file, $parent, $newName)) {
+			return new JSONResponse(['Name' => $file->getName()]);
+		}
 		try {
-			$file->getParent()->get($newName);
-			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
-			$response->addHeader('X-WOPI-InvalidFileNameError', 'A file with that name already exists');
-			return $response;
-		} catch (NotFoundException) {
-			// Target name is free — proceed with rename.
+			$newPath = $parent->getPath() . '/' . FreeName::in($this->filenameValidator, $parent, $newName);
+		} catch (FreeNameNotAllowedException) {
+			return $this->nameRefused();
 		}
 
-		$newPath = $file->getParent()->getPath() . '/' . $newName;
-
-		try {
-			try {
-				$this->lockManager->runInScope(
-					new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
-					static function () use (&$file, $newPath): void {
-						$file = $file->move($newPath);
-					},
-				);
-			} catch (NoLockProviderException|PreConditionNotMetException) {
+		$this->lockManager->runInScope(
+			new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
+			static function () use (&$file, $newPath): void {
 				$file = $file->move($newPath);
-			} catch (OwnerLockedException) {
-				return $this->lockConflict('', 'File is locked by another user');
-			}
-		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
-		}
+			},
+		);
 
 		return new JSONResponse(['Name' => $file->getName()]);
+	}
+
+	private function nameRefused(): JSONResponse {
+		$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
+		$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');
+		return $response;
 	}
 
 	/**

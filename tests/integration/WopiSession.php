@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Promise\PromiseInterface;
 use Psr\Http\Message\ResponseInterface;
 
 /**
@@ -135,11 +136,16 @@ final class WopiSession {
 	}
 
 	public function rename(string $requestedName): ResponseInterface {
+		return $this->last = $this->renameAsync($requestedName)->wait();
+	}
+
+	/** The rename as it is sent, for a test that does something before it is answered. */
+	public function renameAsync(string $requestedName): PromiseInterface {
 		$headers = ['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => $requestedName];
 		if ($this->lockId !== null) {
 			$headers['X-WOPI-Lock'] = $this->lockId;
 		}
-		return $this->last = $this->http->post($this->url(''), ['headers' => $this->withTimestamp($headers)]);
+		return $this->http->postAsync($this->url(''), ['headers' => $this->withTimestamp($headers)]);
 	}
 
 	/**
