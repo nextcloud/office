@@ -14,6 +14,7 @@ use GuzzleHttp\Handler\CurlMultiHandler;
 use GuzzleHttp\Promise\PromiseInterface;
 use OC\Lock\DBLockingProvider;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Constants;
 use OCP\Files\File;
 use OCP\Files\Node;
 use OCP\IDBConnection;
@@ -21,6 +22,7 @@ use OCP\ITempManager;
 use OCP\IUserManager;
 use OCP\Lock\ILockingProvider;
 use OCP\Server;
+use OCP\Share\IManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 
@@ -93,6 +95,16 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertSame('changed meanwhile', $this->davContent($this->u1, '/reports/owner-name.odt'));
 	}
 
+	/** A restored version is older than the file was when the save arrived. */
+	public function testAWaitingSaveFromEuroOfficeDoesNotReplaceARestoredVersion(): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'owner');
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file, -3600));
+
+		$this->assertStatus(409, $response, 'PutFile');
+		$this->assertSame('changed meanwhile', $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
 	/** The room can be gone by the end of the wait: the document must not be cut off where the quota ends. */
 	#[DataProvider('setups')]
 	public function testASaveThatNoLongerFitsAfterTheWaitLeavesTheDocumentAlone(string $setup): void {
@@ -123,12 +135,12 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	}
 
 	/** Past the lock this test holds and office's own in Files, as a writer does between two of the save's tries. */
-	private function change(File $file): void {
+	private function change(File $file, int $seconds = 60): void {
 		$path = $file->getStorage()->getLocalFile($file->getInternalPath());
 		$this->assertIsString($path);
 		file_put_contents($path, 'changed meanwhile');
-		touch($path, time() + 60);
-		$file->getStorage()->getUpdater()->update($file->getInternalPath(), time() + 60);
+		touch($path, time() + $seconds);
+		$file->getStorage()->getUpdater()->update($file->getInternalPath(), time() + $seconds);
 	}
 
 	/** @return array<string, array{string}> */
@@ -140,9 +152,11 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	public function testAShareMadeReadOnlyDuringTheWaitRefusesTheSave(string $setup): void {
 		[$file, $share, $save] = $this->openInCollabora($setup);
 
-		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, function () use ($share): void {
-			$this->updateShare($this->u1, $share['id'], ['permissions' => 1]);
-		});
+		// Not over HTTP: a slow server can take longer for that than the save waits.
+		$shares = Server::get(IManager::class);
+		$readOnly = $shares->getShareById('ocinternal:' . $share['id'])->setPermissions(Constants::PERMISSION_READ);
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, static fn () => $shares->updateShare($readOnly));
 
 		$this->assertStatus(403, $response, 'PutFile');
 		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/reports/owner-name.odt'));
