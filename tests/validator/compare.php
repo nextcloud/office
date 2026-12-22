@@ -16,12 +16,12 @@ declare(strict_types=1);
 function compareValidatorOutput(string $output, string $knownFailures): array {
 	preg_match_all('/^\s*(Pass|Fail): (\S+)/m', $output, $matches, PREG_SET_ORDER);
 	$failed = [];
-	$passed = 0;
+	$passed = [];
 	foreach ($matches as [, $status, $name]) {
 		if ($status === 'Fail') {
 			$failed[] = $name;
 		} else {
-			$passed++;
+			$passed[] = $name;
 		}
 	}
 
@@ -29,11 +29,14 @@ function compareValidatorOutput(string $output, string $knownFailures): array {
 		array_map('trim', explode("\n", $knownFailures)),
 		static fn (string $line): bool => $line !== '' && !str_starts_with($line, '#'),
 	);
+	// "<name> may-pass" is for a case that fails only sometimes: its pass isn't reported.
+	$mayPass = preg_filter('/\s+may-pass$/', '', $known);
+	$known = preg_replace('/\s+may-pass$/', '', $known);
 
 	return [
 		'newFailures' => array_values(array_diff($failed, $known)),
-		'nowPassing' => array_values(array_diff($known, $failed)),
-		'passed' => $passed,
+		'nowPassing' => array_values(array_diff($known, $failed, array_intersect($mayPass, $passed))),
+		'passed' => count($passed),
 	];
 }
 
