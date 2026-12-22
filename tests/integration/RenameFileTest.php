@@ -141,6 +141,23 @@ final class RenameFileTest extends ScenarioTestCase {
 		$this->assertSame($file, $this->davFileId($this->u1, '/rename-revoked/doc.odt'));
 	}
 
+	/** Needs files_lock, which tests/run-integration.sh enables. */
+	public function testAFileLockedInFilesDuringTheWaitIsNotRenamed(): void {
+		$file = $this->documents('rename-files-lock');
+		$this->share($this->u1, ['path' => '/rename-files-lock', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::ALL]);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+
+		[$renamed] = $this->renamesWaitingWhile('rename-files-lock', [[$editor, 'Wanted']], function () use ($file): void {
+			$locked = static::$http->put('/ocs/v2.php/apps/files_lock/lock/' . $file, ['auth' => [$this->u1, self::PASSWORD], 'headers' => ['OCS-APIRequest' => 'true']]);
+			$this->assertStatus(200, $locked, 'the owner locks the file in Files');
+		});
+
+		$this->assertStatus(409, $renamed, 'RENAME_FILE');
+		$this->assertSame('', $renamed->getHeaderLine('X-WOPI-Lock'));
+		$this->assertSame($file, $this->davFileId($this->u1, '/rename-files-lock/doc.odt'), 'the file keeps its name');
+		$this->assertNull($this->davFileId($this->u1, '/rename-files-lock/Wanted.odt'));
+	}
+
 	public function testALockTakenOverDuringTheWaitRefusesTheRename(): void {
 		$file = $this->documents('rename-relocked');
 		$editor = $this->editing($this->u1, $file);
