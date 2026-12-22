@@ -23,6 +23,7 @@ use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\FreeName;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
 use OCA\Office\Service\WopiFileLocation;
@@ -83,6 +84,7 @@ class WopiController extends Controller {
 		private FilesLockMirror $filesLock,
 		private FileVersion $fileVersion,
 		private SaveLock $saveLock,
+		private ReaderWait $readerWait,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -262,6 +264,7 @@ class WopiController extends Controller {
 		int $fileId,
 	): JSONResponse {
 		$file = $this->context()->file;
+		$mtimeOnArrival = $file->getMTime();
 
 		// A save without the lock is refused before its body is copied, and the lock is checked
 		// again before the write. PHP usually has the whole body before the script starts, so
@@ -279,6 +282,9 @@ class WopiController extends Controller {
 
 			$saveLock = null;
 			try {
+				// Before the checks below: they must see the file as it is after the wait.
+				$waited = $this->readerWait->untilWritable($file);
+
 				// Before the file is looked up again, so that what is found can't change until the write.
 				$saveLock = $file->getSize() > 0 ? null : $this->saveLock->take($fileId);
 
@@ -310,6 +316,12 @@ class WopiController extends Controller {
 				if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
 					$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
 					return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
+				}
+				// What changed the file during a wait can be a newer save of the same session: refused, as
+				// it was when a save didn't wait. The session's next save is written.
+				if ($waited && $coolTimestamp === '' && $file->getMTime() !== $mtimeOnArrival) {
+					$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
+					return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
 				}
 				if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
 					$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [

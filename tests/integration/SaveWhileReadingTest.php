@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\CurlMultiHandler;
+use GuzzleHttp\Promise\PromiseInterface;
+use OC\Lock\DBLockingProvider;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\File;
+use OCP\Files\Node;
+use OCP\IDBConnection;
+use OCP\ITempManager;
+use OCP\Lock\ILockingProvider;
+use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\ResponseInterface;
+
+/**
+ * A save that arrives while the file is in use: u1 owns it, and in most tests
+ * someone else edits it through a share.
+ */
+final class SaveWhileReadingTest extends ScenarioTestCase {
+	/** Larger than the socket buffers, so that the server is still sending while the reader pauses. */
+	private const int SIZE = 30 * 1024 * 1024;
+
+	/** What the last save sent. */
+	private string $body = '';
+
+	public function testASaveDuringAShortDownloadIsWrittenOnceItEnds(): void {
+		$this->userFolder($this->u1)->newFolder('/reports');
+		$file = $this->userFolder($this->u1)->newFile('/reports/owner-name.odt', random_bytes(self::SIZE));
+		$this->share($this->u1, ['path' => '/reports/owner-name.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
+		$recipientFileId = $this->davFileId($this->u2, '/owner-name.odt');
+		$this->assertNotNull($recipientFileId);
+		$session = $this->open($this->u2, $recipientFileId, EditorProfile::euroOffice());
+		$info = json_decode((string)$session->checkFileInfo()->getBody(), true);
+		$this->assertSame(200, $session->lock()->getStatusCode());
+
+		$versions = $this->davVersions($this->u1, $file->getId());
+
+		$save = [$this->wopiContentsUrl((int)$session->fileId(), $session->token()), [
+			'X-WOPI-Override' => 'PUT',
+			'X-WOPI-Lock' => (string)$session->lockId(),
+			'X-LOOL-WOPI-Timestamp' => $info['LastModifiedTime'],
+		]];
+		[$received, $response] = $this->whileDownloading($this->u1, '/reports/owner-name.odt', $save);
+
+		$this->assertStatus(200, $response, 'PutFile');
+		$this->assertSame(self::SIZE, $received, 'the download was not cut short');
+		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
+		$this->assertCount(count($versions) + 1, $this->davVersions($this->u1, $file->getId()), 'one version more, whatever the number of tries');
+	}
+
+	/** @return array<string, array{string}> how the person saving reaches u1's /reports/owner-name.odt */
+	public static function setups(): array {
+		return [
+			'the owner' => ['owner'],
+			'a share of the folder' => ['folder share'],
+			'a share of the file' => ['file share'],
+			'a link to the folder' => ['folder link'],
+			'a link to the file' => ['file link'],
+		];
+	}
+
+	#[DataProvider('setups')]
+	public function testAChangeDuringTheWaitIsNotOverwritten(string $setup): void {
+		[$file, , $save] = $this->openInCollabora($setup);
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file));
+
+		$this->assertStatus(409, $response, 'PutFile');
+		$this->assertSame(['COOLStatusCode' => 1010], json_decode((string)$response->getBody(), true));
+		$this->assertSame('changed meanwhile', $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	/** The change can be a newer save of the same session. */
+	#[DataProvider('setups')]
+	public function testAWaitingSaveFromEuroOfficeDoesNotReplaceANewerOne(string $setup): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), $setup);
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file));
+
+		$this->assertStatus(409, $response, 'PutFile');
+		$this->assertSame('changed meanwhile', $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	/** Past the lock this test holds and office's own in Files, as a writer does between two of the save's tries. */
+	private function change(File $file): void {
+		$path = $file->getStorage()->getLocalFile($file->getInternalPath());
+		$this->assertIsString($path);
+		file_put_contents($path, 'changed meanwhile');
+		touch($path, time() + 60);
+		$file->getStorage()->getUpdater()->update($file->getInternalPath(), time() + 60);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function shares(): array {
+		return array_diff_key(self::setups(), ['the owner' => true]);
+	}
+
+	#[DataProvider('shares')]
+	public function testAShareMadeReadOnlyDuringTheWaitRefusesTheSave(string $setup): void {
+		[$file, $share, $save] = $this->openInCollabora($setup);
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, function () use ($share): void {
+			$this->updateShare($this->u1, $share['id'], ['permissions' => 1]);
+		});
+
+		$this->assertStatus(403, $response, 'PutFile');
+		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	/** Its folder is being moved, say. */
+	public function testASaveToASharedFileWaitsForItsOwnersFolder(): void {
+		[, , $save] = $this->openInCollabora('file share');
+
+		$response = $this->whileLocked($this->userFolder($this->u1)->get('/reports'), ILockingProvider::LOCK_EXCLUSIVE, $save);
+
+		$this->assertStatus(200, $response, 'PutFile');
+		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	/** @return array{File, ?array<string, mixed>, array{string, array<string, string>}} u1's file, the share if any, and the save: its URL and headers */
+	private function openInCollabora(string $setup): array {
+		return $this->openIn(EditorProfile::collabora(), $setup);
+	}
+
+	/** @return array{File, ?array<string, mixed>, array{string, array<string, string>}} as openInCollabora() */
+	private function openIn(EditorProfile $editor, string $setup): array {
+		$this->userFolder($this->u1)->newFolder('/reports');
+		$file = $this->upload($this->u1, 'template.odt', '/reports/owner-name.odt');
+		[$shared, $permissions] = str_starts_with($setup, 'folder') ? ['/reports', 15] : ['/reports/owner-name.odt', 3];
+		$share = match (true) {
+			$setup === 'owner' => null,
+			str_ends_with($setup, 'link') => $this->share($this->u1, ['path' => $shared, 'shareType' => 3, 'permissions' => $permissions]),
+			default => $this->share($this->u1, ['path' => $shared, 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => $permissions]),
+		};
+		$session = match ($setup) {
+			'owner' => $this->open($this->u1, $file, $editor),
+			'folder share', 'file share' => $this->open($this->u2, $file->getId(), $editor),
+			'folder link' => $this->openShare($share['token'], $editor, '/owner-name.odt'),
+			'file link' => $this->openShare($share['token'], $editor),
+		};
+		$info = json_decode((string)$session->checkFileInfo()->getBody(), true);
+		$this->assertSame(200, $session->lock()->getStatusCode());
+		return [$file, $share, [$this->wopiContentsUrl((int)$session->fileId(), $session->token()), [
+			'X-WOPI-Override' => 'PUT',
+			'X-WOPI-Lock' => (string)$session->lockId(),
+			$editor->timestampHeader => $info['LastModifiedTime'],
+		]]];
+	}
+
+	/**
+	 * Sends a save while this process holds a lock, runs $meanwhile once the save is waiting, then lets go.
+	 *
+	 * @param array{string, array<string, string>} $save
+	 * @param \Closure(): void $meanwhile
+	 */
+	private function whileLocked(Node $node, int $lock, array $save, ?\Closure $meanwhile = null): ResponseInterface {
+		// As the web server keeps its locks: the server's test bootstrap has this process keep them in memory.
+		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
+		$node->getStorage()->acquireLock($node->getInternalPath(), $lock, $locks);
+		try {
+			$response = $this->sendUntilItWaits($save);
+			$meanwhile?->__invoke();
+		} finally {
+			$node->getStorage()->releaseLock($node->getInternalPath(), $lock, $locks);
+		}
+		return $response->wait();
+	}
+
+	/**
+	 * Sends a save and returns once it waits for the file. The server copies the body to a temporary
+	 * file just before it tries the lock, so that copy shows how far it is, however slow it is.
+	 *
+	 * @param array{string, array<string, string>} $save
+	 */
+	private function sendUntilItWaits(array $save): PromiseInterface {
+		$sending = new CurlMultiHandler();
+		$http = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]);
+		$this->body = 'saved ' . bin2hex(random_bytes(8));
+		$copies = Server::get(ITempManager::class)->getTempBaseDir() . '/oc_tmp_*';
+
+		$response = $http->postAsync($save[0], ['headers' => $save[1], 'body' => $this->body]);
+		$copied = false;
+		for ($until = microtime(true) + 30; !$copied && microtime(true) < $until && $response->getState() === 'pending';) {
+			$sending->tick();
+			$copied = in_array($this->body, array_map(static fn (string $copy): string|false => @file_get_contents($copy), glob($copies) ?: []), true);
+		}
+		// From the copy to the first try of the lock.
+		for ($until = microtime(true) + 0.5; microtime(true) < $until;) {
+			$sending->tick();
+		}
+		$this->assertSame('pending', $response->getState(), 'the save waits');
+		$this->assertTrue($copied, 'the save got as far as its body');
+		return $response;
+	}
+
+	/**
+	 * Sends a save while another process downloads a file, pausing after its first bytes until the
+	 * save waits. Returns how many bytes that process received, and the answer to the save.
+	 *
+	 * @param array{string, array<string, string>} $save
+	 * @return array{int, ResponseInterface}
+	 */
+	private function whileDownloading(string $uid, string $path, array $save): array {
+		$reader = <<<'PHP'
+			[, $url, $auth] = $argv;
+			$in = fopen($url, 'rb', false, stream_context_create(['http' => ['header' => 'Authorization: Basic ' . $auth]]));
+			$received = strlen(fread($in, 8192));
+			echo "reading\n";
+			fgets(STDIN);
+			while (!feof($in)) {
+				$received += strlen(fread($in, 65536));
+			}
+			echo $received, "\n";
+			PHP;
+		$process = proc_open(
+			[PHP_BINARY, '-r', $reader, '--', self::baseUrl() . '/remote.php/dav/files/' . $uid . $path, base64_encode($uid . ':' . self::PASSWORD)],
+			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
+			$pipes,
+		);
+		$this->assertIsResource($process);
+		try {
+			$this->assertSame("reading\n", fgets($pipes[1]));
+			$response = $this->sendUntilItWaits($save);
+			fwrite($pipes[0], "go on\n");
+			return [(int)fgets($pipes[1]), $response->wait()];
+		} finally {
+			fclose($pipes[0]);
+			fclose($pipes[1]);
+			proc_terminate($process);
+			proc_close($process);
+		}
+	}
+}

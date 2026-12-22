@@ -20,6 +20,7 @@ use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
 use OCA\Office\Service\Sleeper;
@@ -388,7 +389,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
-		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class))) extends WopiController {
+		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class)), Server::get(ReaderWait::class)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://temp', 'r+b');
