@@ -774,6 +774,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		// The editor signs, but no keys are cached: the proof check looks the token up before it refreshes.
 		$this->headers = ['X-WOPI-Proof' => 'proof'];
 		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('isAvailable')->willReturn(true);
 		$discovery->method('getProofKeys')->willReturn(null);
 		$discovery->expects($this->once())->method('refreshProofKeys')->willReturn(null);
 		$cacheFactory = $this->createMock(ICacheFactory::class);

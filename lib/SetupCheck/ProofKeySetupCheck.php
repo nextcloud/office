@@ -59,7 +59,7 @@ final class ProofKeySetupCheck implements ISetupCheck {
 		}
 
 		if (!$this->discovery->isAvailable()) {
-			return SetupResult::info($this->l10n->t('Whether the editor server signs its requests is not known until its discovery is read.'));
+			return SetupResult::error($this->l10n->t('No discovery from the editor server is stored, so Nextcloud refuses every request from the editor server and documents can\'t be opened or saved. Run "occ office:check" or save the Nextcloud Office admin settings.'));
 		}
 
 		if ($this->discovery->getProofKeys() !== null) {

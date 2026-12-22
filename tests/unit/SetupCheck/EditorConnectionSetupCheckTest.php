@@ -102,7 +102,7 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
 		$this->assertStringContainsString(': the answer was not WOPI discovery. Documents', (string)$result->getDescription());
-		$this->assertStringContainsString('Documents can\'t be opened until it is read.', (string)$result->getDescription());
+		$this->assertStringContainsString('Documents can\'t be opened or saved until it is read.', (string)$result->getDescription());
 	}
 
 	public function testSaysWhenTheAnswerWasTooLarge(): void {
@@ -161,13 +161,23 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
-		$this->assertSame('Discovery has not been read from http://eo yet. Run "occ office:check" or save the Nextcloud Office admin settings.', $result->getDescription());
+		$this->assertSame('No discovery from http://eo is stored, so documents can\'t be opened or saved. Run "occ office:check" or save the Nextcloud Office admin settings.', $result->getDescription());
 	}
 
 	public function testOnlyInformsWhenDiscoveryIsStoredFromBeforeFetchesWereRecorded(): void {
 		$this->storedDiscovery(true);
 
 		$this->assertSame(SetupResult::INFO, $this->check->run()->getSeverity());
+	}
+
+	public function testFailsWhenNoDiscoveryIsStoredThoughAFetchIsRecorded(): void {
+		$this->storedDiscovery(false);
+		$this->fetchLog->recordSuccess('http://eo');
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertSame('No discovery from http://eo is stored, so documents can\'t be opened or saved. Run "occ office:check" or save the Nextcloud Office admin settings.', $result->getDescription());
 	}
 
 	public function testIgnoresTheRecordOfAPreviousEditorServer(): void {

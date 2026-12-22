@@ -78,12 +78,13 @@ class DiscoveryService {
 
 	/**
 	 * The stored discovery document, or null before the first successful fetch from the current
-	 * `wopi_url`. Never fetches.
+	 * `wopi_url`, however that is spelled (see EditorSettingsWriter::normalise()). Never fetches.
 	 */
 	public function get(): ?string {
 		$stored = $this->appConfig->getValueString(Application::APP_ID, self::DISCOVERY_CONFIG, '', lazy: true);
 		[$url, $xml] = array_pad(explode("\n", $stored, 2), 2, '');
-		return $url === $this->getEditorUrl() && $xml !== '' ? $xml : null;
+		$sameEditor = EditorSettingsWriter::normalise($url) === EditorSettingsWriter::normalise($this->getEditorUrl());
+		return $sameEditor && $xml !== '' ? $xml : null;
 	}
 
 	/**
@@ -474,7 +475,8 @@ class DiscoveryService {
 		// Rewrite the internal wopi_url origin to the public_wopi_url origin so browsers can reach the editor.
 		// NC server fetches discovery via the internal Docker hostname (wopi_url); the browser must use the
 		// public hostname (public_wopi_url).  Mirrors the eurooffice DocumentServerInternalUrl/DocumentServerUrl split.
-		$internalUrl = $this->getEditorUrl();
+		// Without white space a hand-set value may carry, as the stored discovery is found.
+		$internalUrl = EditorSettingsWriter::normalise($this->getEditorUrl());
 		$publicUrl = rtrim($this->appConfig->getValueString('office', 'public_wopi_url', ''), '/');
 		if ($publicUrl !== '' && $internalUrl !== '' && str_starts_with($urlsrc, $internalUrl)) {
 			$urlsrc = $publicUrl . substr($urlsrc, strlen($internalUrl));

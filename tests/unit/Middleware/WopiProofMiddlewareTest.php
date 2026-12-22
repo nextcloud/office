@@ -14,6 +14,7 @@ use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
+use OCA\Office\Exception\UnknownEditorException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
 use OCA\Office\Http\AccessTokenReader;
@@ -52,6 +53,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 	private array $params = [];
 	private string $requestUri;
 	private ?WopiProofKeys $keys;
+	// Whether discovery is stored for the configured editor server.
+	private bool $known = true;
 	private int $now = 1793016000 + 60;
 	private DiscoveryService&MockObject $discoveryService;
 	private WopiMapper&MockObject $wopiMapper;
@@ -80,6 +83,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('getProofKeys')->willReturnCallback(fn (): ?WopiProofKeys => $this->keys);
+		$this->discoveryService->method('isAvailable')->willReturnCallback(fn (): bool => $this->known);
 		$this->discoveryService->method('editorReachableUrl')->willReturnCallback(
 			static fn (string $url): string => str_replace(self::NC_BASE, self::CALLBACK_BASE, $url),
 		);
@@ -427,5 +431,58 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$factory->method('createLocal')->willReturn(new MemoryCache());
 
 		return $factory;
+	}
+
+	private function assertRefusedForAnUnknownEditor(): void {
+		try {
+			$this->middleware->beforeController($this->wopiController(), 'getFile');
+			$this->fail('the request was let through');
+		} catch (UnknownEditorException) {
+			$this->assertSame(WopiProofOutcome::Refused, $this->requestProof->outcome());
+		}
+	}
+
+	public function testRefusesASignedRequestWhileNoDiscoveryIsStoredWhateverKeysAreLeft(): void {
+		$this->known = false;
+
+		$this->assertRefusedForAnUnknownEditor();
+	}
+
+	public function testRefusesAnUnsignedRequestWhileNoDiscoveryIsStored(): void {
+		$this->known = false;
+		$this->keys = null;
+		$this->headers = [];
+
+		$this->assertRefusedForAnUnknownEditor();
+	}
+
+	public function testLeavesAnUnknownTokenToTheGateWhileNoDiscoveryIsStored(): void {
+		$this->known = false;
+		$this->token = 'unknown';
+		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+
+		$this->assertLeftToTheGate();
+	}
+
+	public function testReadsDiscoveryForATokenOfThisServerAndThenChecksTheProof(): void {
+		$this->known = false;
+		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturnCallback(function (): ?WopiProofKeys {
+			$this->known = true;
+			return $this->keys;
+		});
+
+		$this->middleware->beforeController($this->wopiController(), 'getFile');
+
+		$this->assertSame(WopiProofOutcome::Verified, $this->requestProof->outcome());
+	}
+
+	public function testAnswers503ForAnUnknownEditorAndLogsItApartFromABadProof(): void {
+		$this->logger->expects($this->exactly(2))->method('warning');
+
+		$proof = $this->middleware->afterException($this->wopiController(), 'getFile', new WopiProofException('Invalid X-WOPI-Proof'));
+		$unknown = $this->middleware->afterException($this->wopiController(), 'getFile', new UnknownEditorException());
+
+		$this->assertSame(500, $proof->getStatus());
+		$this->assertSame(503, $unknown->getStatus());
 	}
 }

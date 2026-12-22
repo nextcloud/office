@@ -82,8 +82,7 @@ final class EditorSettingsWriter {
 
 		$wopiUrl = $urls['wopi_url'];
 		// Set by hand, the stored URL may have slashes or white space around it: it still counts as
-		// the same editor, so its proof keys stay. A discovery read under a spelling with white space
-		// is only found again after the next successful fetch.
+		// the same editor, so its proof keys and stored discovery stay.
 		$editorChanged = $wopiUrl !== self::normalise($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''));
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', $urls['public_wopi_url']);

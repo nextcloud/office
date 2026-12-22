@@ -204,6 +204,14 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('<stored/>', $this->service->get());
 	}
 
+	/** A URL set by hand may carry white space or slashes; saving it clean is the same editor. */
+	public function testGetFindsADocumentStoredUnderAnotherSpellingOfTheSameAddress(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->write('discovery', " http://eo/ \n<stored/>", lazy: true);
+
+		$this->assertSame('<stored/>', $this->service->get());
+	}
+
 	public function testGetNeverFetchesEvenWhenNothingIsStored(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->clientService->expects($this->never())->method('newClient');
@@ -1179,6 +1187,22 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$url = $this->service->buildEditorUrl(
 			'http://eo/hosting/wopi/word/edit?<rs=DC_LLCC&><wopisrc=WOPI_SOURCE&>&',
+			'http://nc.local/wopi',
+			'tok',
+		);
+
+		$this->assertStringStartsWith('https://eo.public.example.com/hosting/wopi/word/edit?wopisrc=', $url);
+	}
+
+	/** Set by hand, the address may have white space around it, and its discovery is still used. */
+	public function testBuildEditorUrlSwapsToPublicWopiUrlWithWhiteSpaceAroundTheAddress(): void {
+		$this->mockAppConfig([
+			'wopi_url' => ' http://eo/ ',
+			'public_wopi_url' => 'https://eo.public.example.com',
+		]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://eo/hosting/wopi/word/edit?<wopisrc=WOPI_SOURCE&>&',
 			'http://nc.local/wopi',
 			'tok',
 		);

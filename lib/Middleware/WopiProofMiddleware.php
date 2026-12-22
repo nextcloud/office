@@ -11,6 +11,7 @@ namespace OCA\Office\Middleware;
 
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Exception\ExpiredTokenException;
+use OCA\Office\Exception\UnknownEditorException;
 use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Exception\WopiProofException;
 use OCA\Office\Http\AccessTokenReader;
@@ -33,7 +34,8 @@ use Psr\Log\LoggerInterface;
  * WOPI endpoints are public and authorised by the access token alone. When the editor
  * publishes proof keys, also require its signature, so a token copied out of a browser
  * (e.g. on a "hide download" share) can't be used to fetch or overwrite the file directly.
- * Editors that don't sign are let through; the admin page warns about it.
+ * Editors that don't sign are let through; the admin page warns about it. While no discovery is
+ * stored for the configured editor, whether it signs isn't known and every request is refused.
  */
 final class WopiProofMiddleware extends Middleware {
 	private ?bool $hasValidToken = null;
@@ -55,6 +57,21 @@ final class WopiProofMiddleware extends Middleware {
 	public function beforeController($controller, $methodName): void {
 		if (!$controller instanceof WopiController) {
 			return;
+		}
+
+		// Keys still stored don't decide it: they may be another editor's.
+		if (!$this->discoveryService->isAvailable()) {
+			if (!$this->hasValidToken()) {
+				// The gate answers 401.
+				$this->requestProof->record(WopiProofOutcome::Unverified);
+				return;
+			}
+			// Rate limited. Rather than waiting for the background job.
+			$this->discoveryService->refreshProofKeys();
+			if (!$this->discoveryService->isAvailable()) {
+				$this->requestProof->record(WopiProofOutcome::Refused);
+				throw new UnknownEditorException();
+			}
 		}
 
 		$keys = $this->discoveryService->getProofKeys();
@@ -140,9 +157,13 @@ final class WopiProofMiddleware extends Middleware {
 
 	#[\Override]
 	public function afterException($controller, $methodName, \Exception $exception): Response {
-		if (!$exception instanceof WopiProofException) {
-			throw $exception;
-		}
+		[$status, $throttleKey] = match (true) {
+			// WOPI's answer for a failed proof, not 403.
+			$exception instanceof WopiProofException => [Http::STATUS_INTERNAL_SERVER_ERROR, 'wopi-proof-rejected'],
+			// Try again later: neither editor takes it for a deleted file or an ended session.
+			$exception instanceof UnknownEditorException => [Http::STATUS_SERVICE_UNAVAILABLE, 'wopi-editor-unknown'],
+			default => throw $exception,
+		};
 
 		$context = [
 			// The route's fileId is the caller's text; only its number is logged.
@@ -150,12 +171,11 @@ final class WopiProofMiddleware extends Middleware {
 			'reason' => $exception->getMessage(),
 			'remoteAddress' => $this->request->getRemoteAddress(),
 		];
-		if ($this->logThrottle->allows('wopi-proof-rejected', 300)) {
+		if ($this->logThrottle->allows($throttleKey, 300)) {
 			$this->logger->warning('Rejected WOPI request for file {fileId} from {remoteAddress}: {reason} (repeats within 5 minutes are logged at debug level)', $context);
 		} else {
 			$this->logger->debug('Rejected WOPI request for file {fileId} from {remoteAddress}: {reason}', $context);
 		}
-		// WOPI's answer for a failed proof, not 403.
-		return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		return new JSONResponse([], $status);
 	}
 }

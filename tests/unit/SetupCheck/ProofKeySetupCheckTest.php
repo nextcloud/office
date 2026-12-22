@@ -92,18 +92,20 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
 	}
 
+	public function testFailsWhileNoDiscoveryIsStoredForTheAddress(): void {
+		$this->discovery->method('isAvailable')->willReturn(false);
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertStringContainsString('refuses every request from the editor server', (string)$result->getDescription());
+	}
+
 	public function testAnUnreachableEditorIsLeftToTheConnectionCheck(): void {
 		$this->discoveryWithKeys(true);
 		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('refused'));
 
 		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
-	}
-
-	public function testDoesNotGuessBeforeDiscoveryIsRead(): void {
-		$this->discovery->method('isAvailable')->willReturn(false);
-		$this->discovery->expects($this->never())->method('getProofKeys');
-
-		$this->assertSame(SetupResult::INFO, $this->check->run()->getSeverity());
 	}
 
 	public function testHasNothingToCheckWithoutAnEditorServer(): void {

@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use GuzzleHttp\Client;
+use OCA\Office\AppInfo\Application;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorSettingsWriter;
+use OCP\IAppConfig;
+use OCP\Server;
+use Psr\Http\Message\ResponseInterface;
+
+/**
+ * WOPI requests are answered only while discovery is stored for the configured editor server:
+ * without it, it isn't known whose requests they are or whether that editor signs them.
+ */
+class WopiUnknownEditorTest extends IntegrationTestCase {
+	// Nothing listens on the discard port.
+	private const string NOT_ANSWERING = 'http://127.0.0.1:9';
+
+	private Client $unsigned;
+	private ?StubEditor $other = null;
+	private int $fileId;
+	private string $token;
+	private string $path;
+
+	protected function setUp(): void {
+		$this->unsigned = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false]);
+		// Empty, so an editor may save it without a lock.
+		$file = $this->createTestFile('unknown-editor.docx', '');
+		$this->fileId = $file->getId();
+		$this->token = $this->generateToken($file)->token();
+		$this->path = $this->wopiFilesUrl($this->fileId, $this->token);
+	}
+
+	protected function tearDown(): void {
+		static::$editor->serveDiscovery(true);
+		static::$editor->signDiscovery(true);
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->setValueString(Application::APP_ID, 'wopi_url', static::$editor->url);
+		$discovery = Server::get(DiscoveryService::class);
+		$discovery->resetCache();
+		self::assertTrue($discovery->refresh(force: true), 'back to the stub editor');
+		$this->other?->stop();
+		$this->other = null;
+		self::waitForWebServerConfig();
+	}
+
+	/** What the admin settings and occ office:setup do. */
+	private function saveEditorUrl(string $url): void {
+		Server::get(EditorSettingsWriter::class)->save($url, '', '', false);
+		self::waitForWebServerConfig();
+	}
+
+	private function checkFileInfo(?StubEditor $signer): ResponseInterface {
+		return $this->unsigned->get($this->path, [
+			'headers' => $signer?->proofHeaders($this->token, self::baseUrl() . $this->path) ?? [],
+		]);
+	}
+
+	private function putFile(?StubEditor $signer): ResponseInterface {
+		$path = $this->wopiContentsUrl($this->fileId, $this->token);
+
+		return $this->unsigned->post($path, [
+			'headers' => ($signer?->proofHeaders($this->token, self::baseUrl() . $path) ?? []) + ['X-WOPI-Override' => 'PUT'],
+			'body' => 'replaced',
+		]);
+	}
+
+	private function assertRefused(ResponseInterface $response): void {
+		$this->assertSame(503, $response->getStatusCode());
+		// Office's refusal answers with an empty list; another 503 doesn't.
+		$this->assertSame('[]', (string)$response->getBody());
+	}
+
+	private function assertEveryRequestRefused(): void {
+		$this->assertRefused($this->checkFileInfo(static::$editor));
+		$this->assertRefused($this->checkFileInfo(null));
+		$this->assertRefused($this->putFile(static::$editor));
+		$this->assertRefused($this->putFile(null));
+		$this->assertSame('', static::$userFolder->get('unknown-editor.docx')->getContent(), 'nothing was saved');
+	}
+
+	public function testRefusesEveryRequestAfterTheAddressChangedToOneThatDoesNotAnswer(): void {
+		$this->saveEditorUrl(self::NOT_ANSWERING);
+
+		$this->assertEveryRequestRefused();
+	}
+
+	public function testRefusesEveryRequestWithNoAddress(): void {
+		$this->saveEditorUrl('');
+
+		$this->assertEveryRequestRefused();
+	}
+
+	/** `occ config:app:set` leaves the previous editor's keys behind. */
+	public function testRefusesThePreviousEditorWhenOnlyTheAddressValueChanged(): void {
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::NOT_ANSWERING);
+		self::waitForWebServerConfig();
+
+		$this->assertRefused($this->checkFileInfo(static::$editor));
+		$this->assertRefused($this->putFile(static::$editor));
+	}
+
+	public function testAnswersTheNewEditorOnceItsDiscoveryIsRead(): void {
+		$this->other = StubEditor::start();
+		$this->saveEditorUrl($this->other->url);
+
+		$this->assertSame(200, $this->checkFileInfo($this->other)->getStatusCode());
+		$this->assertSame(500, $this->checkFileInfo(static::$editor)->getStatusCode());
+	}
+
+	public function testAnswersAnEditorWithoutProofKeys(): void {
+		static::$editor->signDiscovery(false);
+		$discovery = Server::get(DiscoveryService::class);
+		$discovery->resetCache();
+		$this->assertTrue($discovery->refresh(force: true));
+		self::waitForWebServerConfig();
+
+		$this->assertSame(200, $this->checkFileInfo(null)->getStatusCode());
+	}
+
+	public function testKeepsAnsweringAKnownEditorWhenReadingItsDiscoveryFails(): void {
+		static::$editor->serveDiscovery(false);
+		$this->assertFalse(Server::get(DiscoveryService::class)->refresh(force: true));
+		self::waitForWebServerConfig();
+
+		$this->assertSame(200, $this->checkFileInfo(static::$editor)->getStatusCode());
+		$this->assertSame(200, $this->putFile(static::$editor)->getStatusCode());
+	}
+
+	public function testAnUnknownTokenIsStill401(): void {
+		$this->saveEditorUrl(self::NOT_ANSWERING);
+
+		$response = $this->unsigned->get($this->wopiFilesUrl($this->fileId, 'not-a-token-this-server-issued'));
+
+		$this->assertSame(401, $response->getStatusCode());
+	}
+}
