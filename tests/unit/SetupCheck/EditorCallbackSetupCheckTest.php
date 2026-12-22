@@ -13,10 +13,12 @@ use OCA\Office\Service\WopiAllowlist;
 use OCA\Office\SetupCheck\EditorCallbackSetupCheck;
 use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCA\Office\Tests\Unit\Support\SetupCheckFakes;
+use OCP\IConfig;
 use OCP\Security\Ip\IFactory;
 use OCP\Security\Ip\IRange;
 use OCP\Security\ITrustedDomainHelper;
 use OCP\SetupCheck\SetupResult;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class EditorCallbackSetupCheckTest extends TestCase {
@@ -25,6 +27,8 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 
 	/** @var list<string> */
 	private array $trustedHosts = ['nc.example.com'];
+	/** @var array<string, mixed> config.php, as a fresh install behind one name has it */
+	private array $systemConfig = ['trusted_domains' => ['localhost', 'nc.example.com']];
 	private EditorCallbackSetupCheck $check;
 
 	protected function setUp(): void {
@@ -38,7 +42,10 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 			}
 			return $this->createMock(IRange::class);
 		});
-		$this->check = new EditorCallbackSetupCheck($this->fakeAppConfig(), $trusted, new WopiAllowlist($ipFactory), $this->fakeL10n());
+		$config = $this->createMock(IConfig::class);
+		$config->method('getSystemValue')->willReturnCallback(fn (string $key, mixed $default = '') => $this->systemConfig[$key] ?? $default);
+		$config->method('getSystemValueString')->willReturnCallback(fn (string $key, string $default = ''): string => $this->systemConfig[$key] ?? $default);
+		$this->check = new EditorCallbackSetupCheck($this->fakeAppConfig(), $config, $trusted, new WopiAllowlist($ipFactory), $this->fakeL10n());
 		$this->appConfigValues['wopi_url'] = 'http://eo';
 	}
 
@@ -184,6 +191,56 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertStringContainsString('…', $description);
 		$this->assertStringNotContainsString('admin', $description);
 		$this->assertStringNotContainsString('cret', $description);
+	}
+
+	/** @return array<string, array{array<string, mixed>}> */
+	public static function severalAddresses(): array {
+		return [
+			'two domains' => [['trusted_domains' => ['localhost', 'nc.example.com', 'cloud.example.com']]],
+			'a name and an address' => [['trusted_domains' => [0 => 'nc.example.com', 2 => '10.0.0.5']]],
+			'two ports of one host' => [['trusted_domains' => ['nc.example.com', 'nc.example.com:8443']]],
+			'a wildcard' => [['trusted_domains' => ['localhost', '*.example.com']]],
+			// The host is only overwritten for requests from that proxy.
+			'overwritehost for one proxy' => [['trusted_domains' => ['nc.example.com', 'cloud.example.com'], 'overwritehost' => 'nc.example.com', 'overwritecondaddr' => '^10\\.0\\.0\\.1$']],
+		];
+	}
+
+	/** @param array<string, mixed> $system */
+	#[DataProvider('severalAddresses')]
+	public function testWarnsWithoutACallbackUrlWhenOneDocumentCanGetSeveralAddresses(array $system): void {
+		$this->systemConfig = $system;
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::WARNING, $result->getSeverity());
+		$this->assertSame('Nextcloud has more than one trusted domain, but no callback URL is set. People who open the same document under different domains can\'t edit it together. Set the callback URL in the Nextcloud Office admin settings, or with "occ office:setup --callback-url=<URL>".', (string)$result->getDescription());
+	}
+
+	/** @return array<string, array{array<string, mixed>}> */
+	public static function oneAddress(): array {
+		return [
+			'one domain' => [['trusted_domains' => ['nc.example.com']]],
+			// Only the server itself opens Nextcloud under these.
+			'loopback names beside one domain' => [['trusted_domains' => ['localhost', 'localhost:8080', '127.0.0.1', '::1', '[::1]:8080', 'nc.example.com']]],
+			'the same domain twice' => [['trusted_domains' => ['nc.example.com', 'NC.example.com']]],
+			'none' => [[]],
+			'overwritehost' => [['trusted_domains' => ['nc.example.com', 'cloud.example.com'], 'overwritehost' => 'nc.example.com']],
+		];
+	}
+
+	/** @param array<string, mixed> $system */
+	#[DataProvider('oneAddress')]
+	public function testDoesNotWarnWhenEveryoneGetsTheSameAddress(array $system): void {
+		$this->systemConfig = $system;
+
+		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
+	}
+
+	public function testACallbackUrlGivesOneAddressUnderAnyNumberOfDomains(): void {
+		$this->systemConfig = ['trusted_domains' => ['nc.example.com', 'cloud.example.com']];
+		$this->appConfigValues['callback_url'] = 'https://nc.example.com';
+
+		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
 	}
 
 	public function testHasNothingToCheckWithoutAnEditorServer(): void {
