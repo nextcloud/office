@@ -11,11 +11,11 @@ namespace OCA\Office;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\NewDocumentTypes;
 use OCP\App\IAppManager;
 use OCP\Capabilities\ICapability;
 use OCP\Capabilities\IInitialStateExcludedCapability;
-use OCP\IAppConfig;
 use OCP\IUserSession;
 
 /**
@@ -30,15 +30,15 @@ final class Capabilities implements ICapability, IInitialStateExcludedCapability
 	public function __construct(
 		private IAppManager $appManager,
 		private IUserSession $userSession,
-		private IAppConfig $appConfig,
+		private EditingAvailability $editing,
 		private DiscoveryService $discoveryService,
 		private NewDocumentTypes $newDocumentTypes,
 	) {
 	}
 
 	/**
-	 * Nothing for a guest, for a user outside the groups the app is limited to, or while no editor
-	 * server is set: none of them can open anything with it.
+	 * Nothing for a guest, for a user outside the groups the app is limited to, or while editing
+	 * in office is off: none of them can open anything with it.
 	 *
 	 * @return array{}|array{office: array{version: string, mimetypes: list<string>, mimetypesNoDefaultOpen: list<string>, direct_editing: bool, templates: bool}}
 	 */
@@ -46,7 +46,7 @@ final class Capabilities implements ICapability, IInitialStateExcludedCapability
 	public function getCapabilities(): array {
 		if ($this->userSession->getUser() === null
 			|| !$this->appManager->isEnabledForUser(Application::APP_ID)
-			|| $this->appConfig->getValueString(Application::APP_ID, 'wopi_url', '') === '') {
+			|| !$this->editing->isActive()) {
 			return [];
 		}
 
