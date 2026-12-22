@@ -77,7 +77,7 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
 		$this->assertSame(
 			'Nextcloud could not read the editor server\'s discovery from http://eo/hosting/discovery at @' . $this->now . ': there was no usable answer (cURL error 7).'
-			. ' Office keeps using the copy read at @' . ($this->now - 900) . '. The Nextcloud log has the details. Run "occ office:check" to try again now.',
+			. ' Nextcloud Office keeps using the copy read at @' . ($this->now - 900) . '. The Nextcloud log has the details. Run "occ office:check" to try again now.',
 			$result->getDescription(),
 		);
 	}
@@ -122,7 +122,7 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 
 		$description = (string)$this->check->run()->getDescription();
 
-		$this->assertStringContainsString('Office keeps using the stored copy.', $description);
+		$this->assertStringContainsString('Nextcloud Office keeps using the stored copy.', $description);
 		$this->assertStringNotContainsString('can\'t be opened', $description);
 	}
 
@@ -161,7 +161,7 @@ final class EditorConnectionSetupCheckTest extends TestCase {
 		$result = $this->check->run();
 
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
-		$this->assertSame('Discovery has not been read from http://eo yet. Run "occ office:check" or save the Office admin settings.', $result->getDescription());
+		$this->assertSame('Discovery has not been read from http://eo yet. Run "occ office:check" or save the Nextcloud Office admin settings.', $result->getDescription());
 	}
 
 	public function testOnlyInformsWhenDiscoveryIsStoredFromBeforeFetchesWereRecorded(): void {

@@ -225,7 +225,8 @@ is in the page of whoever opened the document, the app also checks the caller:
   Euro-Office signs when its WOPI keys are configured (its images generate them with
   `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor has
   published keys, a discovery without them is only accepted when an admin saves the
-  Office settings, so a fetch that reached something else can't switch the check off.
+  Nextcloud Office settings, so a fetch that reached something else can't switch the
+  check off.
   The integration tests run against a stub editor that publishes a proof key and signs
   their requests.
 - **Allowlist.** `occ config:app:set office wopi_allowlist --value="10.0.0.0/24 192.0.2.7"`

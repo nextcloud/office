@@ -48,7 +48,7 @@ final class EditorCallbackSetupCheckTest extends TestCase {
 		$this->assertSame(SetupResult::SUCCESS, $result->getSeverity());
 		$this->assertStringContainsString('Whether the editor server reaches the address users open Nextcloud at, and whether its address is in the WOPI allowlist, is not tested from here', (string)$result->getDescription());
 		$this->assertStringContainsString('Requests the WOPI allowlist turns away are only in the Nextcloud log.', (string)$result->getDescription());
-		$this->assertStringNotContainsString('Saves from the Office editor server', (string)$result->getDescription(), 'that check can\'t see them');
+		$this->assertStringNotContainsString('Saves from the Nextcloud Office editor server', (string)$result->getDescription(), 'that check can\'t see them');
 	}
 
 	public function testPassesWithATrustedCallbackUrl(): void {

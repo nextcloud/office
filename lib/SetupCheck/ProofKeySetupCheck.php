@@ -41,7 +41,7 @@ final class ProofKeySetupCheck implements ISetupCheck {
 
 	#[\Override]
 	public function getName(): string {
-		return $this->l10n->t('Office editor server proof keys');
+		return $this->l10n->t('Nextcloud Office editor server proof keys');
 	}
 
 	#[\Override]
@@ -53,7 +53,7 @@ final class ProofKeySetupCheck implements ISetupCheck {
 
 		$state = $this->fetchLog->forEditor($editorUrl);
 		if ($state !== null && $state->failedAt !== null && $state->isFailing() && $state->problem === DiscoveryFetchProblem::ProofKeysDropped) {
-			return SetupResult::error($this->l10n->t('At %s the editor server\'s discovery had no proof keys any more. Nextcloud keeps checking the editor\'s requests against the keys it knew, so if the editor stopped signing them, no document can be opened or saved. Turn proof keys back on in the editor server, or accept discovery without them: save the Office admin settings, or run "occ office:setup --accept-unsigned-discovery".', [
+			return SetupResult::error($this->l10n->t('At %s the editor server\'s discovery had no proof keys any more. Nextcloud keeps checking the editor\'s requests against the keys it knew, so if the editor stopped signing them, no document can be opened or saved. Turn proof keys back on in the editor server, or accept discovery without them: save the Nextcloud Office admin settings, or run "occ office:setup --accept-unsigned-discovery".', [
 				$this->dateTimeFormatter->formatDateTime($state->failedAt),
 			]));
 		}

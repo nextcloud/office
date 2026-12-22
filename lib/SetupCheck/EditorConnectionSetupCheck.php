@@ -45,7 +45,7 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 
 	#[\Override]
 	public function getName(): string {
-		return $this->l10n->t('Office editor server');
+		return $this->l10n->t('Nextcloud Office editor server');
 	}
 
 	#[\Override]
@@ -72,8 +72,8 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 			};
 			$fallback = match (true) {
 				!$stored => $this->l10n->t('Documents can\'t be opened until it is read.'),
-				$state->succeededAt !== null => $this->l10n->t('Office keeps using the copy read at %s.', [$this->time($state->succeededAt)]),
-				default => $this->l10n->t('Office keeps using the stored copy.'),
+				$state->succeededAt !== null => $this->l10n->t('Nextcloud Office keeps using the copy read at %s.', [$this->time($state->succeededAt)]),
+				default => $this->l10n->t('Nextcloud Office keeps using the stored copy.'),
 			};
 			return SetupResult::error(
 				$this->l10n->t('Nextcloud could not read the editor server\'s discovery from %1$s at %2$s: %3$s.', [$shownUrl . '/hosting/discovery', $this->time($failedAt), $why])
@@ -87,7 +87,7 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 		if ($succeededAt === null) {
 			return $stored
 				? SetupResult::info($this->l10n->t('Discovery from %s is stored, but when it was last read is not recorded yet. The background job records it within 15 minutes; "occ office:check" reads it now.', [$shownUrl]))
-				: SetupResult::error($this->l10n->t('Discovery has not been read from %s yet. Run "occ office:check" or save the Office admin settings.', [$shownUrl]));
+				: SetupResult::error($this->l10n->t('Discovery has not been read from %s yet. Run "occ office:check" or save the Nextcloud Office admin settings.', [$shownUrl]));
 		}
 
 		if ($succeededAt < $this->timeFactory->getTime() - self::STALE_AFTER) {
