@@ -49,8 +49,8 @@ final class EditorSettingsWriter {
 					throw new InvalidEditorSettingException("$field is not valid UTF-8");
 				}
 				// Before parse_url(), which rewrites them.
-				if (preg_match('/\p{Cc}/u', $value) === 1) {
-					throw new InvalidEditorSettingException("$field must not contain control characters");
+				if (preg_match('/[\s\p{Cc}]/u', $value) === 1) {
+					throw new InvalidEditorSettingException("$field must not contain spaces or control characters");
 				}
 				$parsed = parse_url($value);
 				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
