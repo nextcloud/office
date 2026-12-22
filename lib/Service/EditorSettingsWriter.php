@@ -56,6 +56,10 @@ final class EditorSettingsWriter {
 				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
 					throw new InvalidEditorSettingException("$field must use the http or https scheme");
 				}
+				// "http://" with its slashes dropped still has a scheme.
+				if (($parsed['host'] ?? '') === '') {
+					throw new InvalidEditorSettingException("$field must have a host name");
+				}
 				if (isset($parsed['user']) || isset($parsed['pass'])) {
 					throw new InvalidEditorSettingException("$field must not contain credentials");
 				}

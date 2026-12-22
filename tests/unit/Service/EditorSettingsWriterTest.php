@@ -196,6 +196,32 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->assertSame(self::STORED, $this->config);
 	}
 
+	/** @return array<string, array{string, string, string, string}> */
+	public static function urlsWithoutAHost(): array {
+		$rows = [];
+		// What a script makes of an empty host name.
+		foreach (['http://', 'https:///', 'http:'] as $url) {
+			$rows["editor URL $url"] = [$url, '', '', 'wopi_url'];
+			$rows["public URL $url"] = ['https://new-eo.example.com', $url, '', 'public_wopi_url'];
+			$rows["callback URL $url"] = ['https://new-eo.example.com', '', $url, 'callback_url'];
+		}
+		return $rows;
+	}
+
+	#[DataProvider('urlsWithoutAHost')]
+	public function testAUrlWithoutAHostSavesNothing(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, string $field): void {
+		try {
+			$this->writer()->save($wopiUrl, $publicWopiUrl, $callbackUrl, true);
+			$this->fail('expected the URL to be refused');
+		} catch (InvalidEditorSettingException $e) {
+			$this->assertSame("$field must have a host name", $e->getMessage());
+		}
+
+		$this->assertSame(self::STORED, $this->config);
+		$this->assertSame(0, $this->resets, 'the proof keys stay');
+		$this->assertSame([], $this->fetches);
+	}
+
 	/** A failure after the settings are written says so: they are in force, the discovery isn't. */
 	public function testAFailureAfterSavingSaysTheSettingsWereSaved(): void {
 		$this->refreshThrows = new \RuntimeException('database gone');
