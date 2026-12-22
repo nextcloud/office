@@ -604,6 +604,10 @@ class WopiController extends Controller {
 		if ($lockId === '') {
 			return new JSONResponse(['error' => 'X-WOPI-Lock is required'], Http::STATUS_BAD_REQUEST);
 		}
+		if (SaveLock::isOffices($lockId)) {
+			// It would be taken for the lock of a save: hidden, and waited for by every other LOCK.
+			return new JSONResponse(['error' => 'X-WOPI-Lock has a prefix that is reserved'], Http::STATUS_BAD_REQUEST);
+		}
 
 		$oldLockId = $this->request->getHeader('X-WOPI-OldLock');
 		if ($oldLockId !== '') {

@@ -1326,6 +1326,27 @@ final class WopiControllerLockTest extends TestCase {
 
 	// --- LOCK ---
 
+	/** @return array<string, array{array<string, string>}> */
+	public static function locksWithTheReservedPrefix(): array {
+		return [
+			'LOCK' => [[]],
+			'LOCK with an old ID' => [['X-WOPI-OldLock' => 'lock-1']],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('locksWithTheReservedPrefix')]
+	public function testAnEditorCannotTakeALockThatLooksLikeOfficesOwn(array $headers): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		foreach (['lock', 'relock', 'refresh'] as $method) {
+			$this->wopiLockMapper->expects($this->never())->method($method);
+		}
+
+		$response = $this->controller(['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'office-save:x', ...$headers])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
+	}
+
 	public function testLockEmptyIdReturns400(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->expects($this->never())->method('lock');
