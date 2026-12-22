@@ -18,6 +18,7 @@ final class SpooledBody {
 	 */
 	public function __construct(
 		public readonly mixed $stream,
+		public readonly int $size,
 		private readonly string $path,
 	) {
 	}

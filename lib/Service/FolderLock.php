@@ -21,6 +21,8 @@ use OCP\Lock\LockedException;
  */
 final class FolderLock {
 	private const int TRIES_PER_SECOND = 4;
+	/** Another folder each time means someone keeps moving the document: give up. */
+	private const int MAX_FOLDERS = 5;
 
 	public function __construct(
 		private ILockingProvider $lockingProvider,
@@ -37,13 +39,54 @@ final class FolderLock {
 	 * @throws WopiRequestRefused if another request holds the folder for too long
 	 */
 	public function whileHeld(Folder $folder, \Closure $work, int $seconds = 30): mixed {
-		$key = 'office/put-relative/' . self::idOf($folder);
-		$this->acquire($key, $seconds * self::TRIES_PER_SECOND);
+		// Looked up once: after the wait, its path can lead to another folder.
+		$id = self::idOf($folder);
+		$this->acquire($id, $seconds * self::TRIES_PER_SECOND);
 		try {
 			return $work();
 		} finally {
-			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+			$this->release($id);
 		}
+	}
+
+	/**
+	 * As whileHeld(), for work that chooses its folder by what holds once the wait is over: $choose runs
+	 * while the folder is held. If it chooses another one, this one is let go and that one held, and it
+	 * chooses again. Never two at a time, as two requests could then wait for each other.
+	 *
+	 * @template T
+	 * @param Folder $first the one to hold first
+	 * @param \Closure(): Folder $choose
+	 * @param \Closure(Folder): T $work given the folder that was chosen, which is held
+	 * @param int $seconds the whole wait, for all folders together
+	 * @return T
+	 * @throws WopiRequestRefused if another request holds a folder for too long, or the choice keeps changing
+	 */
+	public function whileHeldAsChosen(Folder $first, \Closure $choose, \Closure $work, int $seconds = 30): mixed {
+		$held = self::idOf($first);
+		$tries = $seconds * self::TRIES_PER_SECOND;
+		for ($folders = 1; $folders <= self::MAX_FOLDERS; $folders++) {
+			$tries -= $this->acquire($held, $tries) - 1;
+			$id = $held;
+			try {
+				$chosen = $choose();
+				$held = self::idOf($chosen);
+				if ($held === $id) {
+					return $work($chosen);
+				}
+			} finally {
+				$this->release($id);
+			}
+		}
+		throw WopiRequestRefused::unavailable('The folder for the file keeps changing', new LockedException(self::keyOf($held)));
+	}
+
+	private function release(int $id): void {
+		$this->lockingProvider->releaseLock(self::keyOf($id), ILockingProvider::LOCK_EXCLUSIVE);
+	}
+
+	private static function keyOf(int $id): string {
+		return 'office/put-relative/' . $id;
 	}
 
 	/**
@@ -55,12 +98,15 @@ final class FolderLock {
 		return $id !== -1 ? $id : $folder->getId();
 	}
 
-	/** @throws WopiRequestRefused */
-	private function acquire(string $key, int $attempts): void {
+	/**
+	 * @return int which try got it
+	 * @throws WopiRequestRefused
+	 */
+	private function acquire(int $id, int $attempts): int {
 		for ($attempt = 1; ; $attempt++) {
 			try {
-				$this->lockingProvider->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
-				return;
+				$this->lockingProvider->acquireLock(self::keyOf($id), ILockingProvider::LOCK_EXCLUSIVE);
+				return $attempt;
 			} catch (LockedException $e) {
 				if ($attempt >= $attempts) {
 					throw WopiRequestRefused::unavailable('The folder for the file is busy', $e);

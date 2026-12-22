@@ -71,6 +71,11 @@ final class FolderLockTest extends TestCase {
 		return (int)substr($key, strlen('office/put-relative/'));
 	}
 
+	private function workIn(Folder $folder): string {
+		$this->events[] = 'worked in ' . $folder->getId();
+		return 'done';
+	}
+
 	private function work(): string {
 		$this->events[] = 'worked';
 		return 'done';
@@ -90,6 +95,21 @@ final class FolderLockTest extends TestCase {
 		$this->assertSame(['held 7', 'worked', 'released 7'], $this->events);
 	}
 
+	/** Its path can lead to another folder by the end of the wait: the one the work was given stays held. */
+	public function testKeepsTheFolderItWaitedFor(): void {
+		$cache = $this->createMock(ICache::class);
+		$cache->method('getId')->willReturnOnConsecutiveCalls(7, 8, 8);
+		$storage = $this->createMock(IStorage::class);
+		$storage->method('getCache')->willReturn($cache);
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getInternalPath')->willReturn('files');
+		$folder->method('getStorage')->willReturn($storage);
+
+		$this->folderLock->whileHeld($folder, $this->work(...));
+
+		$this->assertSame(['held 7', 'worked', 'released 7'], $this->events);
+	}
+
 	/** On a storage the file cache hasn't read yet. */
 	public function testHoldsAFolderTheFileCacheDoesNotKnowByTheIdItGives(): void {
 		$this->folderLock->whileHeld($this->folder(-1, given: 3), $this->work(...));
@@ -104,6 +124,49 @@ final class FolderLockTest extends TestCase {
 		} catch (\DomainException) {
 			$this->assertSame(['held 7', 'released 7'], $this->events);
 		}
+	}
+
+	public function testChoosesTheFolderOnceItIsHeld(): void {
+		$this->refusals = [7 => 1];
+		$choose = function (): Folder {
+			$this->events[] = 'chose';
+			return $this->folder(7);
+		};
+
+		$this->assertSame('done', $this->folderLock->whileHeldAsChosen($this->folder, $choose, $this->workIn(...)));
+		$this->assertSame(['slept 250000', 'held 7', 'chose', 'worked in 7', 'released 7'], $this->events);
+	}
+
+	public function testHoldsTheFolderThatIsChosenInsteadAndLetsGoOfTheFirst(): void {
+		$this->assertSame('done', $this->folderLock->whileHeldAsChosen($this->folder, fn (): Folder => $this->folder(8), $this->workIn(...)));
+		$this->assertSame(['held 7', 'released 7', 'held 8', 'worked in 8', 'released 8'], $this->events);
+	}
+
+	public function testLetsTheFolderGoWhenNoneCanBeChosen(): void {
+		try {
+			$this->folderLock->whileHeldAsChosen($this->folder, static fn (): never => throw new \DomainException('refused'), $this->workIn(...));
+			$this->fail('the refusal is passed on');
+		} catch (\DomainException) {
+			$this->assertSame(['held 7', 'released 7'], $this->events);
+		}
+	}
+
+	/** 60 waits for the first folder leave 59 for the second: 119, as for one folder. */
+	public function testTheTimeIsSharedByTheFolders(): void {
+		$this->refusals = [7 => 60, 8 => PHP_INT_MAX];
+
+		$this->assertUnavailable(fn () => $this->folderLock->whileHeldAsChosen($this->folder, fn (): Folder => $this->folder(8), $this->workIn(...)));
+		$this->assertSame([...array_fill(0, 60, 'slept 250000'), 'held 7', 'released 7', ...array_fill(0, 59, 'slept 250000')], $this->events);
+	}
+
+	public function testGivesUpOnAFolderThatKeepsChanging(): void {
+		$id = 7;
+		$next = function () use (&$id): Folder {
+			return $this->folder(++$id);
+		};
+
+		$this->assertUnavailable(fn () => $this->folderLock->whileHeldAsChosen($this->folder, $next, $this->workIn(...)));
+		$this->assertSame(['held 7', 'released 7', 'held 8', 'released 8', 'held 9', 'released 9', 'held 10', 'released 10', 'held 11', 'released 11'], $this->events);
 	}
 
 	/** @param \Closure(): mixed $hold */

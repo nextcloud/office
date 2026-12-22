@@ -63,12 +63,14 @@ final class RelativeFileCreator {
 	}
 
 	/**
-	 * Create $name in $folder with $content. With $exactName, a name already taken is refused;
+	 * Create $name with $content in the folder $choose gives. With $exactName, a name already taken is refused;
 	 * otherwise the file gets the next free name, "name (2).ext". Choosing the name and writing the
 	 * file hold a lock on the folder, as Folder::newFile() would write over a file that exists. The
 	 * content is written in the same newFile(), which for a name not yet taken needs only Create on
-	 * the folder.
+	 * the folder. Waiting for that lock can take a while, so $choose runs once it is held.
 	 *
+	 * @param Folder $first the folder to hold first: what $choose is expected to give
+	 * @param \Closure(): Folder $choose checks what the session may do now; what it throws ends the save
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
 	 * @throws WopiRequestRefused if another request holds the folder for too long
@@ -76,8 +78,8 @@ final class RelativeFileCreator {
 	 * @throws LockedException if the new file is locked
 	 * @throws NotPermittedException
 	 */
-	public function create(Folder $folder, string $name, bool $exactName, $content): File {
-		return $this->folderLock->whileHeld($folder, function () use ($folder, $name, $exactName, $content): File {
+	public function create(Folder $first, \Closure $choose, string $name, bool $exactName, $content): File {
+		return $this->folderLock->whileHeldAsChosen($first, $choose, function (Folder $folder) use ($name, $exactName, $content): File {
 			$taken = $exactName ? $this->nodeAt($folder, $name) : null;
 			if ($taken !== null) {
 				throw new RelativeTargetExistsException($taken->getId());

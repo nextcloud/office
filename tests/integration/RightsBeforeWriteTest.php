@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Promise\PromiseInterface;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
@@ -17,16 +19,19 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCP\AppFramework\Http\Response;
+use OCP\Files\Folder;
 use OCP\Files\ISetupManager;
 use OCP\IRequest;
+use OCP\IUserManager;
 use OCP\IUserSession;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 
 /**
- * What a session may do can change while the body of its save arrives. The save runs in this process
- * and the change over HTTP, as another request, at the moment the body is read.
+ * What a session may do can change while the body of its save arrives, or while a Save As waits for its
+ * folder. For the first, the save runs in this process and the change over HTTP, as another request, at the
+ * moment the body is read; for the second, both run over HTTP.
  */
 final class RightsBeforeWriteTest extends ScenarioTestCase {
 	private const string PATH = '/reports/owner-name.odt';
@@ -91,6 +96,7 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 		$noDownloads = ['attributes' => '[{"scope":"permissions","key":"download","value":false}]'];
 		return [
 			'a share of the folder, unchanged' => ['/reports', ['permissions' => 15], 200, 'beside'],
+			'a share of the folder, made read-only' => ['/reports', ['permissions' => 1], 200, 'own'],
 			'a share of the folder, downloads off' => ['/reports', $noDownloads, 501, null],
 			'a share of the folder, removed' => ['/reports', null, 404, null],
 			'a share of the file, unchanged' => [self::PATH, ['permissions' => 3], 200, 'own'],
@@ -108,6 +114,55 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 
 		$this->assertSame($status, $answer, 'PutRelativeFile');
 		$this->assertCopy($where);
+	}
+
+	/** @param ?array<string, int|string> $change */
+	#[DataProvider('copies')]
+	public function testACopyThatWaitedGoesOnlyWhereTheSessionMayStillPutIt(string $path, ?array $change, int $status, ?string $where): void {
+		$session = $this->sessionOn($path, link: false);
+
+		// A copy of a single shared file goes to the user's own folder.
+		$answer = $this->copyWaitingFor($path === self::PATH ? $this->userFolder($this->u2) : $this->reports(), $session, fn () => $this->change($change));
+
+		$this->assertSame($status, $answer, 'PutRelativeFile');
+		$this->assertCopy($where);
+	}
+
+	public function testADocumentMovedOutOfReachDuringTheWaitIsNotCopied(): void {
+		$this->newFolder($this->u1, '/elsewhere');
+		$session = $this->sessionOn('/reports', link: false);
+
+		$answer = $this->copyWaitingFor($this->reports(), $session, fn () => $this->move(self::PATH, '/elsewhere/owner-name.odt'));
+
+		$this->assertSame(404, $answer, 'PutRelativeFile');
+		$this->assertCopy(null);
+	}
+
+	public function testACopyThatNoLongerFitsAfterTheWaitIsNotCreated(): void {
+		$this->limitOwnersRoom();
+		$session = $this->sessionOn('/reports', link: false);
+
+		$answer = $this->copyWaitingFor($this->reports(), $session, $this->fillOwnersRoom(...), str_repeat('.', 300_000));
+
+		$this->assertSame(507, $answer, 'PutRelativeFile');
+		$this->assertCopy(null);
+	}
+
+	/** The folder that takes the copy instead can have less room than the one the body was measured against. */
+	public function testACopyThatMovesToTheUsersOwnFolderHasToFitThere(): void {
+		$session = $this->sessionOn('/reports', link: false);
+		$user = Server::get(IUserManager::class)->get($this->u2);
+		$this->assertNotNull($user);
+		$quota = $user->getQuota();
+		$user->setQuota('1 B');
+		try {
+			$answer = $this->during($session, self::SAVE_AS, fn () => $this->change(['permissions' => 1]));
+		} finally {
+			$user->setQuota($quota);
+		}
+
+		$this->assertSame(507, $answer, 'PutRelativeFile');
+		$this->assertCopy(null);
 	}
 
 	private function assertCopy(?string $where): void {
@@ -135,9 +190,37 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 		$change === null ? $this->unshare($this->u1, $this->share['id']) : $this->updateShare($this->u1, $this->share['id'], $change);
 	}
 
+	private function reports(): Folder {
+		$folder = $this->userFolder($this->u1)->get('/reports');
+		$this->assertInstanceOf(Folder::class, $folder);
+		return $folder;
+	}
+
 	private function move(string $from, string $to): void {
 		$home = '/remote.php/dav/files/' . $this->u1;
 		$this->assertStatus(201, static::$http->request('MOVE', $home . $from, ['auth' => [$this->u1, self::PASSWORD], 'headers' => ['Destination' => self::baseUrl() . $home . $to]]), 'the owner moves the document');
+	}
+
+	/** To 1 MB, which a save of 300 kB fits until fillOwnersRoom(). */
+	private function limitOwnersRoom(): void {
+		$owner = Server::get(IUserManager::class)->get($this->u1);
+		$this->assertNotNull($owner);
+		$owner->setQuota('1 MB');
+	}
+
+	private function fillOwnersRoom(): void {
+		$this->assertStatus(201, static::$http->put('/remote.php/dav/files/' . $this->u1 . '/upload.bin', ['auth' => [$this->u1, self::PASSWORD], 'body' => random_bytes(850_000)]), 'the owner uploads something else');
+	}
+
+	/**
+	 * Send a Save As that has to wait for $folder, with $meanwhile run during the wait, and return the
+	 * status it is answered with.
+	 *
+	 * @param \Closure(): void $meanwhile
+	 */
+	private function copyWaitingFor(Folder $folder, WopiSession $session, \Closure $meanwhile, string $body = 'saved'): int {
+		[$copied] = $this->whileFolderHeld($folder, [static fn (Client $client): PromiseInterface => $session->through($client)->putRelativeAsync($body, 'copy.odt')], $meanwhile);
+		return $copied->getStatusCode();
 	}
 
 	/**
@@ -146,7 +229,7 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 	 * @param array<string, string> $headers
 	 * @param \Closure(): void $meanwhile
 	 */
-	private function during(WopiSession $session, array $headers, \Closure $meanwhile): int {
+	private function during(WopiSession $session, array $headers, \Closure $meanwhile, string $body = 'saved'): int {
 		// As a new request starts: nothing read yet, and nobody logged in.
 		Server::get(IUserSession::class)->setVolatileActiveUser(null);
 		Server::get(ISetupManager::class)->tearDown();
@@ -161,10 +244,10 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$changed = false;
 		$controller = Server::get(WopiControllerWithBody::class);
-		$controller->receive($request, static function () use ($meanwhile, &$changed): string {
+		$controller->receive($request, static function () use ($meanwhile, $body, &$changed): string {
 			$meanwhile();
 			$changed = true;
-			return 'saved';
+			return $body;
 		});
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
