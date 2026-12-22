@@ -19,6 +19,8 @@ use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
 use OCP\Server;
+use OCP\SetupCheck\ISetupCheck;
+use OCP\SetupCheck\SetupResult;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -150,13 +152,23 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
 	}
 
-	/** Configured values are quoted in the results; occ can store bytes that aren't UTF-8. */
+	/**
+	 * Configured values are quoted in the results, and they may not be UTF-8. The result is
+	 * stubbed: of the three databases only sqlite stores such bytes.
+	 */
 	public function testReportsAsJsonAValueThatIsNotUtf8(): void {
-		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_allowlist', "127.0.0.1, eo\xff");
+		$check = $this->createStub(ISetupCheck::class);
+		$check->method('getName')->willReturn('Stub check');
+		$check->method('run')->willReturn(SetupResult::warning("These entries are ignored: eo\xff."));
+		$discovery = $this->createMock(DiscoveryService::class);
+		$discovery->method('refresh')->willReturn(true);
+		$logger = $this->createStub(LoggerInterface::class);
+		$checks = new OfficeSetupChecks(Server::get(IAppConfig::class), $discovery, Server::get(EditorCapabilitiesRefresher::class), ['stub' => $check], $logger);
+		$this->tester = new CommandTester(new CheckCommand($checks, $logger));
 
 		$this->assertSame(1, $this->check(['--output' => 'json']), $this->tester->getDisplay());
 
-		$this->assertStringContainsString("are ignored: eo\u{FFFD}.", $this->json()['checks'][1]['description']);
+		$this->assertSame("These entries are ignored: eo\u{FFFD}.", $this->json()['checks'][0]['description']);
 	}
 
 	/** Anything that stops the check, here a value stored with another type, exits 2: 1 means a warning. */
