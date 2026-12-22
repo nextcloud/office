@@ -30,9 +30,10 @@ final class SwitchRecord {
 	/**
 	 * @param bool $activated whether the switch had been made before
 	 * @param array<string, string> $apps each app's stored 'enabled' value before the switch
+	 * @param list<string> $left apps an earlier switch disabled, with Files locks left to release
 	 */
-	public function changing(bool $activated, array $apps): void {
-		$this->write(['activated' => $activated, 'apps' => $apps]);
+	public function changing(bool $activated, array $apps, array $left): void {
+		$this->write(['activated' => $activated, 'apps' => $apps] + ($left === [] ? [] : ['release' => $left]));
 	}
 
 	/** @param list<string> $apps the apps whose Files locks are left to release */
@@ -66,7 +67,8 @@ final class SwitchRecord {
 	}
 
 	/**
-	 * The apps whose Files locks a switch that disabled every app was still releasing, or null.
+	 * The disabled apps with Files locks left to release, or null if none are recorded. During a
+	 * change, only those of an earlier switch.
 	 *
 	 * @return list<string>|null
 	 */

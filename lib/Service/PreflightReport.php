@@ -22,8 +22,8 @@ final class PreflightReport {
 	 * @param list<string> $legacyApps enabled legacy apps, in the order the switch disables them
 	 * @param list<array{app: string, control: string, setting: string}> $blockingControls
 	 * @param bool $switchInProgress a run of the switch was killed before it had disabled every app
-	 * @param list<string>|null $locksLeft the apps whose Files locks a run killed after that had
-	 *                                     still to release; null if there was none
+	 * @param list<string>|null $locksLeft the disabled apps with Files locks an earlier run left to
+	 *                                     release; null if none are recorded
 	 * @param array<string, int> $appLocks files each app to disable holds a Files lock on
 	 * @param array<string, int> $openFiles files with an unexpired session in each app that tracks them
 	 */

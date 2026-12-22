@@ -86,7 +86,7 @@ final class SwitchPreflight {
 		$locksLeft = $this->record->release();
 		if ($change !== null && $activated && $apps === []) {
 			// Killed between the last disable and recording it: only the locks can be left.
-			$locksLeft = array_keys($change['apps']);
+			$locksLeft = [...array_keys($change['apps']), ...$locksLeft ?? []];
 			$change = null;
 		}
 

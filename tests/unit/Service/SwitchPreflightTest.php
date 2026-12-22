@@ -113,6 +113,13 @@ final class SwitchPreflightTest extends TestCase {
 		$this->assertFalse($report->switchInProgress);
 	}
 
+	public function testAKilledReapplyThatDisabledItsAppLeavesTheLocksOfBothSwitches(): void {
+		$report = $this->preflight([], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":true,"apps":{"eurooffice":"yes"},"release":["richdocuments"]}']]);
+
+		$this->assertTrue($report->isSwitched());
+		$this->assertSame(['eurooffice', 'richdocuments'], $report->locksLeft);
+	}
+
 	public function testAKilledRunThatHadNotMadeTheSwitchIsStillInProgress(): void {
 		// Nothing is enabled, but editing is off: more than locks is left to do.
 		$report = $this->preflight([], ['office' => ['switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}']]);

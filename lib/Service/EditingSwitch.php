@@ -52,9 +52,6 @@ final class EditingSwitch {
 			throw new SwitchRefusedException(SwitchRefusedException::EDITOR_UNREACHABLE);
 		}
 
-		// Their apps stay disabled whatever happens below, and the record is about to be replaced.
-		$left = $this->releaseLocks(array_values(array_diff($report->locksLeft ?? [], $apps)));
-
 		// disableApp overwrites the stored 'enabled' value; undo writes it back as it was. A run
 		// that was killed part-way left its record: the apps it had disabled by then are no longer
 		// enabled, so only the record knows them, and whether the switch had been made before.
@@ -65,12 +62,21 @@ final class EditingSwitch {
 		}
 		$wasActivated = $pending['activated'] ?? $report->activated;
 		$earlier = array_values(array_diff(array_keys($previous), $apps));
+		// Apps an earlier switch disabled, with locks still to release. Recorded along, and left
+		// until every app is disabled, so that a run that fails before it has changed nothing.
+		$others = array_values(array_diff($report->locksLeft ?? [], array_keys($previous)));
 
 		// Recorded first, then the flag: editing stays off while any legacy app is enabled, so a
 		// process killed part-way leaves the ones not yet disabled working, and running the
 		// switch again finishes it.
 		try {
-			$this->record->changing($wasActivated, $previous);
+			$this->record->changing($wasActivated, $previous, $others);
+		} catch (\Throwable $e) {
+			// An older record stays as it is.
+			$this->logger->error('Could not record the switch to Nextcloud Office', ['exception' => $e]);
+			throw new SwitchRefusedException(SwitchRefusedException::ACTIVATE_FAILED, [], $e);
+		}
+		try {
 			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		} catch (\Throwable $e) {
 			$this->logger->error('Could not record the switch to Nextcloud Office', ['exception' => $e]);
@@ -109,11 +115,12 @@ final class EditingSwitch {
 
 		// The switch is made. From here an app that is enabled again is the admin's rollback, and a
 		// rerun has only the locks left to release, for which it needs no editor server.
-		$this->recordReleasing($disabled);
+		$toRelease = [...$disabled, ...$others];
+		$this->recordReleasing($toRelease);
 		// Only now: an undo enables the apps again, and their locks with them are theirs to keep.
-		$outcome = $this->releaseLocks($disabled);
+		$outcome = $this->releaseLocks($toRelease);
 		$this->forgetRecord();
-		return new SwitchResult($disabled, $outcome['released'] + $left['released'], $outcome['not_released'] + $left['not_released']);
+		return new SwitchResult($disabled, $outcome['released'], $outcome['not_released']);
 	}
 
 	/**

@@ -24,6 +24,7 @@ use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\IAppConfig;
 use OCP\IConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -323,6 +324,18 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
 	}
 
+	public function testAReapplyWhoseChangeCanNotBeRecordedLeavesAnOlderRecordAsItWas(): void {
+		// Killed after its last disable; eurooffice was enabled since. richdocuments may still hold locks.
+		$record = '{"activated":false,"apps":{"richdocuments":"yes"}}';
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => $record];
+		$this->enabled = ['eurooffice'];
+		$this->failToRecord = true;
+
+		$this->refusal();
+
+		$this->assertSame($record, $this->config['office']['switch_pending']);
+	}
+
 	public function testAFailedReapplyKeepsTheListOfLocksLeft(): void {
 		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
 		$this->enabled = ['eurooffice'];
@@ -413,7 +426,7 @@ final class EditingSwitchTest extends TestCase {
 		$this->failToRecord = true;
 
 		$this->assertSame(SwitchRefusedException::ACTIVATE_FAILED, $this->refusal()->reason);
-		$this->assertSame(['discovery', 'delete office/switch_pending'], $this->calls);
+		$this->assertSame(['discovery'], $this->calls);
 	}
 
 	public function testReleasesTheDisabledAppsFilesLocksOnceTheSwitchIsDone(): void {
@@ -488,6 +501,49 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['eurooffice'], $result->disabled);
 		$this->assertEqualsCanonicalizing(['richdocuments' => 1, 'eurooffice' => 1], $result->released);
 		$this->assertArrayNotHasKey('switch_pending', $this->config['office']);
+	}
+
+	/** @return iterable<string, array{'failToActivate'|'failToDisable'}> */
+	public static function failuresOfAReapply(): iterable {
+		yield 'recording it' => ['failToActivate'];
+		yield 'disabling the app' => ['failToDisable'];
+	}
+
+	#[DataProvider('failuresOfAReapply')]
+	public function testAFailedReapplyReleasesNoLock(string $failure): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->appLocks = ['richdocuments' => [5], 'eurooffice' => [7]];
+		$this->{$failure} = $failure === 'failToDisable' ? 'eurooffice' : true;
+
+		$this->refusal();
+
+		$this->assertSame([], array_values(array_filter($this->calls, static fn (string $call): bool => str_starts_with($call, 'unlock'))));
+	}
+
+	public function testAReapplyRecordsTheLocksTheFirstSwitchLeftAlongWithItsOwnChange(): void {
+		// Killed at any point, it must leave them for the next run.
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+
+		$this->switch()->activate();
+
+		$this->assertSame([
+			'discovery',
+			'set office/switch_pending={"activated":true,"apps":{"eurooffice":"yes"},"release":["richdocuments"]}',
+			'set office/editing_activated=yes',
+			'disable eurooffice',
+			'set office/switch_pending={"release":["eurooffice","richdocuments"]}',
+			'delete office/switch_pending',
+		], $this->calls);
+	}
+
+	public function testFinishingAKilledReapplyReleasesTheLocksTheFirstSwitchLeft(): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"activated":true,"apps":{"eurooffice":"yes"},"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->appLocks = ['richdocuments' => [5], 'eurooffice' => [7]];
+
+		$this->assertSame(['eurooffice' => 1, 'richdocuments' => 1], $this->switch()->activate()->released);
 	}
 
 	public function testAFailedReapplyKeepsAnAppOfTheFirstSwitchDisabled(): void {
