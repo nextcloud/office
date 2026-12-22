@@ -50,7 +50,8 @@ class WopiTokenIssuer {
 	/**
 	 * Open a session on a file a session just created from its document (PutRelativeFile), for the same
 	 * editor. It has the editor's own rights on the copy, as if opened from Files, and ends no later
-	 * than the session that created it.
+	 * than the session that created it. Its address is that session's: the request at hand is the editor
+	 * server's, which may reach Nextcloud by another one than the user's browser.
 	 *
 	 * @throws NotPermittedException if the editor can't reach the new file
 	 */
@@ -59,10 +60,11 @@ class WopiTokenIssuer {
 	}
 
 	/**
-	 * @param ?Wopi $creator the session this one must end no later than, if any
+	 * @param ?Wopi $creator the session this one must end no later than and takes its address from, if any
 	 * @throws NotPermittedException
 	 */
 	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator): IssuedToken {
+		$serverHost = $creator?->getServerHost() ?? '';
 		$nodes = $this->rootFolder->getUserFolder($editorUid)->getById($fileId);
 
 		$file = PreferredFileNode::among($nodes);
@@ -84,7 +86,7 @@ class WopiTokenIssuer {
 			editorUid: $editorUid,
 			version: (string)$file->getMtime(),
 			ceiling: $ceiling,
-			serverHost: $this->urlGenerator->getAbsoluteURL('/'),
+			serverHost: $serverHost !== '' ? $serverHost : $this->urlGenerator->getAbsoluteURL('/'),
 			expiresBy: $creator?->getExpiry(),
 		);
 	}
