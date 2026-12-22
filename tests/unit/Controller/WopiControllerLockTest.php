@@ -201,11 +201,12 @@ final class WopiControllerLockTest extends TestCase {
 				throw new FileNameTooLongException();
 			}
 		});
+		$this->filenameValidator->method('sanitizeFilename')->willReturnCallback(static fn (string $name): string => str_replace(':', '_', $name));
 		$this->sleeper = $this->createMock(Sleeper::class);
 		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->sleeps[] = $microseconds;
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->tokenIssuer, $urlGenerator, $discovery, $this->filenameValidator);
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->tokenIssuer, $urlGenerator, $discovery);
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -1830,6 +1831,19 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([$name], array_keys($this->created));
 	}
 
+	/** As the spec: only an exact target can be refused for its name. */
+	public function testOnlyASuggestedTargetIsRepaired(): void {
+		$this->forbiddenNames = ['a:b.docx'];
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->sourceIn($this->folderTakingNewFiles(7));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $this->putRelative(['X-WOPI-RelativeTarget' => 'a:b.docx'])->getStatus());
+		$this->assertSame([], $this->created);
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => 'a:b.docx'])->getStatus());
+		$this->assertSame(['a_b.docx'], array_keys($this->created));
+	}
+
 	public function testATargetNameIsDecodedFromUtf7(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7));
@@ -1873,6 +1887,7 @@ final class WopiControllerLockTest extends TestCase {
 			'not UTF-7' => [['X-WOPI-SuggestedTarget' => 'Report+ZZZZ-.docx'], Http::STATUS_BAD_REQUEST],
 			'no target' => [[], Http::STATUS_BAD_REQUEST],
 			'both targets' => [['X-WOPI-SuggestedTarget' => 'a.docx', 'X-WOPI-RelativeTarget' => 'b.docx'], Http::STATUS_BAD_REQUEST],
+			'an exact target over the length limit' => [['X-WOPI-RelativeTarget' => str_repeat('a', 246) . '.docx'], Http::STATUS_BAD_REQUEST],
 			'an exact target that exists' => [['X-WOPI-RelativeTarget' => 'Taken.docx'], Http::STATUS_CONFLICT],
 			'an exact target to overwrite' => [['X-WOPI-RelativeTarget' => 'Taken.docx', 'X-WOPI-OverwriteRelativeTarget' => 'true'], Http::STATUS_NOT_IMPLEMENTED],
 		];
@@ -1889,27 +1904,24 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	/**
-	 * A free name is the requested one plus " (2)": at the length limit, that no longer fits.
+	 * A free name is the requested one plus " (2)": at the length limit, that no longer fits, and the name is shortened.
 	 *
-	 * @return array<string, array{string, list<string>, string, int, list<string>}>
+	 * @return array<string, array{string, list<string>, string, string}>
 	 */
 	public static function freeNamesAtTheLengthLimit(): array {
 		$atLimit = str_repeat('a', 245) . '.docx';
 		$fourShort = str_repeat('c', 241) . '.docx';
 		return [
-			'a taken name at the limit' => [$atLimit, [$atLimit], 'report.docx', Http::STATUS_BAD_REQUEST, []],
-			'an extension giving a taken name at the limit' => ['.docx', [$atLimit], $atLimit, Http::STATUS_BAD_REQUEST, []],
-			'a taken name that " (2)" takes one over' => [str_repeat('b', 242) . '.docx', [str_repeat('b', 242) . '.docx'], 'report.docx', Http::STATUS_BAD_REQUEST, []],
-			'a taken name that " (2)" takes to the limit' => [$fourShort, [$fourShort], 'report.docx', Http::STATUS_OK, [str_repeat('c', 241) . ' (2).docx']],
+			'a taken name at the limit' => [$atLimit, [$atLimit], 'report.docx', str_repeat('a', 241) . '.docx'],
+			'an extension giving a taken name at the limit' => ['.docx', [$atLimit], $atLimit, str_repeat('a', 241) . '.docx'],
+			'a taken name that " (2)" takes one over' => [str_repeat('b', 242) . '.docx', [str_repeat('b', 242) . '.docx'], 'report.docx', str_repeat('b', 241) . '.docx'],
+			'a taken name that " (2)" takes to the limit' => [$fourShort, [$fourShort], 'report.docx', str_repeat('c', 241) . ' (2).docx'],
 		];
 	}
 
-	/**
-	 * @param list<string> $existing
-	 * @param list<string> $created
-	 */
+	/** @param list<string> $existing */
 	#[\PHPUnit\Framework\Attributes\DataProvider('freeNamesAtTheLengthLimit')]
-	public function testAFreeNameOverTheLengthLimitIsRefused(string $target, array $existing, string $source, int $status, array $created): void {
+	public function testAFreeNameOverTheLengthLimitIsShortened(string $target, array $existing, string $source, string $created): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->sourceIn($this->folderTakingNewFiles(7, $existing), name: $source);
 		$this->copiesGetATokenOfTheirOwn();
@@ -1918,8 +1930,8 @@ final class WopiControllerLockTest extends TestCase {
 			$released[] = $key;
 		});
 
-		$this->assertSame($status, $this->putRelative(['X-WOPI-SuggestedTarget' => $target])->getStatus());
-		$this->assertSame($created, array_keys($this->created));
+		$this->assertSame(Http::STATUS_OK, $this->putRelative(['X-WOPI-SuggestedTarget' => $target])->getStatus());
+		$this->assertSame([$created], array_keys($this->created));
 		$this->assertSame(['office/put-relative/7'], $released, 'the folder is let go');
 	}
 
@@ -1931,7 +1943,7 @@ final class WopiControllerLockTest extends TestCase {
 		];
 	}
 
-	/** Only the free name's own check is a 400: core refusing the path for another reason stays a logged failure. */
+	/** The name was checked: core refusing the path after that is a logged failure, not a refused name. */
 	#[\PHPUnit\Framework\Attributes\DataProvider('stepsWhereCoreRefusesThePath')]
 	public function testAPathCoreRefusesForAnotherReasonIsAFailureNotARefusedName(string $step): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());

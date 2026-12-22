@@ -16,6 +16,12 @@ use OCP\Files\InvalidPathException;
  * File names that arrive in WOPI headers: UTF-7 on the wire, checked by Nextcloud's rules before use.
  */
 final class WopiFileName {
+	/** The longest name Nextcloud's file cache takes. */
+	public const int MAX_BYTES = 250;
+
+	/** More than the endings Nextcloud forbids by itself can be stacked in one name. */
+	private const int MAX_REPAIRS = 60;
+
 	/**
 	 * The header's name as UTF-8, or null when it isn't valid UTF-7: decoding that would turn
 	 * it into '?' characters instead of failing.
@@ -40,6 +46,46 @@ final class WopiFileName {
 		return str_starts_with($target, '.') && !in_array($target, ['.', '..'], true)
 			? pathinfo($sourceName, PATHINFO_FILENAME) . $target
 			: $target;
+	}
+
+	/**
+	 * $name, changed as little as needed for Nextcloud to allow it: a suggested name must not be refused.
+	 * Null when there is nothing to repair: the name is empty or a path. Also null when Nextcloud still
+	 * refuses the repaired name.
+	 */
+	public static function repaired(IFilenameValidator $validator, string $name): ?string {
+		// sanitizeFilename() leaves control characters in. They go first, as "\x01.." is a path without them.
+		$name = (string)preg_replace('/[\x00-\x1F]/', '', $name);
+		$trimmed = trim($name);
+		if ($trimmed === '' || $trimmed === '.' || $trimmed === '..' || strpbrk($name, '/\\') !== false) {
+			return null;
+		}
+		// One pass can leave a forbidden name behind: "a.filepart.part" loses one ending at a time.
+		for ($pass = 0; !self::isAllowed($validator, $name); $pass++) {
+			if ($pass === self::MAX_REPAIRS) {
+				return null;
+			}
+			try {
+				$name = self::shortened($validator->sanitizeFilename($name), self::MAX_BYTES);
+			} catch (\InvalidArgumentException) {
+				// The admin forbids every character that could replace a forbidden one.
+				return null;
+			}
+		}
+		return $name;
+	}
+
+	/** $name cut to $maxBytes between two characters, before its extension where that fits. */
+	public static function shortened(string $name, int $maxBytes): string {
+		if (strlen($name) <= $maxBytes) {
+			return $name;
+		}
+		$dot = (int)strrpos($name, '.');
+		$extension = $dot > 0 ? substr($name, $dot) : '';
+		if (strlen($extension) >= $maxBytes) {
+			return mb_strcut($name, 0, $maxBytes, 'UTF-8');
+		}
+		return mb_strcut(substr($name, 0, strlen($name) - strlen($extension)), 0, $maxBytes - strlen($extension), 'UTF-8') . $extension;
 	}
 
 	/** Whether $name may name a file in Nextcloud. */

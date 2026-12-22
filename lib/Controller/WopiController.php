@@ -13,7 +13,6 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\RelativeTargetExistsException;
-use OCA\Office\Exception\RelativeTargetNotAllowedException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
@@ -53,8 +52,6 @@ use Psr\Log\LoggerInterface;
 
 class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
-	// Nextcloud's file name limit (oc_filecache), checked by IFilenameValidator.
-	private const int MAX_NAME_BYTES = 250;
 	// PostMessageOrigin for a session without an origin: a URL, so an editor's postMessage to it doesn't throw, whose origin is opaque and matches no page.
 	private const string NO_ORIGIN = 'about:invalid';
 
@@ -513,8 +510,10 @@ class WopiController extends Controller {
 		// Overwriting isn't supported; asking for it matters only when the exact target exists.
 		$overwrite = $exact !== '' && strcasecmp($this->request->getHeader('X-WOPI-OverwriteRelativeTarget'), 'true') === 0;
 
-		// An empty name, a path separator or '..' is refused, not rewritten into something else.
 		$name = $exact !== '' ? WopiFileName::decode($exact) : WopiFileName::suggested($suggested, $source->getName());
+		if ($name !== null && $exact === '') {
+			$name = WopiFileName::repaired($this->filenameValidator, $name);
+		}
 		if ($name === null || trim($name) === '' || !WopiFileName::isAllowed($this->filenameValidator, $name)) {
 			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		}
@@ -544,8 +543,6 @@ class WopiController extends Controller {
 			$response = new JSONResponse(['message' => 'A file with the requested name already exists'], Http::STATUS_CONFLICT);
 			$response->addHeader('X-WOPI-Lock', $this->currentLockId($e->fileId));
 			return $response;
-		} catch (RelativeTargetNotAllowedException) {
-			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
 		} catch (NotPermittedException) {
 			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
 		} catch (LockedException|StorageNotAvailableException $e) {
@@ -608,7 +605,7 @@ class WopiController extends Controller {
 	 */
 	private static function nameMaxLength(string $currentName): int {
 		$extension = pathinfo($currentName, PATHINFO_EXTENSION);
-		return self::MAX_NAME_BYTES - ($extension !== '' ? strlen($extension) + 1 : 0);
+		return WopiFileName::MAX_BYTES - ($extension !== '' ? strlen($extension) + 1 : 0);
 	}
 
 	private function handleRenameFile(int $fileId, File $file): Http\Response {

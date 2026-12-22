@@ -11,13 +11,10 @@ namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\RelativeTargetExistsException;
-use OCA\Office\Exception\RelativeTargetNotAllowedException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Wopi\BrowserFacingUrl;
 use OCP\Files\File;
 use OCP\Files\Folder;
-use OCP\Files\IFilenameValidator;
-use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
@@ -36,7 +33,6 @@ final class RelativeFileCreator {
 		private WopiTokenIssuer $tokenIssuer,
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
-		private IFilenameValidator $filenameValidator,
 	) {
 	}
 
@@ -72,7 +68,6 @@ final class RelativeFileCreator {
 	 *
 	 * @param resource $content
 	 * @throws RelativeTargetExistsException if $exactName and the name is taken
-	 * @throws RelativeTargetNotAllowedException if the free name is not allowed, e.g. " (2)" takes it past the length limit
 	 * @throws WopiRequestRefused if another request holds the folder for too long
 	 * @throws LockedException if the new file is locked
 	 * @throws NotPermittedException
@@ -83,7 +78,7 @@ final class RelativeFileCreator {
 			if ($taken !== null) {
 				throw new RelativeTargetExistsException($taken->getId());
 			}
-			return $folder->newFile($exactName ? $name : $this->freeName($folder, $name), $content);
+			return $folder->newFile($exactName ? $name : FreeName::in($folder, $name), $content);
 		});
 	}
 
@@ -94,22 +89,6 @@ final class RelativeFileCreator {
 		} catch (NotFoundException) {
 			return null;
 		}
-	}
-
-	/**
-	 * The next free name in $folder. The requested name was checked; the free one can be longer,
-	 * and core would only refuse it while writing.
-	 *
-	 * @throws RelativeTargetNotAllowedException
-	 */
-	private function freeName(Folder $folder, string $name): string {
-		$free = $folder->getNonExistingName($name);
-		try {
-			$this->filenameValidator->validateFilename($free);
-		} catch (InvalidPathException $e) {
-			throw new RelativeTargetNotAllowedException('The free name for the copy is not allowed', 0, $e);
-		}
-		return $free;
 	}
 
 	/**
