@@ -12,10 +12,12 @@ namespace OCA\Office\Tests\Unit\Controller;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
+use OCA\Office\Db\WriteCounts;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\FilesLockMirror;
+use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
@@ -341,7 +343,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$rootFolder->method('getUserFolder')->willReturn($userFolder);
 		$location = new WopiFileLocation($urlGenerator, $rootFolder);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->createMock(LoggerInterface::class), $this->actingAs(), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class))));
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->createMock(LoggerInterface::class), $this->actingAs(), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class))), new FileVersion($this->createMock(WriteCounts::class)));
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();

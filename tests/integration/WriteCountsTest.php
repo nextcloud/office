@@ -1,0 +1,126 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Counting writes happens inside other people's uploads: it costs one query, and it never fails
+ * them or spoils a transaction of theirs. On the real database.
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OCA\Office\BackgroundJob\ForgetRemovedFilesJob;
+use OCA\Office\Db\WriteCounts;
+use OCA\Office\Listener\FileWrittenListener;
+use OCP\Files\Events\Node\NodeWrittenEvent;
+use OCP\IConfig;
+use OCP\IDBConnection;
+use OCP\Server;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Log\LoggerInterface;
+
+final class WriteCountsTest extends ScenarioTestCase {
+	use ConnectionInterleaving;
+
+	protected function tearDown(): void {
+		$this->closeConnections();
+		parent::tearDown();
+	}
+
+	public function testOnlyAFileOpenedInOfficeIsCounted(): void {
+		$never = $this->upload($this->u1, 'template.odt', '/never-opened.odt');
+		$this->put('/never-opened.odt');
+		$this->assertFalse($this->hasRow($never->getId()));
+
+		$opened = $this->upload($this->u1, 'template.odt', '/opened.odt');
+		$before = $this->counts()->of($opened->getId());
+		$this->put('/opened.odt');
+		$this->assertSame($before + 1, $this->counts()->of($opened->getId()));
+	}
+
+	/** Two requests ask about a new file at once: whichever row is stored, both answer the same number. */
+	public function testTwoRequestsStartingACountAgreeOnIt(): void {
+		$second = null;
+		$first = new WriteCounts($this->appConnectionThen(function () use (&$second): void {
+			$second = (new WriteCounts($this->newConnection()))->of(2_000_000_001);
+		}, 1));
+		try {
+			$this->assertSame($first->of(2_000_000_001), $second);
+		} finally {
+			$this->counts()->forget([2_000_000_001]);
+		}
+	}
+
+	/** What a failed statement would do to the upload's own transaction, above all on PostgreSQL. */
+	public function testAFailureLeavesTheUploadsOwnTransactionUsable(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/in-a-transaction.odt');
+		$db = Server::get(IDBConnection::class);
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->once())->method('error');
+		// Oracle, MySQL, PostgreSQL and SQLite all refuse a table that isn't there.
+		$broken = new FileWrittenListener(new WriteCounts($db, 'office_no_such_table'), $logger);
+
+		$db->beginTransaction();
+		$this->counts()->of(2_000_000_002);
+		$broken->handle(new NodeWrittenEvent($file));
+		$this->counts()->of(2_000_000_003);
+		$this->assertTrue($db->inTransaction());
+		$db->commit();
+
+		$this->assertTrue($this->hasRow(2_000_000_002), 'written before the failure');
+		$this->assertTrue($this->hasRow(2_000_000_003), 'written after the failure');
+		$this->counts()->forget([2_000_000_002, 2_000_000_003]);
+	}
+
+	public function testAWriteToAFileNeverOpenedInOfficeCostsOneQuery(): void {
+		$this->upload($this->u1, 'template.odt', '/cost.odt');
+		$log = sys_get_temp_dir() . '/office-write-counts-' . bin2hex(random_bytes(4)) . '.log';
+		$config = Server::get(IConfig::class);
+		$config->setSystemValues(['query_log_file' => $log, 'query_log_file_requestid' => 'yes']);
+		try {
+			static::waitForWebServerConfig();
+			// A user's first request also sets up their account, files included.
+			$this->put('/cost.odt');
+			$response = $this->put('/cost.odt');
+			$queries = array_filter(file($log, FILE_IGNORE_NEW_LINES) ?: [], static fn (string $line): bool => str_starts_with($line, $response->getHeaderLine('X-Request-Id') . "\t"));
+		} finally {
+			$config->deleteSystemValue('query_log_file');
+			$config->deleteSystemValue('query_log_file_requestid');
+			@unlink($log);
+		}
+		$this->assertNotEmpty($queries);
+		$ours = array_values(array_filter($queries, static fn (string $line): bool => str_contains($line, 'office_')));
+		$this->assertCount(1, $ours, 'office adds one query to an upload');
+		$this->assertStringContainsString('office_write_counts', $ours[0]);
+	}
+
+	public function testTheJobForgetsRemovedFilesAndKeepsTheRest(): void {
+		$kept = $this->upload($this->u1, 'template.odt', '/kept.odt')->getId();
+		$count = $this->counts()->of($kept);
+		$this->counts()->of(2_000_000_004);
+
+		$job = Server::get(ForgetRemovedFilesJob::class);
+		(new \ReflectionMethod($job, 'run'))->invoke($job, null);
+
+		$this->assertSame($count, $this->counts()->of($kept));
+		$this->assertFalse($this->hasRow(2_000_000_004));
+	}
+
+	/** Over WebDAV: the server reports writes made in a web request, not those of this process. */
+	private function put(string $path): ResponseInterface {
+		$response = static::$http->put('/remote.php/dav/files/' . $this->u1 . $path, ['auth' => [$this->u1, self::PASSWORD], 'body' => bin2hex(random_bytes(4))]);
+		$this->assertStatus(204, $response, 'PUT ' . $path);
+		return $response;
+	}
+
+	private function counts(): WriteCounts {
+		return Server::get(WriteCounts::class);
+	}
+
+	private function hasRow(int $fileId): bool {
+		return in_array($fileId, $this->counts()->fileIdsAfter($fileId - 1, 1), true);
+	}
+}

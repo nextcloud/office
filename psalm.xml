@@ -59,6 +59,7 @@
 				<file name="lib/Db/WopiLockMapper.php" />
 				<file name="lib/Db/WindowClaims.php" />
 				<file name="lib/Db/WopiMapper.php" />
+				<file name="lib/Db/WriteCounts.php" />
 				<file name="lib/Service/DiscoveryService.php" />
 				<file name="lib/Service/SessionFilesInFolder.php" />
 				<file name="lib/Service/Sleeper.php" />
@@ -66,6 +67,9 @@
 			</errorLevel>
 		</ClassMustBeFinal>
 	</issueHandlers>
+	<stubs>
+		<file name="tests/psalm/files_versions.phpstub" />
+	</stubs>
 	<extraFiles>
 		<directory name="vendor"/>
 		<directory name="vendor-bin/nextcloud-ocp/vendor"/>

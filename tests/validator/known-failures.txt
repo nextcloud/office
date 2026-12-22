@@ -5,10 +5,6 @@
 # fails on a failure missing here and on a name here that no longer fails, unless it is
 # marked "may-pass".
 
-# X-WOPI-ItemVersion is the mtime in seconds, so a PutFile within the same second keeps it.
-# It passes when the two saves fall in different seconds.
-files.PutFileReturnsDifferentVersion may-pass
-
 # Accepted: Save As never overwrites a file, so OverwriteRelativeTarget is answered with 501
 PutRelativeFile.RelativeNameConflictOverwriteTrue
 PutRelativeFile.RelativeNameConflictOverwriteTrueLocked

@@ -16,6 +16,7 @@ use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\FilesLockMirror;
+use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
@@ -180,6 +181,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(EncryptionKeyLoader::class),
 			Server::get(FolderLock::class),
 			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class), Server::get(LogThrottle::class)),
+			Server::get(FileVersion::class),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
