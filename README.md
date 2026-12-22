@@ -238,14 +238,14 @@ is in the page of whoever opened the document, the app also checks the caller:
   restricts the WOPI endpoints to those addresses (IPs or CIDR ranges); empty leaves
   them open.
 
-With neither, the admin page shows a warning. The keys are remembered in app config and
-rechecked hourly; a proof that doesn't verify triggers one reread (at most every 5
-minutes) to pick up regenerated keys. Verification uses the phpseclib 3 that Nextcloud
-ships.
+With neither, the admin page shows a warning. The keys are remembered in app config with
+the address of the editor they came from, and stored again each time its discovery is
+read; a proof that doesn't verify triggers one reread (at most once a minute) to pick up
+regenerated keys. Verification uses the phpseclib 3 that Nextcloud ships.
 
-A request is also only answered while discovery is stored for the configured editor
-server. With no address, or with a new address whose discovery hasn't been read yet,
-a request with a valid token gets 503.
+A request is also only answered once keys, or their absence, are stored for the
+configured editor server's address. With no address, or with a new address whose
+discovery hasn't been read yet, a request with a valid token gets 503.
 
 ---
 
