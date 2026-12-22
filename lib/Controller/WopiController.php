@@ -491,7 +491,7 @@ class WopiController extends Controller {
 	 * @throws WopiRequestRefused
 	 */
 	private function fileStillWritable(): File {
-		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::Write));
+		$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::Write));
 		if (!$access->rights->has(WopiRight::Write)) {
 			throw WopiRequestRefused::forbidden('The session lost the Write right while the file was uploaded');
 		}
@@ -504,7 +504,7 @@ class WopiController extends Controller {
 	 * @throws WopiRequestRefused
 	 */
 	private function stillMaySaveACopy(): void {
-		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::WriteRelative));
+		$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::WriteRelative));
 		if (!$access->rights->has(WopiRight::WriteRelative)) {
 			throw WopiRequestRefused::notImplemented('The session lost the right to save a copy while it was uploaded');
 		}

@@ -65,4 +65,6 @@ require_once __DIR__ . '/integration/ConnectionInterleaving.php';
 require_once __DIR__ . '/integration/LegacyAppStandIns.php';
 
 \OC_App::loadApp(OCA\Office\AppInfo\Application::APP_ID);
+// Extends a class of the app, so only once the app is loaded.
+require_once __DIR__ . '/integration/WopiControllerWithBody.php';
 OC_Hook::clear();
