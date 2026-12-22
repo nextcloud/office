@@ -25,6 +25,7 @@ use OCA\Office\Service\FilesLockMirror;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Server;
 
@@ -149,7 +150,7 @@ class CleanupJobTest extends IntegrationTestCase {
 	private function smallBatchLockJob(): ReleaseExpiredLocksJob {
 		return new ReleaseExpiredLocksJob(
 			Server::get(ITimeFactory::class),
-			new ExpiredLocks(Server::get(WopiLockMapper::class), Server::get(FilesLockMirror::class), batchSize: 2),
+			new ExpiredLocks(Server::get(WopiLockMapper::class), Server::get(FilesLockMirror::class), Server::get(ITimeFactory::class), Server::get(IAppConfig::class), batchSize: 2),
 		);
 	}
 

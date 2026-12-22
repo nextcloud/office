@@ -50,7 +50,10 @@ final class RetryStuckLocksJob extends TimedJob {
 				'count' => count($newlyStuck),
 			]);
 		}
-		// Stuck before: already reported.
-		$this->expiredLocks->release(expiredBefore: $reportedBefore, expiredSince: null);
+		// Stuck before: already reported. Not when the time ran out above: ReleaseExpiredLocksJob goes on
+		// with one call only.
+		if (!$this->expiredLocks->hasLeftOver()) {
+			$this->expiredLocks->release(expiredBefore: $reportedBefore, expiredSince: null);
+		}
 	}
 }
