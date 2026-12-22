@@ -39,6 +39,7 @@ final class EditingSwitchTest extends TestCase {
 	private bool $failToActivate = false;
 	private bool $failToRecord = false;
 	private bool $failToForget = false;
+	private bool $locksUnreadableOnceDisabled = false;
 	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
 	private array $storedEnabled = [];
 	/** @var array<string, list<int>> the files each app holds a Files app lock on */
@@ -99,7 +100,13 @@ final class EditingSwitchTest extends TestCase {
 		});
 
 		$holds = $this->createStub(LegacyAppHolds::class);
-		$holds->method('appLockedFileIds')->willReturnCallback(fn (string $appId): array => $this->appLocks[$appId] ?? []);
+		$holds->method('appLockedFileIds')->willReturnCallback(function (string $appId): array {
+			// The preflight reads them too, before the app is disabled.
+			if ($this->locksUnreadableOnceDisabled && !in_array($appId, $this->enabled, true)) {
+				throw new \RuntimeException('database gone');
+			}
+			return $this->appLocks[$appId] ?? [];
+		});
 		$rootFolder = $this->createStub(IRootFolder::class);
 		$rootFolder->method('getFirstNodeById')->willReturnCallback(function (int $id): File {
 			$file = $this->createStub(File::class);
@@ -354,6 +361,16 @@ final class EditingSwitchTest extends TestCase {
 			// Only now: a run killed while releasing leaves the record for the next one.
 			'delete office/switch_pending',
 		], array_slice($this->calls, -7));
+	}
+
+	public function testLocksThatCanNotBeReadAreReportedAndDoNotStopTheSwitch(): void {
+		$this->enabled = ['richdocuments'];
+		$this->locksUnreadableOnceDisabled = true;
+
+		$result = $this->switch()->activate();
+
+		$this->assertSame(['richdocuments'], $result->disabled);
+		$this->assertSame(['richdocuments' => null], $result->notReleased);
 	}
 
 	public function testAFailedSwitchReleasesNoLock(): void {

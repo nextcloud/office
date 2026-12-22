@@ -17,7 +17,8 @@ final class SwitchResult {
 	 * @param list<string> $disabled the legacy apps it disabled, including any an interrupted
 	 *                               earlier run had disabled
 	 * @param array<string, int> $released Files locks released, by app
-	 * @param array<string, list<int>> $notReleased files whose lock an app still holds, by app
+	 * @param array<string, list<int>|null> $notReleased files whose lock an app still holds, by
+	 *                                                   app; null if they couldn't be read
 	 */
 	public function __construct(
 		public readonly array $disabled,

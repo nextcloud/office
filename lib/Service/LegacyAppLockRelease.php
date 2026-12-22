@@ -38,11 +38,12 @@ final class LegacyAppLockRelease {
 	 * Never throws: it runs once the switch is made. A lock that is gone by the end counts as
 	 * released, whoever released it.
 	 *
-	 * @return array{released: int, not_released: list<int>} files the app still holds a lock on
+	 * @return array{released: int, not_released: list<int>|null} files the app still holds a lock
+	 *                                                            on, null if they couldn't be read
 	 */
 	public function release(string $appId): array {
-		$held = $this->held($appId) ?? [];
-		if ($held === [] || !$this->lockManager->isLockProviderAvailable()) {
+		$held = $this->held($appId);
+		if ($held === null || $held === [] || !$this->lockManager->isLockProviderAvailable()) {
 			// With files_lock disabled its locks stay stored, and count again once it is enabled.
 			return ['released' => 0, 'not_released' => $held];
 		}

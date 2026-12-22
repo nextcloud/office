@@ -168,6 +168,10 @@ final class SwitchCommand extends Command {
 			}
 		}
 		foreach ($result->notReleased as $appId => $fileIds) {
+			if ($fileIds === null) {
+				$errors->writeln('Could not read which files ' . $this->names->label($appId) . ' still holds a Files lock on. The Nextcloud log has the details.');
+				continue;
+			}
 			$errors->writeln(sprintf(
 				'%s still holds a Files lock on files %s; with files_lock enabled, release each with occ files:lock --unlock <file id>.',
 				$this->names->label($appId), implode(', ', $fileIds),

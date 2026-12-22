@@ -128,7 +128,7 @@ final class EditingSwitch {
 
 	/**
 	 * @param list<string> $appIds
-	 * @return array{released: array<string, int>, not_released: array<string, list<int>>}
+	 * @return array{released: array<string, int>, not_released: array<string, list<int>|null>}
 	 */
 	private function releaseLocks(array $appIds): array {
 		$released = [];

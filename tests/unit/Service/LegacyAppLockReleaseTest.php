@@ -126,7 +126,7 @@ final class LegacyAppLockReleaseTest extends TestCase {
 		$this->locks = [10 => [ILock::TYPE_APP, 'richdocuments']];
 		$this->unreadableFrom = 1;
 
-		$this->assertSame(['released' => 0, 'not_released' => []], $this->release('richdocuments'));
+		$this->assertSame(['released' => 0, 'not_released' => null], $this->release('richdocuments'));
 	}
 
 	public function testAFailedUnlockStaysReportedWhenTheLocksCanNotBeReadAgain(): void {
