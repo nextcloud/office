@@ -84,8 +84,9 @@ final class SwitchPreflight {
 		$activated = $this->availability->isActivated();
 		$change = $this->record->change();
 		$locksLeft = $this->record->release();
-		if ($change !== null && $activated && $apps === []) {
-			// Killed between the last disable and recording it: only the locks can be left.
+		if ($change !== null && $activated && array_intersect($apps, array_keys($change['apps'])) === []) {
+			// Killed between the last disable and recording it: only the locks can be left. An app
+			// the record doesn't name was enabled since, as after any other switch.
 			$locksLeft = [...array_keys($change['apps']), ...$locksLeft ?? []];
 			$change = null;
 		}

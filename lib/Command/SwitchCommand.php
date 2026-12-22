@@ -69,8 +69,9 @@ final class SwitchCommand extends Command {
 				and turns editing in Nextcloud Office on. Once switched, running it again disables nothing.
 				A run that was stopped part-way is finished by the next one. Once it has recorded that
 				every app is disabled, only Files locks are left, and an app enabled again since then
-				counts as a rollback. Before that, the next run disables such an app too. Files locks
-				that couldn't be released are tried again by the next --confirm that exits 0.
+				counts as a rollback. Before that, while an app the stopped run was to disable is
+				enabled, the next run disables every enabled legacy app, also one enabled since.
+				Files locks that couldn't be released are tried again by the next --confirm that exits 0.
 
 				Only one run may be active at a time. Nothing prevents a second one: where several
 				containers start together, let one of them run it.

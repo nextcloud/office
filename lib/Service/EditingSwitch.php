@@ -55,7 +55,7 @@ final class EditingSwitch {
 		// disableApp overwrites the stored 'enabled' value; undo writes it back as it was. A run
 		// that was killed part-way left its record: the apps it had disabled by then are no longer
 		// enabled, so only the record knows them, and whether the switch had been made before.
-		$pending = $this->record->change();
+		$pending = $report->switchInProgress ? $this->record->change() : null;
 		$previous = $pending['apps'] ?? [];
 		foreach ($apps as $appId) {
 			$previous[$appId] = $this->appConfig->getValueString($appId, 'enabled', 'no');

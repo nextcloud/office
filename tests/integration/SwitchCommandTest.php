@@ -263,6 +263,15 @@ class SwitchCommandTest extends IntegrationTestCase {
 		}
 	}
 
+	public function testAnAppAKilledRunDidNotNameIsLeftAlone(): void {
+		$this->leaveARunKilledAfterItsLastDisable('{"activated":false,"apps":{"richdocuments":"yes"}}');
+		$this->enableStandIn('eurooffice');
+
+		$this->assertSame(5, $this->occ(['--confirm' => true]), $this->tester->getDisplay());
+		$this->assertStringContainsString('Stub richdocuments (richdocuments) may still hold Files locks', $this->tester->getErrorOutput());
+		$this->assertSame(['eurooffice'], $this->availability()->enabledLegacyApps());
+	}
+
 	public function testSaysThatItFinishesASwitchStoppedBeforeItsLastDisable(): void {
 		$this->enableStandIn('richdocuments');
 		$appConfig = Server::get(IAppConfig::class);

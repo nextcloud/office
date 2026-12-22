@@ -120,6 +120,13 @@ final class SwitchPreflightTest extends TestCase {
 		$this->assertSame(['eurooffice', 'richdocuments'], $report->locksLeft);
 	}
 
+	public function testAnAppTheKilledRunDidNotNameIsARollbackOnceTheOthersAreDisabled(): void {
+		$report = $this->preflight(['eurooffice'], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}']]);
+
+		$this->assertTrue($report->isRolledBack());
+		$this->assertSame(['richdocuments'], $report->locksLeft);
+	}
+
 	public function testAKilledRunThatHadNotMadeTheSwitchIsStillInProgress(): void {
 		// Nothing is enabled, but editing is off: more than locks is left to do.
 		$report = $this->preflight([], ['office' => ['switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}']]);
@@ -165,6 +172,7 @@ final class SwitchPreflightTest extends TestCase {
 			'switched, nothing enabled again' => [[], ['office' => ['editing_activated' => 'yes']]],
 			'never switched' => [['eurooffice'], []],
 			// A run was killed part-way: the legacy app is still enabled, but no admin enabled it.
+			'a switch in progress, with another app enabled since' => [['eurooffice', 'onlyoffice'], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"eurooffice":"yes"}}']]],
 			'a switch in progress' => [['eurooffice'], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"eurooffice":"yes"}}']]],
 		];
 	}

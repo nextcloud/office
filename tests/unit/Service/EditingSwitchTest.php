@@ -616,6 +616,17 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['Could not record which Files locks the switch to Nextcloud Office has left: database gone'], array_values(array_unique($this->errors)));
 	}
 
+	public function testAFailedReapplyAfterAKilledRunThatMadeTheSwitchKeepsIt(): void {
+		// Killed between its last disable and recording it; eurooffice, which it didn't name, was enabled since.
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}'];
+		$this->enabled = ['eurooffice'];
+		$this->failToDisable = 'eurooffice';
+
+		$this->assertSame(['eurooffice'], $this->refusal()->details['restored']);
+		$this->assertSame('yes', $this->config['office']['editing_activated']);
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+	}
+
 	public function testARecordThatCanNotBeClearedStillSaysTheSwitchIsMade(): void {
 		$this->enabled = ['richdocuments'];
 		$this->failToForget = true;
