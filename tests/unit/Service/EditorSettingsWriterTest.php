@@ -109,6 +109,13 @@ final class EditorSettingsWriterTest extends TestCase {
 		$this->assertSame('10.0.0.2, 10.0.1.0/24, ::1', $this->config['wopi_allowlist']);
 	}
 
+	/** Tabs and line breaks separate entries: a list kept one per line is not a control character problem. */
+	public function testAnAllowlistSeparatedByTabsAndLineBreaksIsSaved(): void {
+		$this->writer()->save('https://eo.example.com', '', '', false, "10.0.0.2\t10.0.1.0/24\r\n::1\n");
+
+		$this->assertSame('10.0.0.2, 10.0.1.0/24, ::1', $this->config['wopi_allowlist']);
+	}
+
 	public function testNoAllowlistKeepsTheSavedOne(): void {
 		$this->writer()->save('https://eo.example.com', '', '', false);
 
@@ -139,6 +146,16 @@ final class EditorSettingsWriterTest extends TestCase {
 			// MySQL and PostgreSQL refuse to store it.
 			'an editor URL that is not UTF-8' => ["https://new-eo.example.com/\xff", '', '10.0.0.2', 'wopi_url is not valid UTF-8'],
 			'a callback URL that is not UTF-8' => ['https://new-eo.example.com', "https://nc.example.com/\xfe", '10.0.0.2', 'callback_url is not valid UTF-8'],
+			'an editor URL with a line break in it' => ["https://new-eo.\nexample.com", '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
+			'a callback URL with an escape character' => ['https://new-eo.example.com', "https://nc.example.com/\x1b", '10.0.0.2', 'callback_url must not contain spaces or control characters'],
+			'an editor URL with a C1 control character' => ["https://new-eo.example.com/\u{009B}31m", '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
+			'an editor URL with a space in it' => ['https://new-eo.example.com/office suite', '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
+			'a callback URL ending in a pasted non-breaking space' => ['https://new-eo.example.com', "https://nc.example.com\u{00A0}", '10.0.0.2', 'callback_url must not contain spaces or control characters'],
+			// A badly filled script variable, not a wish to clear the setting.
+			'an editor URL of a space only' => [' ', '', '10.0.0.2', 'wopi_url must not contain spaces or control characters'],
+			'a callback URL of a line break only' => ['https://new-eo.example.com', "\n", '10.0.0.2', 'callback_url must not contain spaces or control characters'],
+			'an editor URL of a slash only' => ['/', '', '10.0.0.2', 'wopi_url must use the http or https scheme'],
+			'an allowlist entry with a control character' => ['https://new-eo.example.com', '', "10.0.0.2\n10.0.0.3\x1b", 'entries that are not IP addresses or ranges'],
 		];
 	}
 
@@ -166,6 +183,43 @@ final class EditorSettingsWriterTest extends TestCase {
 		}
 
 		$this->assertSame(self::STORED, $this->config);
+	}
+
+	public function testAPublicUrlWithAControlCharacterSavesNothing(): void {
+		try {
+			$this->writer()->save('https://new-eo.example.com', "https://office.example.com/\x7f", '', false);
+			$this->fail('expected the public URL to be refused');
+		} catch (InvalidEditorSettingException $e) {
+			$this->assertSame('public_wopi_url must not contain spaces or control characters', $e->getMessage());
+		}
+
+		$this->assertSame(self::STORED, $this->config);
+	}
+
+	/** @return array<string, array{string, string, string, string}> */
+	public static function urlsWithoutAHost(): array {
+		$rows = [];
+		// What a script makes of an empty host name.
+		foreach (['http://', 'https:///', 'http:'] as $url) {
+			$rows["editor URL $url"] = [$url, '', '', 'wopi_url'];
+			$rows["public URL $url"] = ['https://new-eo.example.com', $url, '', 'public_wopi_url'];
+			$rows["callback URL $url"] = ['https://new-eo.example.com', '', $url, 'callback_url'];
+		}
+		return $rows;
+	}
+
+	#[DataProvider('urlsWithoutAHost')]
+	public function testAUrlWithoutAHostSavesNothing(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, string $field): void {
+		try {
+			$this->writer()->save($wopiUrl, $publicWopiUrl, $callbackUrl, true);
+			$this->fail('expected the URL to be refused');
+		} catch (InvalidEditorSettingException $e) {
+			$this->assertSame("$field must have a host name", $e->getMessage());
+		}
+
+		$this->assertSame(self::STORED, $this->config);
+		$this->assertSame(0, $this->resets, 'the proof keys stay');
+		$this->assertSame([], $this->fetches);
 	}
 
 	/** A failure after the settings are written says so: they are in force, the discovery isn't. */
@@ -231,6 +285,47 @@ final class EditorSettingsWriterTest extends TestCase {
 
 		$this->assertSame(0, $this->resets);
 		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
+	}
+
+	public function testTrimsWhiteSpaceAroundTheUrls(): void {
+		$this->writer()->save(' https://eo.example.com/ ', "https://office.example.com \n", "\thttps://nc.example.com ", false);
+
+		$this->assertSame('https://eo.example.com', $this->config['wopi_url']);
+		$this->assertSame('https://office.example.com', $this->config['public_wopi_url']);
+		$this->assertSame('https://nc.example.com', $this->config['callback_url']);
+		$this->assertSame(0, $this->resets, 'the same editor');
+	}
+
+	/** As with a trailing slash: a rerun must not count it as a new editor. */
+	public function testAStoredUrlWithWhiteSpaceAroundItIsTheSameEditor(): void {
+		$this->config['wopi_url'] = 'https://eo.example.com/ ';
+
+		$this->writer()->save('https://eo.example.com/ ', '', '', false);
+
+		$this->assertSame(0, $this->resets);
+		$this->assertSame(['discovery', 'capabilities'], $this->fetches);
+	}
+
+	/** A script repeats such a URL: it must not count as a new editor, which forgets the proof keys. */
+	public function testARepeatedUrlWithWhiteSpaceBeforeItsSlashIsTheSameEditor(): void {
+		$writer = $this->writer(editorAnswers: false);
+
+		$writer->save('https://eo.example.com /', 'https://office.example.com / ', 'https://nc.example.com //', false);
+		$writer->save('https://eo.example.com /', 'https://office.example.com / ', 'https://nc.example.com //', false);
+
+		$this->assertSame(0, $this->resets);
+		$this->assertSame(['discovery', 'discovery'], $this->fetches, 'an unsigned discovery is not accepted');
+		$this->assertSame('https://eo.example.com', $this->config['wopi_url']);
+		$this->assertSame('https://office.example.com', $this->config['public_wopi_url']);
+		$this->assertSame('https://nc.example.com', $this->config['callback_url']);
+	}
+
+	public function testAStoredUrlWithWhiteSpaceBeforeItsSlashIsTheSameEditor(): void {
+		$this->config['wopi_url'] = 'https://eo.example.com /';
+
+		$this->writer()->save('https://eo.example.com', '', '', false);
+
+		$this->assertSame(0, $this->resets);
 	}
 
 	public function testNoEditorFetchesNothing(): void {

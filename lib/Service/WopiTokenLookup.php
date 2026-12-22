@@ -49,4 +49,15 @@ final class WopiTokenLookup {
 		}
 		throw $this->outcome;
 	}
+
+	/**
+	 * Whether this request's token was already looked up and is one this server issued, live or
+	 * expired. Never queries: a request turned away before anyone looked its token up (the
+	 * allowlist, a missing token) answers false.
+	 */
+	public function foundIssuedToken(): bool {
+		return $this->outcome !== null
+			&& !$this->outcome instanceof UnknownTokenException
+			&& $this->token === $this->accessToken->read();
+	}
 }

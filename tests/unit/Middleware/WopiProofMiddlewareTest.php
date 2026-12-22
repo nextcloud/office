@@ -21,7 +21,9 @@ use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiProofKeys;
+use OCA\Office\Service\WopiProofOutcome;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiRequestProof;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Http;
@@ -57,6 +59,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 	private string $token = 'valid';
 	private LoggerInterface&MockObject $logger;
 	private WopiProofMiddleware $middleware;
+	private WopiRequestProof $requestProof;
 
 	protected function setUp(): void {
 		$this->fixture = json_decode((string)file_get_contents(__DIR__ . '/../../fixtures/wopi-proof-euro-office.json'), true);
@@ -95,7 +98,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		});
 
 		$this->logger = $this->createMock(LoggerInterface::class);
-		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), new AccessTokenReader($request), new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper));
+		$this->middleware = new WopiProofMiddleware($request, $this->discoveryService, new WopiProofVerifier($time), $urlGenerator, $this->logger, new LogThrottle($this->throttleCache()), new AccessTokenReader($request), new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper), $this->requestProof = new WopiRequestProof());
 	}
 
 	private function wopiController(): WopiController {
@@ -104,7 +107,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 	public function testAcceptsTheEditorsSignatureOverTheUrlItCalled(): void {
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
-		$this->addToAssertionCount(1);
+
+		$this->assertSame(WopiProofOutcome::Verified, $this->requestProof->outcome());
 	}
 
 	/**
@@ -145,6 +149,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($current);
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
+
+		$this->assertSame(WopiProofOutcome::Verified, $this->requestProof->outcome(), 'signed with the keys read again');
 	}
 
 	public function testRejectsAHeaderModeProofWithAnotherHeaderToken(): void {
@@ -222,6 +228,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
+
+		$this->assertSame(WopiProofOutcome::NoKeys, $this->requestProof->outcome());
 	}
 
 	public function testRefreshesDiscoveryWhenAProofArrivesWithoutACachedKey(): void {
@@ -237,6 +245,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->discoveryService->expects($this->never())->method('getProofKeys');
 
 		$this->middleware->beforeController($this->createMock(SettingsController::class), 'getAdmin');
+
+		$this->assertNull($this->requestProof->outcome());
 	}
 
 	public function testRejectionIs403WithoutTheTokenInTheContext(): void {
@@ -277,6 +287,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($current);
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
+
+		$this->assertSame(WopiProofOutcome::Verified, $this->requestProof->outcome(), 'signed with the keys read again');
 	}
 
 	public function testRefreshThatFindsTheSameKeysStillRejects(): void {
@@ -321,6 +333,8 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 		// Let through to the controller, which refuses the token.
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
+
+		$this->assertSame(WopiProofOutcome::NoKeys, $this->requestProof->outcome());
 	}
 
 	/**
@@ -361,7 +375,38 @@ final class WopiProofMiddlewareTest extends TestCase {
 		} catch (WopiProofException $e) {
 			$this->fail('Refused for its proof: ' . $e->getMessage());
 		}
-		$this->addToAssertionCount(1);
+		$this->assertSame(WopiProofOutcome::Unverified, $this->requestProof->outcome());
+	}
+
+	/** @return array<string, array{callable(self): void}> */
+	public static function refusals(): array {
+		return [
+			'unsigned' => [static function (self $test): void {
+				$test->headers = ['X-WOPI-TimeStamp' => $test->fixture['timestamp']];
+			}],
+			'forged' => [static function (self $test): void {
+				$test->headers['X-WOPI-Proof'] = $test->fixture['proofOtherKey'];
+				$test->headers['X-WOPI-ProofOld'] = $test->fixture['proofOtherKey'];
+			}],
+			'replayed' => [static function (self $test): void {
+				$test->now = 1793016000 + 25 * 60;
+			}],
+		];
+	}
+
+	/** @param callable(self): void $arrange */
+	#[\PHPUnit\Framework\Attributes\DataProvider('refusals')]
+	public function testARefusalWithALiveTokenIsRecordedAsRefused(callable $arrange): void {
+		$arrange($this);
+		$this->discoveryService->method('refreshProofKeys')->willReturn($this->keys);
+
+		try {
+			$this->middleware->beforeController($this->wopiController(), 'getFile');
+			$this->fail('not refused');
+		} catch (WopiProofException) {
+		}
+
+		$this->assertSame(WopiProofOutcome::Refused, $this->requestProof->outcome());
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('invalidTokens')]

@@ -10,6 +10,9 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Db\WindowClaims;
+use OCA\Office\Service\DiscoveryFetchLog;
+use OCA\Office\Service\DiscoveryFetchProblem;
+use OCA\Office\Service\DiscoveryFetchState;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorLaunchSettings;
 use OCA\Office\Service\EditorServerClient;
@@ -110,6 +113,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$time,
 			$this->windowClaims,
+			new DiscoveryFetchLog($this->appConfig, $time, $this->createMock(LoggerInterface::class)),
 		);
 	}
 
@@ -351,6 +355,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertFalse($this->service->refresh(force: true, acceptUnsigned: true));
 		$this->assertSame(self::SIGNING, $this->service->get());
+		$this->assertSame(DiscoveryFetchProblem::NotDiscovery, $this->fetchState()?->problem, 'recorded for the setup checks');
 	}
 
 	public function testADocumentWithProofKeysIsNotReplacedByOneWithout(): void {
@@ -364,22 +369,6 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(self::SIGNING, $this->service->get());
 		$this->now += 3600;
 		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
-	}
-
-	/** Whoever forced the fetch can tell a document refused for its missing keys from a failed fetch. */
-	public function testSaysWhetherTheLastRefreshRefusedADocumentWithoutProofKeys(): void {
-		$this->mockAppConfig(['wopi_url' => 'http://eo']);
-		$this->withDiscoveryXml(self::SIGNING);
-		$this->service->getProofKeys();
-		$this->assertFalse($this->service->lastRefreshRefusedUnsigned());
-
-		$this->mockFetchReturns('<wopi-discovery/>');
-		$this->assertFalse($this->service->refresh(force: true));
-		$this->assertTrue($this->service->lastRefreshRefusedUnsigned());
-
-		// Accepted when the caller says so, which clears it.
-		$this->assertTrue($this->service->refresh(force: true, acceptUnsigned: true));
-		$this->assertFalse($this->service->lastRefreshRefusedUnsigned());
 	}
 
 	public function testKeysKnownWithoutAStoredDocumentAreNotDroppedByOneWithout(): void {
@@ -743,6 +732,143 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
 	}
 
+	// --- the record of fetches, for the setup checks ---
+
+	private function fetchState(): ?DiscoveryFetchState {
+		return (new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)))->forEditor('http://eo');
+	}
+
+	public function testRefreshRecordsWhenItFetchedTheDocument(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<wopi-discovery/>');
+
+		$this->assertTrue($this->service->refresh());
+
+		$this->assertSame($this->now, $this->fetchState()?->succeededAt);
+		$this->assertFalse($this->fetchState()->isFailing());
+	}
+
+	public function testRefreshRecordsEachSuccessAlsoWhenTheDocumentIsUnchanged(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<wopi-discovery/>');
+		$this->service->refresh();
+		$this->now += 900;
+
+		$this->service->refresh();
+
+		$this->assertSame($this->now, $this->fetchState()?->succeededAt);
+	}
+
+	public function testRefreshRecordsAnUnreachableEditorWithTheReason(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchFails();
+
+		$this->assertFalse($this->service->refresh());
+
+		$state = $this->fetchState();
+		$this->assertTrue($state?->isFailing());
+		$this->assertSame(DiscoveryFetchProblem::Unreachable, $state->problem);
+		$this->assertSame('', $state->detail, 'nothing of the message');
+		$this->assertSame($this->now, $state->failedAt);
+	}
+
+	public function testRefreshRecordsAnAnswerThatIsNotDiscovery(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<html><body><form>Log in</form></body></html>');
+
+		$this->service->refresh();
+
+		$this->assertSame(DiscoveryFetchProblem::NotDiscovery, $this->fetchState()?->problem);
+		$this->assertTrue($this->fetchState()->isFailing());
+	}
+
+	public function testRefreshRecordsAnUnparsableAnswerAsNotDiscovery(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->mockFetchReturns('<html>proxy error');
+
+		$this->service->refresh();
+
+		$this->assertSame(DiscoveryFetchProblem::NotDiscovery, $this->fetchState()?->problem);
+	}
+
+	public function testRefreshRecordsAnEditorThatDroppedItsProofKeys(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn([self::SIGNING, '<wopi-discovery/>']);
+		$this->learnKeys();
+		$this->now += 900;
+
+		$this->assertFalse($this->request()->refresh(force: true));
+
+		$state = $this->fetchState();
+		$this->assertSame(DiscoveryFetchProblem::ProofKeysDropped, $state?->problem);
+		$this->assertTrue($state->isFailing());
+		$this->assertSame($this->now - 900, $state->succeededAt);
+	}
+
+	public function testRefreshRecordsNothingWhenItDidNotFetch(): void {
+		$this->mockAppConfig([]);
+		$this->service->refresh();
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->localCache->set('discovery_failed', true);
+		$this->clientService->expects($this->never())->method('newClient');
+
+		$this->service->refresh();
+
+		$this->assertArrayNotHasKey('discovery_fetch', $this->config);
+	}
+
+	/** @return array<string, array{\Throwable, string}> */
+	public static function fetchFailures(): array {
+		return [
+			'an error status, with the answer quoted' => [new \Exception('Server error: `GET http://eo/hosting/discovery` resulted in a `502 Bad Gateway` response: [Fix it here](https://evil.example)', 502), 'HTTP status 502'],
+			'a connection error' => [new \Exception('cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for http://eo/hosting/discovery'), 'cURL error 28'],
+			'anything else' => [new \RuntimeException('**urgent** [log in](https://evil.example)'), ''],
+		];
+	}
+
+	/** The overview renders the reason as Markdown: nothing the editor's answer says goes into it. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('fetchFailures')]
+	public function testRefreshRecordsAReasonOfItsOwnNotTheAnswersText(\Throwable $failure, string $reason): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn([$failure]);
+
+		$this->service->refresh();
+
+		$this->assertSame($reason, $this->fetchState()?->detail);
+	}
+
+	public function testRefreshRecordsAnAnswerOverTheLimitAsTooLarge(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn([str_repeat('x', 1024 * 1024 + 1)]);
+
+		$this->service->refresh();
+
+		$this->assertSame(DiscoveryFetchProblem::TooLarge, $this->fetchState()?->problem);
+	}
+
+	public function testRefreshRecordsNoPartOfAnAnswerThatIsNotDiscovery(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn(['<a_href_evil_example/>']);
+
+		$this->service->refresh();
+
+		$this->assertSame(DiscoveryFetchProblem::NotDiscovery, $this->fetchState()?->problem);
+		$this->assertStringNotContainsString('evil', $this->fetchState()->detail);
+	}
+
+	public function testASuccessAfterAFailureIsNoLongerFailing(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->fetchesReturn(['<html>proxy error', '<wopi-discovery/>']);
+		$this->request()->refresh(force: true);
+		$this->now += 900;
+
+		$this->request()->refresh(force: true);
+
+		$state = $this->fetchState();
+		$this->assertFalse($state?->isFailing());
+		$this->assertNull($state->failedAt, 'the Nextcloud log keeps the failure');
+	}
+
 	public function testRefreshCompletesARunThatStoppedBetweenItsWrites(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->withDiscoveryXml($this->fixture('discovery-collabora.xml'));
@@ -784,6 +910,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->createMock(ITimeFactory::class),
 			$this->windowClaims,
+			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
 
 		try {
@@ -811,6 +938,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->createMock(ITimeFactory::class),
 			$this->windowClaims,
+			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
 
 		try {
@@ -1259,7 +1387,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims);
+		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)));
 	}
 
 	/** The background job's fetch, then a WOPI request reading the keys from it. */
@@ -1339,6 +1467,8 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
 
+		// Only the record of fetches for the setup checks changes.
+		unset($stored['discovery_fetch'], $this->config['discovery_fetch']);
 		$this->assertSame($stored, $this->config, 'the keys and their check time are unchanged');
 		$this->assertTrue($this->localCache->hasKey('discovery_failed'), 'this server remembers the failure');
 	}
@@ -1351,6 +1481,8 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
 		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		// Only the record of fetches for the setup checks changes.
+		unset($stored['discovery_fetch'], $this->config['discovery_fetch']);
 		$this->assertSame($stored, $this->config);
 	}
 

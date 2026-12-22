@@ -28,6 +28,7 @@
 				<directory name="lib/Listener" />
 				<directory name="lib/Migration" />
 				<directory name="lib/Settings" />
+				<directory name="lib/SetupCheck" />
 			</errorLevel>
 		</UnusedClass>
 		<PossiblyUnusedMethod>

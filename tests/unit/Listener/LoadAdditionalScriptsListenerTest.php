@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Listener;
 
 use OCA\Office\Db\WindowClaims;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
+use OCA\Office\Service\DiscoveryFetchLog;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorServerClient;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
@@ -106,6 +107,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(ITimeFactory::class),
 			$this->createMock(WindowClaims::class),
+			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
 
 		$offered = null;

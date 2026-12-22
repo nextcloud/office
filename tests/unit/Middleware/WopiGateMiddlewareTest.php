@@ -30,6 +30,7 @@ use OCA\Office\Service\Sleeper;
 use OCA\Office\Service\WopiAccessResolver;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiRequestProof;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
@@ -691,7 +692,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$discovery->expects($this->once())->method('refreshProofKeys')->willReturn(null);
 		$cacheFactory = $this->createMock(ICacheFactory::class);
 		$cacheFactory->method('createLocal')->willReturn(new MemoryCache());
-		$proof = new WopiProofMiddleware($this->request, $discovery, new WopiProofVerifier($this->createMock(ITimeFactory::class)), $this->createMock(IURLGenerator::class), $this->logger, new LogThrottle($cacheFactory), new AccessTokenReader($this->request), $this->tokenLookup);
+		$proof = new WopiProofMiddleware($this->request, $discovery, new WopiProofVerifier($this->createMock(ITimeFactory::class)), $this->createMock(IURLGenerator::class), $this->logger, new LogThrottle($cacheFactory), new AccessTokenReader($this->request), $this->tokenLookup, new WopiRequestProof());
 		$controller = $this->controller();
 
 		$proof->beforeController($controller, 'checkFileInfo');

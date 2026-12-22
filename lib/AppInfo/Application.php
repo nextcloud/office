@@ -13,10 +13,13 @@ use OCA\Office\Listener\NodeDeletedListener;
 use OCA\Office\Listener\RegisterTemplateCreatorListener;
 use OCA\Office\Listener\ShareDeletedListener;
 use OCA\Office\Listener\UserDeletedListener;
+use OCA\Office\Middleware\SaveFailureMiddleware;
 use OCA\Office\Middleware\WopiAllowlistMiddleware;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Middleware\WopiProofMiddleware;
-use OCA\Office\SetupCheck\PerUserEncryptionKeys;
+use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -27,10 +30,14 @@ use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Files\Template\FileCreatedFromTemplateEvent;
 use OCP\Files\Template\RegisterTemplateCreatorEvent;
+use OCP\IAppConfig;
 use OCP\Navigation\Events\LoadAdditionalEntriesEvent;
+use OCP\SetupCheck\ISetupCheck;
 use OCP\Share\Events\ShareDeletedEvent;
 use OCP\User\Events\BeforeUserDeletedEvent;
 use OCP\User\Events\UserDeletedEvent;
+use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 
 final class Application extends App implements IBootstrap {
 	public const APP_ID = 'office';
@@ -59,8 +66,23 @@ final class Application extends App implements IBootstrap {
 		$context->registerMiddleware(WopiAllowlistMiddleware::class);
 		$context->registerMiddleware(WopiProofMiddleware::class);
 		$context->registerMiddleware(WopiGateMiddleware::class);
-
-		$context->registerSetupCheck(PerUserEncryptionKeys::class);
+		// Only watches the answer to a save, whichever of the above gave it.
+		$context->registerMiddleware(SaveFailureMiddleware::class);
+		foreach (OfficeSetupChecks::CLASSES as $setupCheck) {
+			$context->registerSetupCheck($setupCheck);
+		}
+		// The same checks for occ office:check, which runs only office's.
+		$context->registerService(OfficeSetupChecks::class, static function (ContainerInterface $c): OfficeSetupChecks {
+			$checks = [];
+			foreach (OfficeSetupChecks::CLASSES as $id => $class) {
+				$check = $c->get($class);
+				if (!$check instanceof ISetupCheck) {
+					throw new \LogicException($class . ' is not a setup check');
+				}
+				$checks[$id] = $check;
+			}
+			return new OfficeSetupChecks($c->get(IAppConfig::class), $c->get(DiscoveryService::class), $c->get(EditorCapabilitiesRefresher::class), $checks, $c->get(LoggerInterface::class));
+		});
 	}
 
 	#[\Override]

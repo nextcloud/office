@@ -17,7 +17,9 @@ use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiProofKeys;
+use OCA\Office\Service\WopiProofOutcome;
 use OCA\Office\Service\WopiProofVerifier;
+use OCA\Office\Service\WopiRequestProof;
 use OCA\Office\Service\WopiTokenLookup;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
@@ -45,6 +47,7 @@ final class WopiProofMiddleware extends Middleware {
 		private LogThrottle $logThrottle,
 		private AccessTokenReader $accessToken,
 		private WopiTokenLookup $tokenLookup,
+		private WopiRequestProof $requestProof,
 	) {
 	}
 
@@ -60,11 +63,13 @@ final class WopiProofMiddleware extends Middleware {
 			$keys = $this->discoveryService->refreshProofKeys();
 		}
 		if ($keys === null) {
+			$this->requestProof->record(WopiProofOutcome::NoKeys);
 			return;
 		}
 
 		$fresh = $this->verifier->isFresh($this->request->getHeader('X-WOPI-TimeStamp'));
 		if ($fresh && $this->isSignedWith($keys)) {
+			$this->requestProof->record(WopiProofOutcome::Verified);
 			return;
 		}
 
@@ -74,9 +79,11 @@ final class WopiProofMiddleware extends Middleware {
 		// guessed, the same split exists whenever the editor publishes no keys, and WOPI asks for
 		// 401 for an invalid token.
 		if (!$this->hasValidToken()) {
+			$this->requestProof->record(WopiProofOutcome::Unverified);
 			return;
 		}
 
+		$this->requestProof->record(WopiProofOutcome::Refused);
 		if (!$fresh) {
 			throw new WopiProofException('Missing or expired X-WOPI-TimeStamp');
 		}
@@ -84,6 +91,7 @@ final class WopiProofMiddleware extends Middleware {
 		// Keys regenerated on the editor (e.g. a recreated container) aren't known yet.
 		$current = $this->discoveryService->refreshProofKeys();
 		if ($current !== null && $current != $keys && $this->isSignedWith($current)) {
+			$this->requestProof->record(WopiProofOutcome::Verified);
 			return;
 		}
 

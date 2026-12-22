@@ -38,15 +38,27 @@ final class EditorSettingsWriter {
 	 * @throws EditorDiscoveryFailedException after the settings were saved
 	 */
 	public function save(string $wopiUrl, string $publicWopiUrl, string $callbackUrl, bool $disableCertificateVerification, ?string $allowlist = null, bool $acceptUnsigned = false): bool {
-		foreach (['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl] as $field => $value) {
+		$given = ['wopi_url' => $wopiUrl, 'public_wopi_url' => $publicWopiUrl, 'callback_url' => $callbackUrl];
+		$urls = array_map(self::normalise(...), $given);
+		foreach ($urls as $field => $url) {
+			// Nothing but white space and slashes is checked as given: only '' clears a setting.
+			$value = $url === '' ? $given[$field] : $url;
 			if ($value !== '') {
 				// MySQL and PostgreSQL refuse to store it, after the settings before it were saved.
 				if (!mb_check_encoding($value, 'UTF-8')) {
 					throw new InvalidEditorSettingException("$field is not valid UTF-8");
 				}
+				// Before parse_url(), which rewrites them.
+				if (preg_match('/[\s\p{Cc}]/u', $value) === 1) {
+					throw new InvalidEditorSettingException("$field must not contain spaces or control characters");
+				}
 				$parsed = parse_url($value);
 				if ($parsed === false || !in_array($parsed['scheme'] ?? '', ['http', 'https'], true)) {
 					throw new InvalidEditorSettingException("$field must use the http or https scheme");
+				}
+				// "http://" with its slashes dropped still has a scheme.
+				if (($parsed['host'] ?? '') === '') {
+					throw new InvalidEditorSettingException("$field must have a host name");
 				}
 				if (isset($parsed['user']) || isset($parsed['pass'])) {
 					throw new InvalidEditorSettingException("$field must not contain credentials");
@@ -68,12 +80,14 @@ final class EditorSettingsWriter {
 			}
 		}
 
-		$wopiUrl = rtrim($wopiUrl, '/');
-		// The stored URL may have been set by hand with a trailing slash; it names the same editor.
-		$editorChanged = $wopiUrl !== rtrim($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''), '/');
+		$wopiUrl = $urls['wopi_url'];
+		// Set by hand, the stored URL may have slashes or white space around it: it still counts as
+		// the same editor, so its proof keys stay. A discovery read under a spelling with white space
+		// is only found again after the next successful fetch.
+		$editorChanged = $wopiUrl !== self::normalise($this->appConfig->getValueString(Application::APP_ID, 'wopi_url', ''));
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', $wopiUrl);
-		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', rtrim($publicWopiUrl, '/'));
-		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', rtrim($callbackUrl, '/'));
+		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', $urls['public_wopi_url']);
+		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', $urls['callback_url']);
 		$this->appConfig->setValueString(Application::APP_ID, 'disable_certificate_verification', $disableCertificateVerification ? 'yes' : 'no');
 		if ($allowlistEntries !== null) {
 			$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', implode(', ', $allowlistEntries));
@@ -86,6 +100,16 @@ final class EditorSettingsWriter {
 		} catch (\Throwable $e) {
 			throw new EditorDiscoveryFailedException('Reading the editor server failed after the settings were saved: ' . $e->getMessage(), 0, $e);
 		}
+	}
+
+	/**
+	 * A URL as it is saved and compared: without the white space around it, as pasting leaves it,
+	 * and without slashes at its end.
+	 */
+	public static function normalise(string $url): string {
+		$whiteSpace = " \t\n\r\0\x0B\x0C";
+		// One set at the end, so white space between or before the slashes goes too.
+		return rtrim(ltrim($url, $whiteSpace), '/' . $whiteSpace);
 	}
 
 	private function fetchFromEditor(string $wopiUrl, bool $editorChanged, bool $acceptUnsigned): bool {

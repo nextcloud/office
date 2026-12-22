@@ -15,9 +15,15 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SetupCommand;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorCapabilitiesRefresher;
+use OCA\Office\Service\EditorSettingsWriter;
+use OCA\Office\SetupCheck\OfficeSetupChecks;
 use OCP\IAppConfig;
 use OCP\Server;
+use OCP\SetupCheck\ISetupCheck;
+use OCP\SetupCheck\SetupResult;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 
 final class SetupCommandTest extends IntegrationTestCase {
@@ -29,6 +35,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 	protected function setUp(): void {
 		$this->appConfig = Server::get(IAppConfig::class);
+		// Setup runs office's setup checks: other classes' refused saves would show up as a warning.
+		$this->appConfig->deleteKey(Application::APP_ID, 'last_save_failure');
 		$this->tester = new CommandTester(Server::get(SetupCommand::class));
 	}
 
@@ -54,6 +62,19 @@ final class SetupCommandTest extends IntegrationTestCase {
 		return $this->tester->execute($options);
 	}
 
+	/** @return array<string, string> each check's severity, by id, from a JSON report */
+	private function severities(): array {
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		return array_column($report['checks'], 'severity', 'id');
+	}
+
+	/** A command that must log $message once: the report sends the admin to the log for it. */
+	private function expectLoggedError(string $message): void {
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->once())->method('error')->with($message, $this->arrayHasKey('exception'));
+		$this->tester = new CommandTester(new SetupCommand($this->appConfig, Server::get(EditorSettingsWriter::class), Server::get(OfficeSetupChecks::class), $logger));
+	}
+
 	private function setting(string $key): string {
 		return $this->appConfig->getValueString(Application::APP_ID, $key);
 	}
@@ -62,17 +83,43 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->appConfig->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
 
 		$this->assertSame(0, $this->runSetup(['--wopi-url' => static::$editor->url . '/']), $this->tester->getDisplay());
+		$this->assertStringStartsWith("Settings saved.\n", $this->tester->getDisplay(), 'the exit code alone does not say');
 
 		$this->assertSame(static::$editor->url, $this->setting('wopi_url'));
 		$this->assertNotNull(Server::get(DiscoveryService::class)->get(), 'discovery from the editor just set');
-		$this->assertStringContainsString('✓ Office editor server: Discovery read from ' . static::$editor->url . '/hosting/discovery.', $this->tester->getDisplay());
+		$this->assertStringContainsString('✓ Office editor server: Discovery read from ' . static::$editor->url . ' at ', $this->tester->getDisplay());
+		$this->assertStringContainsString('✓ Office editor server proof keys: The editor server signs its requests', $this->tester->getDisplay());
 	}
 
 	public function testAnEditorThatDoesNotAnswerIsSavedAndExitsTwo(): void {
 		$this->assertSame(2, $this->runSetup(['--wopi-url' => self::UNREACHABLE_EDITOR]));
 
 		$this->assertSame(self::UNREACHABLE_EDITOR, $this->setting('wopi_url'));
-		$this->assertStringContainsString('✗ Office editor server: Settings saved, but discovery could not be read from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery.', $this->tester->getDisplay());
+		$this->assertStringContainsString('✗ Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $this->tester->getDisplay());
+	}
+
+	/** The save says discovery wasn't read, whatever the checks' record of it says. */
+	public function testAnEditorThatDoesNotAnswerExitsTwoWhenEveryCheckPasses(): void {
+		$passing = new class implements ISetupCheck {
+			public function getCategory(): string {
+				return 'office';
+			}
+
+			public function getName(): string {
+				return 'Editor';
+			}
+
+			public function run(): SetupResult {
+				return SetupResult::success();
+			}
+		};
+		$logger = Server::get(LoggerInterface::class);
+		$checks = new OfficeSetupChecks($this->appConfig, Server::get(DiscoveryService::class), Server::get(EditorCapabilitiesRefresher::class), ['editor_server' => $passing], $logger);
+		$this->tester = new CommandTester(new SetupCommand($this->appConfig, Server::get(EditorSettingsWriter::class), $checks, $logger));
+
+		$this->assertSame(2, $this->runSetup(['--wopi-url' => self::UNREACHABLE_EDITOR]), $this->tester->getDisplay());
+
+		$this->assertStringContainsString('✗ Editor: Discovery could not be read from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery.', $this->tester->getDisplay());
 	}
 
 	/** Only information on the admin overview, but a setup without an editor needs attention. */
@@ -81,8 +128,10 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		$this->assertFalse($report['configured']);
-		$this->assertSame('info', $report['checks'][0]['severity']);
-		$this->assertSame('no_editor', $report['checks'][0]['reason']);
+		$this->assertSame(['id' => 'editor_server', 'name' => 'Office editor server', 'severity' => 'success', 'description' => ''], $report['checks'][0], 'as office:check and the admin overview');
+
+		$this->assertSame(1, $this->runSetup([]));
+		$this->assertStringContainsString("⚠ No editor server is set: give --wopi-url.\n", $this->tester->getDisplay());
 	}
 
 	public function testReportsAsJson(): void {
@@ -99,12 +148,10 @@ final class SetupCommandTest extends IntegrationTestCase {
 			'disable_certificate_verification' => 'no',
 			'wopi_allowlist' => '192.0.2.10',
 		], $report['settings']);
-		$this->assertSame([[
-			'name' => 'Office editor server',
-			'severity' => 'success',
-			'reason' => 'discovery_read',
-			'description' => 'Discovery read from ' . static::$editor->url . '/hosting/discovery.',
-		]], $report['checks']);
+		// office's setup checks, as office:check reports them.
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys'], array_column($report['checks'], 'id'));
+		$this->assertSame(['success'], array_values(array_unique(array_column($report['checks'], 'severity'))), $this->tester->getDisplay());
+		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
 	}
 
 	/**
@@ -118,8 +165,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$this->assertSame(2, $this->runSetup(['--wopi-url' => static::$editor->url, '--output' => 'json']), $this->tester->getDisplay());
 
-		$this->assertSame('proof_keys_dropped', json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR)['checks'][0]['reason']);
-		$this->assertStringContainsString('has no proof keys any more', $this->tester->getDisplay());
+		$this->assertSame('error', $this->severities()['proof_keys']);
+		$this->assertStringContainsString('had no proof keys any more', $this->tester->getDisplay());
 		$this->assertStringContainsString('--accept-unsigned-discovery', $this->tester->getDisplay());
 		$this->assertNotNull($discovery->getProofKeys(), 'the stored keys are kept');
 
@@ -127,7 +174,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 		// warned about, as on the admin page, until an allowlist does.
 		$this->assertSame(1, $this->runSetup(['--accept-unsigned-discovery' => true, '--output' => 'json']), $this->tester->getDisplay());
 		$this->assertNull(Server::get(DiscoveryService::class)->getProofKeys(), 'accepted when the admin says so');
-		$this->assertContains('caller_unchecked', array_column(json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR)['checks'], 'reason'));
+		$this->assertSame('warning', $this->severities()['proof_keys']);
+		$this->assertStringContainsString('nothing checks that requests to the WOPI endpoints come from the editor server', $this->tester->getDisplay());
 		$this->assertSame(0, $this->runSetup(['--allowlist' => '192.0.2.10']), $this->tester->getDisplay());
 	}
 
@@ -136,6 +184,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	 * exits 2, not 1, which scripts read as saved with a warning.
 	 */
 	public function testAFailedSaveIsReportedAndExitsTwo(): void {
+		$this->expectLoggedError('occ office:setup could not save the editor settings');
 		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
 		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
 
@@ -148,6 +197,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 	/** A plain rerun reads every stored setting, so a stored one of another type fails there. */
 	public function testAStoredSettingOfAnotherTypeIsReportedOnAPlainRerun(): void {
+		$this->expectLoggedError('occ office:setup could not read the stored editor settings');
 		$this->appConfig->deleteKey(Application::APP_ID, 'public_wopi_url');
 		$this->appConfig->setValueInt(Application::APP_ID, 'public_wopi_url', 1);
 
@@ -164,6 +214,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 	 * were saved: they are in force, and the old editor's discovery may be gone.
 	 */
 	public function testAFailureAfterSavingSaysTheSettingsWereSaved(): void {
+		$this->expectLoggedError('occ office:setup saved the editor settings, then failed');
 		$this->appConfig->deleteKey(Application::APP_ID, 'supported_mimes');
 		$this->appConfig->setValueInt(Application::APP_ID, 'supported_mimes', 1);
 		try {
@@ -180,14 +231,45 @@ final class SetupCommandTest extends IntegrationTestCase {
 	}
 
 	public function testAnOptionNotGivenKeepsItsSetting(): void {
-		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', 'http://nextcloud.internal');
+		// A trusted domain, or office's callback check warns.
+		$this->appConfig->setValueString(Application::APP_ID, 'callback_url', 'http://localhost');
 		$this->appConfig->setValueString(Application::APP_ID, 'public_wopi_url', 'https://office.example.com');
 
 		$this->assertSame(0, $this->runSetup(['--public-wopi-url' => '']), $this->tester->getDisplay());
 
 		$this->assertSame(static::$editor->url, $this->setting('wopi_url'));
-		$this->assertSame('http://nextcloud.internal', $this->setting('callback_url'));
+		$this->assertSame('http://localhost', $this->setting('callback_url'));
 		$this->assertSame('', $this->setting('public_wopi_url'), '"" clears a setting');
+	}
+
+	/** Saved, and the setup checks the admin overview shows say what still needs attention. */
+	public function testAWarningFromOfficesSetupChecksExitsOne(): void {
+		$this->assertSame(1, $this->runSetup(['--callback-url' => 'http://nextcloud.internal']), $this->tester->getDisplay());
+
+		$this->assertSame('http://nextcloud.internal', $this->setting('callback_url'));
+		$this->assertStringContainsString('⚠ Office editor server calls to Nextcloud: The host of the callback URL http://nextcloud.internal is not one of Nextcloud\'s trusted domains', $this->tester->getDisplay());
+	}
+
+	/** occ config:app:set can store what saving here wouldn't: plain output leaves it out, JSON keeps it. */
+	public function testPrintsSettingsWithoutControlCharacters(): void {
+		$stored = "192.0.2.10, bad\x1b[31m";
+		$this->appConfig->setValueString(Application::APP_ID, 'wopi_allowlist', $stored);
+
+		$this->runSetup([]);
+
+		$this->assertStringContainsString("wopi_allowlist: 192.0.2.10, bad [31m\n", $this->tester->getDisplay());
+		$this->assertStringNotContainsString("\x1b", $this->tester->getDisplay());
+
+		$this->runSetup(['--output' => 'json']);
+		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertSame($stored, $report['settings']['wopi_allowlist'], 'scripts get the stored value');
+	}
+
+	public function testPrintsARefusedValueWithoutControlCharacters(): void {
+		$this->assertSame(2, $this->runSetup(['--allowlist' => "x\x1by"]), $this->tester->getDisplay());
+
+		$this->assertStringContainsString('not IP addresses or ranges: x y. Nothing was saved.', $this->tester->getDisplay());
+		$this->assertStringNotContainsString("\x1b", $this->tester->getDisplay());
 	}
 
 	public function testSetsTheAllowlist(): void {
@@ -206,6 +288,8 @@ final class SetupCommandTest extends IntegrationTestCase {
 			// MySQL and PostgreSQL refuse to store it.
 			'an editor URL that is not UTF-8' => [['--allowlist' => '192.0.2.10', '--wopi-url' => "http://127.0.0.1:9/\xff"], 'wopi_url is not valid UTF-8'],
 			'an output format core does not have' => [['--allowlist' => '192.0.2.10', '--output' => 'xml'], '--output must be plain, json or json_pretty'],
+			'an editor URL with a control character' => [['--allowlist' => '192.0.2.10', '--wopi-url' => "http://127.0.0.1:9/\x1b"], 'wopi_url must not contain spaces or control characters'],
+			'an allowlist entry with a control character' => [['--allowlist' => "192.0.2.10\x1b"], 'not IP addresses or ranges'],
 		];
 	}
 

@@ -30,6 +30,7 @@
 		</install>
 	</repair-steps>
 	<commands>
+		<command>OCA\Office\Command\CheckCommand</command>
 		<command>OCA\Office\Command\SetupCommand</command>
 	</commands>
 	<settings>
