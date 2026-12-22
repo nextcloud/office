@@ -12,6 +12,7 @@ namespace OCA\Office\Service;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\RelativeTargetNotAllowedException;
+use OCA\Office\Wopi\BrowserFacingUrl;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
@@ -140,7 +141,12 @@ final class RelativeFileCreator {
 		$wopiSrc = $this->discoveryService->editorReachableUrl(
 			$this->urlGenerator->linkToRouteAbsolute('office.wopi.checkFileInfo', ['fileId' => $copy->getId()]),
 		);
-		$page = $this->urlGenerator->linkToRouteAbsolute('office.editor.open', ['fileId' => $copy->getId()]);
+		// The user's browser opens the page; the request at hand is the editor server's.
+		$page = BrowserFacingUrl::build(
+			$creator->getServerHost(),
+			$this->urlGenerator->getWebroot(),
+			$this->urlGenerator->linkToRoute('office.editor.open', ['fileId' => $copy->getId()]),
+		) ?? $this->urlGenerator->linkToRouteAbsolute('office.editor.open', ['fileId' => $copy->getId()]);
 
 		return [
 			'Name' => $copy->getName(),

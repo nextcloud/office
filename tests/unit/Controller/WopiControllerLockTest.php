@@ -140,6 +140,8 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockingProvider = $this->createMock(ILockingProvider::class);
 		$this->tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 		$urlGenerator = $this->createMock(IURLGenerator::class);
+		$urlGenerator->method('getWebroot')->willReturn('/nc');
+		$urlGenerator->method('linkToRoute')->willReturnCallback(static fn (string $route, array $params): string => '/nc/index.php/' . $route . '/' . $params['fileId']);
 		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(static fn (string $route, array $params): string => 'http://nc.local/' . $route . '/' . $params['fileId']);
 		$discovery = $this->createMock(DiscoveryService::class);
 		$discovery->method('editorReachableUrl')->willReturnArgument(0);
@@ -290,7 +292,7 @@ final class WopiControllerLockTest extends TestCase {
 		$wopi->setOwnerUid($overrides['ownerUid'] ?? 'admin');
 		$wopi->setEditorUid(array_key_exists('editorUid', $overrides) ? $overrides['editorUid'] : 'admin');
 		$wopi->setGuestDisplayname(array_key_exists('guestDisplayname', $overrides) ? $overrides['guestDisplayname'] : null);
-		$wopi->setServerHost($overrides['serverHost'] ?? 'http://nc.local/');
+		$wopi->setServerHost($overrides['serverHost'] ?? 'https://cloud.example/nc/');
 		$wopi->setShareToken($overrides['shareToken'] ?? null);
 
 		return StoredSession::issuedWith($wopi, $overrides['canwrite'] ?? true, $overrides['hideDownload'] ?? false, $overrides['token'] ?? 'tok123');
@@ -1779,10 +1781,21 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([
 			'Name' => 'Copy.docx',
 			'Url' => 'http://nc.local/office.wopi.checkFileInfo/701?access_token=copy-token-701',
-			'HostEditUrl' => 'http://nc.local/office.editor.open/701',
-			'HostViewUrl' => 'http://nc.local/office.editor.open/701',
+			'HostEditUrl' => 'https://cloud.example/nc/index.php/office.editor.open/701',
+			'HostViewUrl' => 'https://cloud.example/nc/index.php/office.editor.open/701',
 		], $first->getData());
 		$this->assertSame('Copy (2).docx', $second->getData()['Name']);
+	}
+
+	public function testACopyFromASessionWithoutAnAddressOpensOnTheRequests(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi(['serverHost' => '']));
+		$this->sourceIn($this->folderTakingNewFiles(7, ['report.docx']));
+		$this->copiesGetATokenOfTheirOwn();
+
+		$data = $this->putRelative(['X-WOPI-SuggestedTarget' => 'Copy.docx'])->getData();
+
+		$this->assertSame('http://nc.local/office.editor.open/701', $data['HostEditUrl']);
+		$this->assertSame('http://nc.local/office.editor.open/701', $data['HostViewUrl']);
 	}
 
 	public function testATargetThatIsOnlyAnExtensionTakesTheDocumentsName(): void {
@@ -1843,7 +1856,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame(['Mine.docx'], array_keys($this->created));
-		$this->assertSame('http://nc.local/office.editor.open/301', $response->getData()['HostEditUrl']);
+		$this->assertSame('https://cloud.example/nc/index.php/office.editor.open/301', $response->getData()['HostEditUrl']);
 		$this->assertSame(['folder:bob'], array_values(array_unique(array_filter($this->scopeEvents, static fn (string $event): bool => str_starts_with($event, 'folder:')))));
 	}
 

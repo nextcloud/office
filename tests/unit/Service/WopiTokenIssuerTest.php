@@ -412,6 +412,7 @@ final class WopiTokenIssuerTest extends TestCase {
 			'editorUid' => 'alice',
 			'rightsCeiling' => 'Read,Download,Print,Copy,Export,WriteRelative',
 			'expiry' => 5000,
+			'serverHost' => 'https://cloud.example/nc/',
 		]);
 	}
 
@@ -430,10 +431,25 @@ final class WopiTokenIssuerTest extends TestCase {
 
 		$this->wopiMapper->expects($this->once())
 			->method('generateFileToken')
-			->with(901, 'alice', 'alice', '1700000000', $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export,WriteRelative'), $this->anything(), 5000)
+			->with(901, 'alice', 'alice', '1700000000', $this->ceilingIs('Read,Write,Rename,Download,Print,Copy,Export,WriteRelative'), 'https://cloud.example/nc/', 5000)
 			->willReturn(self::stored());
 
 		$this->issuer(null)->forCopy(self::creator(), $this->copyMock());
+	}
+
+	/** The request comes from the editor server, so its address is not one to give the browser unless there is no other. */
+	public function testACopyOfASessionWithoutAnAddressTakesTheRequests(): void {
+		$creator = self::creator();
+		$creator->setServerHost('');
+		$this->userFolderReturning($this->fileMock(), 'alice');
+		$this->urlGenerator->method('getAbsoluteURL')->with('/')->willReturn('http://nextcloud.internal/');
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->anything(), 'http://nextcloud.internal/', 5000)
+			->willReturn(self::stored());
+
+		$this->issuer(null)->forCopy($creator, $this->copyMock());
 	}
 
 	public function testACopyTheEditorCantReachGetsNoSession(): void {

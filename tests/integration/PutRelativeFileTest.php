@@ -9,6 +9,10 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Office\Db\WopiMapper;
+use OCA\Office\Service\WopiTokenIssuer;
+use OCP\Server;
+
 /**
  * PutRelativeFile (Save As, export, convert) on a real server: the names the copies get, where they go,
  * and the session the answer hands the editor.
@@ -84,6 +88,33 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertCheckFileInfo($copy, ['BaseFileName' => 'Mine.odt', 'UserCanWrite' => '1', 'UserCanNotWriteRelative' => '']);
 		$this->assertStringEndsWith('/apps/office/open?fileId=' . $copyId, (string)$data['HostEditUrl']);
 		$this->assertCheckFileInfo($this->open($this->u2, (int)$copyId, EditorProfile::euroOffice()), ['UserCanWrite' => '1']);
+	}
+
+	/**
+	 * The editor server may reach Nextcloud by another address than the user's browser (callback_url).
+	 * The page that opens the copy, and the copy's own session, are on the address the document was opened from.
+	 */
+	public function testTheCopyOpensOnTheAddressTheDocumentWasOpenedFrom(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/report.odt');
+		$issued = Server::get(WopiMapper::class)->generateFileToken(
+			fileId: $file->getId(),
+			ownerUid: $this->u1,
+			editorUid: $this->u1,
+			version: '1',
+			ceiling: WopiTokenIssuer::ceiling(canWrite: true, hideDownload: false, throughLink: false),
+			serverHost: 'https://browser-facing.example/nc/',
+		);
+		$editor = WopiSession::fromWopiUrl(static::$http, EditorProfile::euroOffice(), $this->wopiFilesUrl($file->getId(), $issued->token()));
+
+		$data = self::json($editor->putRelative('a copy', 'Copy.odt'));
+		$copyId = $this->davFileId($this->u1, '/Copy.odt');
+
+		$page = 'https://browser-facing.example/nc/index.php/apps/office/open?fileId=' . $copyId;
+		$this->assertSame($page, $data['HostEditUrl']);
+		$this->assertSame($page, $data['HostViewUrl']);
+		$this->assertStringStartsWith(self::baseUrl() . '/', (string)$data['Url'], 'the editor server keeps its own way in');
+		$copy = WopiSession::fromWopiUrl(static::$http, EditorProfile::euroOffice(), (string)$data['Url']);
+		$this->assertCheckFileInfo($copy, ['PostMessageOrigin' => 'https://browser-facing.example']);
 	}
 
 	public function testAPathInTheTargetIsRefused(): void {
