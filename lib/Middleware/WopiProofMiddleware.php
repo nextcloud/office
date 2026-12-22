@@ -75,7 +75,7 @@ final class WopiProofMiddleware extends Middleware {
 
 		// The gate refuses a missing, unknown or expired token with 401 before anything is read,
 		// so the proof only decides for a token it would let through. An unsigned caller can thus
-		// tell a live token (403 here) from a dead one (401). That is accepted: tokens can't be
+		// tell a live token (500 here) from a dead one (401). That is accepted: tokens can't be
 		// guessed, the same split exists whenever the editor publishes no keys, and WOPI asks for
 		// 401 for an invalid token.
 		if (!$this->hasValidToken()) {
@@ -155,6 +155,7 @@ final class WopiProofMiddleware extends Middleware {
 		} else {
 			$this->logger->debug('Rejected WOPI request for file {fileId} from {remoteAddress}: {reason}', $context);
 		}
-		return new JSONResponse([], Http::STATUS_FORBIDDEN);
+		// WOPI's answer for a failed proof, not 403.
+		return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
 	}
 }

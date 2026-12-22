@@ -140,7 +140,7 @@ its own stub editor, so no Euro-Office is needed. For the run it points `wopi_ur
 the stub, makes the switch (`editing_activated`), and clears `public_wopi_url`,
 `callback_url` and `wopi_allowlist`, and puts them back when phpunit exits; an interrupted run (Ctrl-C) leaves them changed. With
 `overwritehost` or `overwriteprotocol` set, `OFFICE_TEST_BASE_URL` must match them, or
-the signed WOPI requests get 403.
+the signed WOPI requests get 500.
 
 `tests/validator/run.sh` runs Microsoft's
 [WOPI validator](https://github.com/microsoft/wopi-validator-core) against the WOPI
@@ -222,7 +222,7 @@ is in the page of whoever opened the document, the app also checks the caller:
 
 - **Proof keys.** When the editor's discovery publishes a `<proof-key>`, every WOPI
   request must carry a valid `X-WOPI-Proof` / `X-WOPI-ProofOld` signature and an
-  `X-WOPI-TimeStamp` no older than 20 minutes, or it gets 403. Collabora always signs;
+  `X-WOPI-TimeStamp` no older than 20 minutes, or it gets 500. Collabora always signs;
   Euro-Office signs when its WOPI keys are configured (its images generate them with
   `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor has
   published keys, a discovery without them is only accepted when an admin saves the

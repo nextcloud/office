@@ -48,7 +48,7 @@ class WopiProofTest extends IntegrationTestCase {
 	public function testUnsignedRequestIsRejected(): void {
 		[, $path] = $this->tokenForNewFile('proof-unsigned.docx');
 
-		$this->assertSame(403, $this->unsigned->get($path)->getStatusCode());
+		$this->assertSame(500, $this->unsigned->get($path)->getStatusCode());
 	}
 
 	public function testRequestSignedWithAnotherKeyIsRejected(): void {
@@ -58,7 +58,7 @@ class WopiProofTest extends IntegrationTestCase {
 			'headers' => static::$editor->proofHeaders($token, self::baseUrl() . $path, key: StubEditor::newKey()),
 		]);
 
-		$this->assertSame(403, $response->getStatusCode());
+		$this->assertSame(500, $response->getStatusCode());
 	}
 
 	public function testProofOlderThan20MinutesIsRejected(): void {
@@ -68,7 +68,7 @@ class WopiProofTest extends IntegrationTestCase {
 			'headers' => static::$editor->proofHeaders($token, self::baseUrl() . $path, unixTime: time() - 21 * 60),
 		]);
 
-		$this->assertSame(403, $response->getStatusCode());
+		$this->assertSame(500, $response->getStatusCode());
 	}
 
 	public function testProofForOneFileDoesNotOpenAnother(): void {
@@ -80,7 +80,7 @@ class WopiProofTest extends IntegrationTestCase {
 		]);
 
 		$this->assertNotSame($token, $otherToken);
-		$this->assertSame(403, $response->getStatusCode());
+		$this->assertSame(500, $response->getStatusCode());
 	}
 
 	/**
