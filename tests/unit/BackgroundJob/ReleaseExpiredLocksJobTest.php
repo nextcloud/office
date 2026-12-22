@@ -274,7 +274,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		$this->now += self::DAY;
 		$this->runJob();
 
-		$this->assertSame(['failed 70', 'failed 70', 'unlock 70', 'delete 7'], $this->events, 'once a day, not every run');
+		$this->assertSame(['failed 70', 'failed 70', 'failed 70', 'unlock 70', 'delete 7'], $this->events, 'by both jobs in their first run, then once a day, not every run');
 		$this->assertCount(1, $logged, 'logged once');
 		$this->assertSame('70', $logged[0][1], 'as text: the server puts context values into the message as they are');
 		// files_lock's own unlock finds the file the same way, so it fails while the storage is gone.
@@ -297,6 +297,17 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		$this->runJob();
 
 		$this->assertSame(['70'], $logged);
+	}
+
+	/** The daily job may be hours away, in the maintenance window. */
+	public function testAfterDaysWithoutCronTheFiveMinuteJobReleasesWhatExpiredMeanwhile(): void {
+		$this->jobLastRun = $this->now - 3 * self::DAY;
+		$this->retryLastRun = $this->now - 3600;
+		$this->rows = [7 => [70, $this->now - 2 * self::DAY]];
+
+		$this->runJob();
+
+		$this->assertSame(['unlock 70', 'delete 7'], $this->events);
 	}
 
 	/** The first retry, as after an install or an upgrade: every stuck lock is reported, however long ago it expired. */
@@ -348,7 +359,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		$this->runJob();
 
 		$this->assertSame(1, $logged, 'the stuck lock is reported');
-		$this->assertSame(['failed 70', 'failed 70'], $this->events, 'and retried the next day');
+		$this->assertSame(['failed 70', 'failed 70', 'failed 70'], $this->events, 'by both jobs in their first run, and retried the next day');
 	}
 
 	public function testTheStuckLockLogNamesAHundredFilesAndCountsTheRest(): void {

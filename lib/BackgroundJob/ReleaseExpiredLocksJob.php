@@ -31,15 +31,17 @@ final class ReleaseExpiredLocksJob extends TimedJob {
 	protected function run(mixed $argument): void {
 		$now = $this->time->getTime();
 		$stuckBefore = $now - ExpiredLocks::STUCK_AFTER;
-		// A release that fails with an error warns, with its cause, the first time it's tried, and
-		// at the daily retry (RetryStuckLocksJob); the tries every run in between log it at debug,
-		// or the warnings for one file would bury the rest. Locks that expired since the last run
-		// started (the job list records the start, so this is the previous run's) are tried for the
-		// first time. A last run ahead of the clock (the clock went back) or none at all: every lock
-		// is, as if for the first.
+		// Locks that expired since the last run started (the job list records the start, so this is
+		// the previous run's) are tried for the first time, however long ago that was: cron may have
+		// been down for days. A last run ahead of the clock (the clock went back) counts as a day ago.
 		$lastRun = $this->getLastRun();
-		$firstTrySince = $lastRun <= $now ? max($lastRun, $stuckBefore) : $stuckBefore;
+		$firstTrySince = $lastRun <= $now ? $lastRun : $stuckBefore;
 		$this->expiredLocks->release(expiredBefore: null, expiredSince: $firstTrySince);
-		$this->expiredLocks->release(expiredBefore: $firstTrySince, expiredSince: $stuckBefore, logErrors: false);
+		// The rest have been tried. A release that fails with an error warns, with its cause, the first
+		// time and at the daily retry (RetryStuckLocksJob); the tries in between log it at debug, or the
+		// warnings for one file would bury the rest.
+		if ($firstTrySince > $stuckBefore) {
+			$this->expiredLocks->release(expiredBefore: $firstTrySince, expiredSince: $stuckBefore, logErrors: false);
+		}
 	}
 }
