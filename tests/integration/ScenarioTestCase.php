@@ -17,10 +17,14 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Handler\CurlMultiHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\PromiseInterface;
+use OC\Lock\DBLockingProvider;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
+use OCP\IDBConnection;
 use OCP\IUserManager;
+use OCP\Lock\ILockingProvider;
 use OCP\Server;
 use Psr\Http\Message\ResponseInterface;
 
@@ -227,6 +231,28 @@ abstract class ScenarioTestCase extends IntegrationTestCase {
 			$this->assertSame('pending', $response->getState(), 'the request waits');
 		}
 		return $responses;
+	}
+
+	/**
+	 * The answers to requests that wait for $folder while another office request holds it, which lets go
+	 * after $meanwhile.
+	 *
+	 * @param list<\Closure(Client): PromiseInterface> $requests
+	 * @param \Closure(): void $meanwhile
+	 * @return list<ResponseInterface>
+	 */
+	protected function whileFolderHeld(Folder $folder, array $requests, \Closure $meanwhile): array {
+		$key = 'office/put-relative/' . $folder->getId();
+		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
+
+		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		try {
+			$responses = $this->sendUntilTheyWait($requests);
+			$meanwhile();
+		} finally {
+			$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		}
+		return array_map(static fn (PromiseInterface $response): ResponseInterface => $response->wait(), $responses);
 	}
 
 	/** For a client of the test's own: requests signed as the editor server signs them. */

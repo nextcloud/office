@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\PromiseInterface;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\IConfig;
@@ -46,6 +47,22 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertSame('first copy', $this->davContent($this->u1, '/Copy.odt'));
 		$this->assertSame('second copy', $this->davContent($this->u1, '/Copy (2).odt'));
 		$this->assertSame($before, $this->davContent($this->u1, '/report.odt'));
+	}
+
+	/** Beside another Save As of the user's: both put their file into the user's own folder. */
+	public function testACopyOfASharedFileWaitsForTheUsersOwnFolder(): void {
+		$this->newFolder($this->u1, '/theirs');
+		$file = $this->upload($this->u1, 'template.odt', '/theirs/report.odt');
+		$this->share($this->u1, ['path' => '/theirs/report.odt', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::READ]);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+
+		[$copied] = $this->whileFolderHeld($this->userFolder($this->u2), [static fn (Client $client): PromiseInterface => $editor->through($client)->putRelativeAsync('my copy', 'Copy.odt')], function (): void {
+			$this->userFolder($this->u2)->newFile('/Copy.odt', 'put there meanwhile');
+		});
+
+		$this->assertStatus(200, $copied, 'Save As');
+		$this->assertSame('Copy (2).odt', self::json($copied)['Name']);
+		$this->assertSame('put there meanwhile', $this->davContent($this->u2, '/Copy.odt'));
 	}
 
 	/** A target that is only an extension, as Euro-Office's convert-and-edit sends. */

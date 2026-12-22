@@ -12,11 +12,8 @@ namespace OCA\Office\Tests\Integration;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\CurlMultiHandler;
 use GuzzleHttp\Promise\PromiseInterface;
-use OC\Lock\DBLockingProvider;
-use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\Folder;
 use OCP\IConfig;
-use OCP\IDBConnection;
-use OCP\Lock\ILockingProvider;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
@@ -231,17 +228,9 @@ final class RenameFileTest extends ScenarioTestCase {
 	 * @return list<ResponseInterface>
 	 */
 	private function renamesWaitingWhile(string $folder, array $renames, \Closure $meanwhile): array {
-		$key = 'office/put-relative/' . $this->userFolder($this->u1)->get('/' . $folder)->getId();
-		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
-
-		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
-		try {
-			$responses = $this->sendUntilTheyWait(array_map(static fn (array $rename): \Closure => static fn (Client $client): PromiseInterface => $rename[0]->through($client)->renameAsync($rename[1]), $renames));
-			$meanwhile();
-		} finally {
-			$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
-		}
-		return array_map(static fn (PromiseInterface $response): ResponseInterface => $response->wait(), $responses);
+		$held = $this->userFolder($this->u1)->get('/' . $folder);
+		$this->assertInstanceOf(Folder::class, $held);
+		return $this->whileFolderHeld($held, array_map(static fn (array $rename): \Closure => static fn (Client $client): PromiseInterface => $rename[0]->through($client)->renameAsync($rename[1]), $renames), $meanwhile);
 	}
 
 	/**

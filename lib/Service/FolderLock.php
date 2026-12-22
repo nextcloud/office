@@ -37,13 +37,22 @@ final class FolderLock {
 	 * @throws WopiRequestRefused if another request holds the folder for too long
 	 */
 	public function whileHeld(Folder $folder, \Closure $work, int $seconds = 30): mixed {
-		$key = 'office/put-relative/' . $folder->getId();
+		$key = 'office/put-relative/' . self::idOf($folder);
 		$this->acquire($key, $seconds * self::TRIES_PER_SECOND);
 		try {
 			return $work();
 		} finally {
 			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		}
+	}
+
+	/**
+	 * Not Folder::getId(): the parent of a file that is shared by itself is the recipient's folder, but
+	 * core gives it the ID of the owner's. Two requests for one folder would then not see each other.
+	 */
+	private static function idOf(Folder $folder): int {
+		$id = $folder->getStorage()->getCache()->getId($folder->getInternalPath());
+		return $id !== -1 ? $id : $folder->getId();
 	}
 
 	/** @throws WopiRequestRefused */

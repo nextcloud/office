@@ -134,7 +134,11 @@ final class WopiSession {
 
 	/** Save As: PutRelativeFile with a suggested target, as richdocuments' scenarios send it. */
 	public function putRelative(string $content, string $suggestedTarget): ResponseInterface {
-		return $this->last = $this->http->post($this->url(''), [
+		return $this->last = $this->putRelativeAsync($content, $suggestedTarget)->wait();
+	}
+
+	public function putRelativeAsync(string $content, string $suggestedTarget): PromiseInterface {
+		return $this->http->postAsync($this->url(''), [
 			'headers' => $this->withTimestamp(['X-WOPI-Override' => 'PUT_RELATIVE', 'X-WOPI-SuggestedTarget' => $suggestedTarget]),
 			'body' => $content,
 		]);

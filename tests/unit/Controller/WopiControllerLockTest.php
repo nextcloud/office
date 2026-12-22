@@ -333,9 +333,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	private function creatableFolder(): Folder&MockObject {
-		$folder = $this->createMock(Folder::class);
-		$folder->method('isCreatable')->willReturn(true);
-		$folder->method('getPath')->willReturn('/admin/files');
+		$folder = $this->folderIn($this->createMock(IStorage::class));
 		$folder->method('get')->willThrowException(new NotFoundException());
 
 		return $folder;
