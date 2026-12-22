@@ -19,8 +19,8 @@ final class WopiFileName {
 	/** The longest name Nextcloud's file cache takes. */
 	public const int MAX_BYTES = 250;
 
-	/** More than the endings Nextcloud forbids by itself can be stacked in one name. */
-	private const int MAX_REPAIRS = 60;
+	/** Endings Nextcloud always forbids, or does by default. They say nothing about the type of a document. */
+	private const string PARTIAL_UPLOAD_ENDINGS = '/(\.(file)?part|[. ])+$/i';
 
 	/**
 	 * The header's name as UTF-8, or null when it isn't valid UTF-7: decoding that would turn
@@ -43,6 +43,9 @@ final class WopiFileName {
 		if ($target === null) {
 			return null;
 		}
+		// Nextcloud's own repair leaves control characters in. They go before anything is read from the
+		// name: "\x01.pdf" is an extension and "\x01.." a path.
+		$target = (string)preg_replace('/[\x00-\x1F]/', '', $target);
 		return str_starts_with($target, '.') && !in_array($target, ['.', '..'], true)
 			? pathinfo($sourceName, PATHINFO_FILENAME) . $target
 			: $target;
@@ -51,18 +54,17 @@ final class WopiFileName {
 	/**
 	 * $name, changed as little as needed for Nextcloud to allow it: a suggested name must not be refused.
 	 * Null when there is nothing to repair: the name is empty or a path. Also null when Nextcloud still
-	 * refuses the repaired name.
+	 * refuses the repaired name, or when the repair would cost the document its type: the admin forbids it.
 	 */
 	public static function repaired(IFilenameValidator $validator, string $name): ?string {
-		// sanitizeFilename() leaves control characters in. They go first, as "\x01.." is a path without them.
-		$name = (string)preg_replace('/[\x00-\x1F]/', '', $name);
 		$trimmed = trim($name);
 		if ($trimmed === '' || $trimmed === '.' || $trimmed === '..' || strpbrk($name, '/\\') !== false) {
 			return null;
 		}
+		$type = self::type($name);
 		// One pass can leave a forbidden name behind: "a.filepart.part" loses one ending at a time.
 		for ($pass = 0; !self::isAllowed($validator, $name); $pass++) {
-			if ($pass === self::MAX_REPAIRS) {
+			if ($pass > self::MAX_BYTES) {
 				return null;
 			}
 			try {
@@ -72,7 +74,13 @@ final class WopiFileName {
 				return null;
 			}
 		}
-		return $name;
+		return self::type($name) === $type ? $name : null;
+	}
+
+	/** The extension that says what a document is, behind any ending a repair may take off. */
+	private static function type(string $name): string {
+		$name = (string)preg_replace(self::PARTIAL_UPLOAD_ENDINGS, '', $name);
+		return (int)strrpos($name, '.') > 0 ? strtolower(pathinfo($name, PATHINFO_EXTENSION)) : '';
 	}
 
 	/** $name cut to $maxBytes between two characters, before its extension where that fits. */

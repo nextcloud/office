@@ -135,7 +135,6 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 			'two such endings' => ['Copy.odt.filepart.part', 'Copy.odt'],
 			'too long' => [str_repeat('n', 300) . '.odt', str_repeat('n', 246) . '.odt'],
 			'too long in bytes only' => [mb_convert_encoding(str_repeat('日', 100) . '.odt', 'UTF-7', 'UTF-8'), str_repeat('日', 82) . '.odt'],
-			'too long, nearly all of it extension' => ['n.' . str_repeat('x', 300), 'n.' . str_repeat('x', 248)],
 		];
 	}
 
@@ -171,13 +170,14 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$this->assertSame('Minutes 10_30.odt', self::json($response)['Name']);
 	}
 
-	/** Taking out a control character must not turn a target into a path or nothing. */
-	public function testATargetThatIsAPathOrEmptyOnceRepairedIsRefused(): void {
+	/** Taking out a control character must not turn a target into a path or nothing, nor a repair change its type. */
+	public function testATargetWithoutANameOrItsTypeOnceRepairedIsRefused(): void {
 		$file = $this->upload($this->u1, 'template.odt', '/original.odt');
 		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
 
 		$this->assertStatus(400, $editor->putRelative('escape', '+AAE-..'), 'the parent folder');
 		$this->assertStatus(400, $editor->putRelative('escape', '+AAE-'), 'nothing left');
+		$this->assertStatus(400, $editor->putRelative('a copy', 'n.' . str_repeat('x', 300)), 'a type that does not fit');
 	}
 
 	/** @return array<string, array{string, string, string}> target, document, the copy's name */
