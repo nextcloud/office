@@ -25,6 +25,7 @@ use OCP\Files\Lock\LockContext;
 use OCP\IAppConfig;
 use OCP\IConfig;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 final class EditingSwitchTest extends TestCase {
@@ -35,6 +36,8 @@ final class EditingSwitchTest extends TestCase {
 	/** @var list<string> */
 	private array $calls = [];
 	private bool $editorReachable = true;
+	/** @var list<string> errors logged, each with its cause */
+	private array $errors = [];
 	private ?string $failToDisable = null;
 	private ?string $failToEnable = null;
 	private bool $failToActivate = false;
@@ -130,8 +133,17 @@ final class EditingSwitchTest extends TestCase {
 			$discovery, $appManager, $appConfig, $config,
 			new LegacyAppLockRelease($holds, $rootFolder, $lockManager, new NullLogger()),
 			$record,
-			new NullLogger(),
+			$this->logger(),
 		);
+	}
+
+	private function logger(): LoggerInterface {
+		$logger = $this->createStub(LoggerInterface::class);
+		$logger->method('error')->willReturnCallback(function (string|\Stringable $message, array $context = []): void {
+			$cause = $context['exception'] ?? null;
+			$this->errors[] = $message . ': ' . ($cause instanceof \Throwable ? $cause->getMessage() : 'no cause');
+		});
+		return $logger;
 	}
 
 	private function storedEnabled(string $app, string $default): string {
@@ -226,6 +238,19 @@ final class EditingSwitchTest extends TestCase {
 			'delete office/editing_activated',
 			'delete office/switch_pending',
 		], $this->calls);
+	}
+
+	public function testTheCauseOfAFailureIsLogged(): void {
+		// The command points to the log for both.
+		$this->enabled = ['richdocuments'];
+		$this->failToDisable = 'richdocuments';
+		$this->refusal();
+		$this->assertSame(['Could not disable richdocuments for the switch to Nextcloud Office: uninstall step failed'], $this->errors);
+
+		$this->errors = [];
+		$this->failToActivate = true;
+		$this->refusal();
+		$this->assertSame(['Could not record the switch to Nextcloud Office: database gone'], $this->errors);
 	}
 
 	public function testAFailedDisableAfterARollbackKeepsTheEarlierSwitch(): void {

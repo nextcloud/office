@@ -73,6 +73,7 @@ final class EditingSwitch {
 			$this->record->changing($wasActivated, $previous);
 			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		} catch (\Throwable $e) {
+			$this->logger->error('Could not record the switch to Nextcloud Office', ['exception' => $e]);
 			if ($pending === null) {
 				$this->recordLeft($report->locksLeft ?? []);
 			}
@@ -86,6 +87,7 @@ final class EditingSwitch {
 				$this->appManager->disableApp($appId);
 				$disabled[] = $appId;
 			} catch (\Throwable $e) {
+				$this->logger->error("Could not disable $appId for the switch to Nextcloud Office", ['exception' => $e]);
 				// disableApp may have failed after setting the app disabled (in its uninstall steps).
 				$touched = [...$disabled, $appId];
 				$restored = $this->restore($touched, $previous);
