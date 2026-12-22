@@ -280,68 +280,15 @@ class WopiController extends Controller {
 				return $spooled;
 			}
 
-			$saveLock = null;
 			try {
-				// Before the checks below: they must see the file as it is after the wait.
+				// Before the checks: they must see the file as it is after the wait.
 				$waited = $this->readerWait->untilWritable($file);
-
-				// Before the file is looked up again, so that what is found can't change until the write.
-				$saveLock = $file->getSize() > 0 ? null : $this->saveLock->take($fileId);
-
-				// Everything that decides whether this save may land is checked again just before the
-				// write: another session can lock or change the file, or the right to write can go,
-				// while the body is copied. Where PHP streams the body to the script (one larger than
-				// post_max_size behind a front end that doesn't buffer it), that is the whole upload.
-				$file = $this->fileStillWritable();
-
-				$refusal = $this->writeRefusal($fileId, $file, $saveLock !== null);
-				if ($refusal !== null) {
-					return $refusal;
+				$saved = $this->checkAndWrite($fileId, $file, $spooled, $waited ? $mtimeOnArrival : null);
+				if ($saved instanceof JSONResponse) {
+					return $saved;
 				}
-
-				// Other files can have taken the room since the body arrived. The write would then stop at the
-				// quota and leave a document cut short.
-				if (!self::fits($spooled, $file)) {
-					return self::notEnoughStorage();
-				}
-
-				// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
-				// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
-				// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
-				// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
-				// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
-				// stays in the file's versions, and log the overwrite.
-				$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
-				$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
-				if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
-					$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
-					return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
-				}
-				// What changed the file during a wait can be a newer save of the same session: refused, as
-				// it was when a save didn't wait. Not the save Euro-Office sends on closing: it contains all
-				// the earlier ones, and no other save comes after it.
-				$closing = $this->request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
-				if ($waited && !$closing && $coolTimestamp === '' && $file->getMTime() !== $mtimeOnArrival) {
-					$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
-					return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
-				}
-				if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
-					$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
-						'fileId' => $fileId,
-						'editorTimestamp' => $loolTimestamp,
-						'fileTimestamp' => $this->toISO8601($file->getMTime()),
-					]);
-				}
-
-				$body = $spooled->stream;
-				$this->writeWithLock($file, function () use ($file, $body): void {
-					$this->encryptionKeyLoader->beforeOverwrite($file);
-					$file->putContent($body);
-				});
+				$file = $saved;
 			} finally {
-				if ($saveLock !== null) {
-					$this->saveLock->release($fileId, $saveLock);
-				}
 				$spooled->discard();
 			}
 		} catch (WopiRequestRefused $e) {
@@ -373,6 +320,78 @@ class WopiController extends Controller {
 			}
 		}
 		return $response;
+	}
+
+	/**
+	 * The last checks of a PutFile and its write.
+	 *
+	 * @param ?int $unchangedSince the mtime $file must still have, if the save had to wait
+	 * @return File|JSONResponse the file as written, or the answer refusing the save
+	 * @throws WopiRequestRefused
+	 * @throws LockedException
+	 */
+	private function checkAndWrite(int $fileId, File $file, SpooledBody $spooled, ?int $unchangedSince): File|JSONResponse {
+		$saveLock = null;
+		try {
+			// Before the file is looked up again, so that what is found can't change until the write.
+			$saveLock = $file->getSize() > 0 ? null : $this->saveLock->take($fileId);
+
+			// Everything that decides whether this save may land is checked again just before the
+			// write: another session can lock or change the file, or the right to write can go,
+			// while the body is copied. Where PHP streams the body to the script (one larger than
+			// post_max_size behind a front end that doesn't buffer it), that is the whole upload.
+			$file = $this->fileStillWritable();
+
+			$refusal = $this->writeRefusal($fileId, $file, $saveLock !== null);
+			if ($refusal !== null) {
+				return $refusal;
+			}
+
+			// Other files can have taken the room since the body arrived. The write would then stop at the
+			// quota and leave a document cut short.
+			if (!self::fits($spooled, $file)) {
+				return self::notEnoughStorage();
+			}
+
+			// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
+			// the file changed outside this editing session. Collabora (X-COOL-WOPI-Timestamp) answers
+			// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
+			// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
+			// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
+			// stays in the file's versions, and log the overwrite.
+			$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
+			$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
+			if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
+				$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
+				return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
+			}
+			// What changed the file during a wait can be a newer save of the same session: refused, as
+			// it was when a save didn't wait. Not the save Euro-Office sends on closing: it contains all
+			// the earlier ones, and no other save comes after it.
+			$closing = $this->request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
+			if ($unchangedSince !== null && !$closing && $coolTimestamp === '' && $file->getMTime() !== $unchangedSince) {
+				$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
+				return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
+			}
+			if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
+				$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
+					'fileId' => $fileId,
+					'editorTimestamp' => $loolTimestamp,
+					'fileTimestamp' => $this->toISO8601($file->getMTime()),
+				]);
+			}
+
+			$body = $spooled->stream;
+			$this->writeWithLock($file, function () use ($file, $body): void {
+				$this->encryptionKeyLoader->beforeOverwrite($file);
+				$file->putContent($body);
+			});
+			return $file;
+		} finally {
+			if ($saveLock !== null) {
+				$this->saveLock->release($fileId, $saveLock);
+			}
+		}
 	}
 
 	/**
