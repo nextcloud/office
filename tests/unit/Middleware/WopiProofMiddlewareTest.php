@@ -249,7 +249,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->assertNull($this->requestProof->outcome());
 	}
 
-	public function testRejectionIs403WithoutTheTokenInTheContext(): void {
+	public function testRejectionIs500AsTheSpecAsksWithoutTheTokenInTheContext(): void {
 		$this->logger->expects($this->once())->method('warning')->with(
 			$this->anything(),
 			$this->callback(fn (array $context): bool => !str_contains(json_encode($context), $this->fixture['accessToken'])),
@@ -257,7 +257,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 		$response = $this->middleware->afterException($this->wopiController(), 'getFile', new WopiProofException('Invalid X-WOPI-Proof'));
 
-		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
 	}
 
 	public function testARejectionLogsTheFileIdAsANumber(): void {

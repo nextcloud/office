@@ -111,7 +111,7 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 		$recipient = $this->open($this->u2, $file->getId(), EditorProfile::euroOffice());
 		$this->assertStatus(200, $recipient->lock(), 'lock while the token is live');
 
-		$this->assertStatus(403, $recipient->through(self::unsignedClient())->putFile(self::fixture('template.ods')), 'unsigned PutFile with a live token');
+		$this->assertStatus(500, $recipient->through(self::unsignedClient())->putFile(self::fixture('template.ods')), 'unsigned PutFile with a live token');
 
 		$this->assertSame([], $this->record());
 		$this->assertSame(self::fixture('template.odt'), $file->getContent(), 'the owner\'s file is unchanged');
