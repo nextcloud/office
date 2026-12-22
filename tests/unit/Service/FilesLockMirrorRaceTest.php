@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Service;
 use OCA\Office\Db\WopiLock;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\FilesLockMirror;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILock;
@@ -74,7 +75,7 @@ final class FilesLockMirrorRaceTest extends TestCase {
 
 		$rootFolder = $this->createMock(IRootFolder::class);
 		$rootFolder->method('getFirstNodeById')->willReturn($file);
-		$mirror = new FilesLockMirror($lockManager, $rootFolder, $locks, $this->createMock(LoggerInterface::class), $this->createMock(IUserSession::class));
+		$mirror = new FilesLockMirror($lockManager, $rootFolder, $locks, $this->createMock(LoggerInterface::class), $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class));
 
 		$mirror->hold($file);
 
@@ -112,7 +113,7 @@ final class FilesLockMirrorRaceTest extends TestCase {
 		$logger = $this->createMock(LoggerInterface::class);
 		$logger->expects($this->once())->method('warning')->with($this->stringContains('take back'));
 		$rootFolder = $this->createMock(IRootFolder::class);
-		$mirror = new FilesLockMirror($lockManager, $rootFolder, $locks, $logger, $this->createMock(IUserSession::class));
+		$mirror = new FilesLockMirror($lockManager, $rootFolder, $locks, $logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class));
 
 		$this->assertTrue($mirror->hold($file));
 		$this->assertSame(4, $this->locks, 'the hold and three take-backs');

@@ -11,6 +11,7 @@ namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiLockMapper;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILock;
@@ -48,6 +49,7 @@ final class FilesLockMirror {
 		private WopiLockMapper $locks,
 		private LoggerInterface $logger,
 		private IUserSession $userSession,
+		private IFileAccess $fileAccess,
 	) {
 	}
 
@@ -213,8 +215,9 @@ final class FilesLockMirror {
 		try {
 			$file = $this->rootFolder->getFirstNodeById($fileId);
 			if (!$file instanceof File) {
-				// Gone for good: nothing can write to it.
-				return true;
+				// Gone for good only if the file cache doesn't know it either. A storage that is unavailable
+				// or a team folder's trash isn't mounted, and the file comes back with its Files lock.
+				return $this->fileAccess->getByFileId($fileId) === null;
 			}
 			if (!$this->unlockAll($file)) {
 				return false;

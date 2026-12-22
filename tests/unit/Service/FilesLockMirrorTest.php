@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Service;
 use OCA\Office\Db\WopiLock;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\FilesLockMirror;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILock;
@@ -52,7 +53,7 @@ final class FilesLockMirrorTest extends TestCase {
 	}
 
 	private function mirror(): FilesLockMirror {
-		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs());
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class));
 	}
 
 	/** Like files_lock: each file has one lock of this app's, and unlocking a file without one throws. */
@@ -199,7 +200,7 @@ final class FilesLockMirrorTest extends TestCase {
 		$lockManager->method('isLockProviderAvailable')->willReturn(false);
 		$this->locks->expects($this->never())->method('lockedFileIds');
 		$this->rootFolder->expects($this->never())->method('getFirstNodeById');
-		$mirror = new FilesLockMirror($lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs());
+		$mirror = new FilesLockMirror($lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class));
 
 		$mirror->releaseAll();
 		$this->assertTrue($mirror->release(10));

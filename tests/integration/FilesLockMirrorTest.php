@@ -130,6 +130,64 @@ final class FilesLockMirrorTest extends ScenarioTestCase {
 		$this->assertSame(0, $this->filesLocks($file->getId()), 'no lock in Files on the deleted document');
 	}
 
+	/** Its storage is marked unavailable for ten minutes after a failed check: files_external then mounts nothing in its place. */
+	public function testALockOnAnUnavailableExternalStorageIsReleasedOnceTheStorageIsBack(): void {
+		$directory = sys_get_temp_dir() . '/office-external-' . bin2hex(random_bytes(4));
+		mkdir($directory);
+		$this->occ('app:enable', 'files_external');
+		$mountId = trim($this->occ('files_external:create', '/external', 'local', 'null::null', '-c', 'datadir=' . $directory, '--output=json'));
+		try {
+			$this->assertStatus(201, $this->writes($this->u1, 'external/doc.odt'), 'upload to the external storage');
+			$fileId = (int)$this->davFileId($this->u1, '/external/doc.odt');
+			$this->insertExpiredLockHeldInFiles($fileId, 'external/doc.odt');
+
+			$this->markAvailable($directory, false);
+			$this->runReleaseJob();
+			$this->markAvailable($directory, true);
+			$this->assertStatus(423, $this->writes($this->u1, 'external/doc.odt'), 'the lock could not be released while the storage was unavailable');
+			$this->runReleaseJob();
+
+			$this->assertStatus(204, $this->writes($this->u1, 'external/doc.odt'), 'owner writes once the storage is back and the job has run');
+		} finally {
+			$this->occ('files_external:delete', '--yes', $mountId);
+			$this->occ('app:disable', 'files_external');
+			array_map(unlink(...), glob($directory . '/*') ?: []);
+			rmdir($directory);
+		}
+	}
+
+	/** As a crashed session leaves it. */
+	private function insertExpiredLockHeldInFiles(int $fileId, string $path): void {
+		$editor = $this->open($this->u1, $fileId, EditorProfile::euroOffice());
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$this->assertStatus(423, $this->writes($this->u1, $path), 'owner writes while the lock is live');
+		$this->expireWopiLock($fileId);
+	}
+
+	/** In a process of its own, as cron runs it: this one keeps the mounts it has seen. */
+	private function runReleaseJob(): void {
+		foreach (Server::get(IJobList::class)->getJobsIterator(ReleaseExpiredLocksJob::class, 1, 0) as $job) {
+			$this->occ('background-job:execute', '--force-execute', (string)$job->getId());
+		}
+	}
+
+	private function markAvailable(string $directory, bool $available): void {
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$marked = $qb->update('storages')
+			->set('available', $qb->createNamedParameter((int)$available))
+			->set('last_checked', $qb->createNamedParameter(time()))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter('local::' . $directory . '/')))
+			->executeStatement();
+		$this->assertSame(1, $marked, 'the external storage is known');
+	}
+
+	private function occ(string ...$arguments): string {
+		$command = implode(' ', array_map(escapeshellarg(...), [PHP_BINARY, \OC::$SERVERROOT . '/occ', ...$arguments]));
+		exec($command . ' 2>&1', $output, $status);
+		$this->assertSame(0, $status, 'occ ' . $arguments[0] . ': ' . implode("\n", $output));
+		return implode("\n", $output);
+	}
+
 	private function filesLocks(int $fileId): int {
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->select($qb->func()->count('*'))
@@ -151,7 +209,11 @@ final class FilesLockMirrorTest extends ScenarioTestCase {
 	}
 
 	private function ownerWrites(string $name): \Psr\Http\Message\ResponseInterface {
-		return static::$http->put('/remote.php/dav/files/' . $this->u1 . '/' . $name, ['auth' => [$this->u1, self::PASSWORD], 'body' => 'written by the owner']);
+		return $this->writes($this->u1, $name);
+	}
+
+	private function writes(string $uid, string $path): \Psr\Http\Message\ResponseInterface {
+		return static::$http->put('/remote.php/dav/files/' . $uid . '/' . $path, ['auth' => [$uid, self::PASSWORD], 'body' => 'written by ' . $uid]);
 	}
 
 	private function ocsLock(string $uid, int $fileId): void {

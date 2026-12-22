@@ -17,6 +17,7 @@ use OCA\Office\Service\ExpiredLocks;
 use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
@@ -113,7 +114,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 			$file->method('getId')->willReturn($id);
 			return $file;
 		});
-		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->mirrorLogger, $this->createMock(IUserSession::class));
+		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->mirrorLogger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class));
 		$expiredLocks = new ExpiredLocks($this->locks, $filesLock, $batchSize);
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
@@ -364,7 +365,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 	}
 
 	public function testReleasesEveryFiveMinutesAndRetriesStuckLocksOnceADay(): void {
-		$expiredLocks = new ExpiredLocks($this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger, $this->createMock(IUserSession::class)));
+		$expiredLocks = new ExpiredLocks($this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class)));
 
 		$this->assertSame(300, (new ReleaseExpiredLocksJob($this->createMock(ITimeFactory::class), $expiredLocks))->getInterval());
 		$this->assertSame(self::DAY, (new RetryStuckLocksJob($this->createMock(ITimeFactory::class), $expiredLocks, $this->logger))->getInterval());

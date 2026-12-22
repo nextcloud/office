@@ -16,6 +16,8 @@ use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\SessionFilesInFolder;
 use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCP\EventDispatcher\Event;
+use OCP\Files\Cache\ICacheEntry;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Files\File;
@@ -40,6 +42,7 @@ final class NodeDeletedListenerTest extends TestCase {
 	private NodeDeletedListener $listener;
 	private ILockManager&MockObject $lockManager;
 	private IRootFolder&MockObject $rootFolder;
+	private IFileAccess&MockObject $fileAccess;
 	/** @var list<array{string, int[]}> */
 	private array $deleted = [];
 
@@ -56,7 +59,8 @@ final class NodeDeletedListenerTest extends TestCase {
 		});
 		$this->lockManager = $this->createMock(ILockManager::class);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
-		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class)), $this->logger);
+		$this->fileAccess = $this->createMock(IFileAccess::class);
+		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class), $this->fileAccess), $this->logger);
 	}
 
 	private function node(int $id, string $type = FileInfo::TYPE_FILE): Node&MockObject {
@@ -108,6 +112,22 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->listener->handle(new NodeDeletedEvent($folder));
 
 		$this->assertSame(['expire', [11, 12]], $events[0], 'expired before any release');
+		$this->assertSame([['tokens', [10, 11, 12]], ['locks', [10, 12]]], $this->deleted);
+	}
+
+	/** A team folder's trash isn't mounted for anyone, and the file has its lock again once it is restored. */
+	public function testAFileInATrashThatIsNotMountedKeepsItsRowForTheJob(): void {
+		$this->lockManager->method('isLockProviderAvailable')->willReturn(true);
+		$this->sessionFilesInFolder->method('find')->willReturn([11, 12]);
+		$this->wopiLockMapper->method('lockedAmong')->willReturn([11, 12]);
+		$this->rootFolder->method('getFirstNodeById')->willReturn(null);
+		// File 11 is in the trash, file 12 is gone.
+		$this->fileAccess->method('getByFileId')->willReturnCallback(fn (int $id): ?ICacheEntry => $id === 11 ? $this->createMock(ICacheEntry::class) : null);
+		$folder = $this->node(10, FileInfo::TYPE_FOLDER);
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($folder));
+		$this->listener->handle(new NodeDeletedEvent($folder));
+
 		$this->assertSame([['tokens', [10, 11, 12]], ['locks', [10, 12]]], $this->deleted);
 	}
 
@@ -193,7 +213,7 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		// An \Error, not an \Exception: the delete has happened and nothing may fail it now.
 		$this->wopiMapper->method('deleteByFileIds')->willThrowException(new \TypeError('bad row'));
-		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class)), $this->logger);
+		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class)), $this->logger);
 		$this->logger->expects($this->once())->method('error')
 			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['rows'] === 'tokens' && $context['fileId'] === 42 && $context['exception'] instanceof \TypeError));
 

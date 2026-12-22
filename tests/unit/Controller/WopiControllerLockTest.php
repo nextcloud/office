@@ -44,6 +44,7 @@ use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\Cache\ICache;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\FileNameTooLongException;
 use OCP\Files\Folder;
@@ -2010,7 +2011,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
 	private function filesLock(): FilesLockMirror {
-		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->userSession);
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->userSession, $this->createMock(IFileAccess::class));
 	}
 
 	/** files_lock is enabled, and the token's file is the one it finds by id. */

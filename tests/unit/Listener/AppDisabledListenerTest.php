@@ -13,6 +13,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Listener\AppDisabledListener;
 use OCA\Office\Service\FilesLockMirror;
 use OCP\App\Events\AppDisableEvent;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\IUserSession;
@@ -35,7 +36,7 @@ final class AppDisabledListenerTest extends TestCase {
 		$lockManager->method('isLockProviderAvailable')->willReturn(true);
 		$locks = $this->createMock(WopiLockMapper::class);
 		$locks->expects($this->exactly($releases))->method('lockedFileIds')->willReturn([]);
-		$listener = new AppDisabledListener(new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $locks, $this->createMock(LoggerInterface::class), $this->createMock(IUserSession::class)), $this->createMock(LoggerInterface::class));
+		$listener = new AppDisabledListener(new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $locks, $this->createMock(LoggerInterface::class), $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class)), $this->createMock(LoggerInterface::class));
 
 		$listener->handle(new AppDisableEvent($appId));
 	}
@@ -47,7 +48,7 @@ final class AppDisabledListenerTest extends TestCase {
 		$locks->method('lockedFileIds')->willThrowException(new \RuntimeException('database gone'));
 		$logger = $this->createMock(LoggerInterface::class);
 		$logger->expects($this->once())->method('error');
-		$listener = new AppDisabledListener(new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $locks, $logger, $this->createMock(IUserSession::class)), $logger);
+		$listener = new AppDisabledListener(new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $locks, $logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class)), $logger);
 
 		$listener->handle(new AppDisableEvent('office'));
 	}

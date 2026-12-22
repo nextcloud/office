@@ -50,6 +50,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Encryption\IManager as IEncryptionManager;
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
@@ -804,7 +805,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
 	/** Files locking off, as without files_lock. */
 	private function idleFilesLock(): FilesLockMirror {
-		return new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->logger, $this->createMock(IUserSession::class));
+		return new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class));
 	}
 
 	private function fileLocation(): WopiFileLocation {
