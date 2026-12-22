@@ -18,6 +18,7 @@ use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
@@ -71,6 +72,7 @@ class WopiController extends Controller {
 		private LogThrottle $logThrottle,
 		private WopiFileLocation $fileLocation,
 		private RelativeFileCreator $relativeFiles,
+		private EncryptionKeyLoader $encryptionKeyLoader,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -303,7 +305,8 @@ class WopiController extends Controller {
 				}
 
 				$body = $spooled->stream;
-				$this->writeWithLock($file, static function () use ($file, $body): void {
+				$this->writeWithLock($file, function () use ($file, $body): void {
+					$this->encryptionKeyLoader->beforeOverwrite($file);
 					$file->putContent($body);
 				});
 			} finally {

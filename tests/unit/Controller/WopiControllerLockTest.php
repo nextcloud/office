@@ -19,6 +19,7 @@ use OCA\Office\Exception\UnknownTokenException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\LogThrottle;
@@ -65,6 +66,7 @@ use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -110,6 +112,9 @@ final class WopiControllerLockTest extends TestCase {
 	private array $tempFiles = [];
 	private bool $writable = true;
 	private int $writes = 0;
+	private bool $encrypted = false;
+	private bool $loggedIn = true;
+	private LoggerInterface&MockObject $keyLoaderLogger;
 	/** What the last PutFile wrote. */
 	private ?string $written = null;
 	/** What the file's storage answers for free_space(): negative when unknown or unlimited, false on error. */
@@ -143,6 +148,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->userManager = $this->createMock(IUserManager::class);
 		$this->lockManager = $this->createMock(ILockManager::class);
 		$this->logger = $this->createMock(LoggerInterface::class);
+		$this->keyLoaderLogger = $this->createMock(LoggerInterface::class);
 		$this->shareManager = $this->createMock(IShareManager::class);
 
 		// Every user token resolves through the editor's folder; by default it holds an ordinary file.
@@ -224,7 +230,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles);
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader());
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -238,6 +244,13 @@ final class WopiControllerLockTest extends TestCase {
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
 			$params['fileId'] = $fileId;
 		});
+	}
+
+	private function keyLoader(): EncryptionKeyLoader {
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('isLoggedIn')->willReturnCallback(fn (): bool => $this->loggedIn);
+
+		return new EncryptionKeyLoader($userSession, $this->keyLoaderLogger);
 	}
 
 	private function sessionAccess(): WopiSessionAccess {
@@ -381,6 +394,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		$file = $this->createMock(File::class);
 		$file->method('getSize')->willReturnCallback(fn (): int => $this->size);
+		$file->method('isEncrypted')->willReturnCallback(fn (): bool => $this->encrypted);
 		$file->method('getMTime')->willReturnCallback(fn (): int => $this->mtime);
 		$file->method('getStorage')->willReturn($storage);
 		$file->method('getInternalPath')->willReturn('files/report.docx');
@@ -413,7 +427,7 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param \Closure(): (resource|false) $openBody
 	 */
 	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
-		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $openBody) extends WopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), $openBody) extends WopiController {
 			/** @param \Closure(): (resource|false) $openBody */
 			public function __construct(
 				string $appName,
@@ -427,9 +441,10 @@ final class WopiControllerLockTest extends TestCase {
 				LogThrottle $logThrottle,
 				WopiFileLocation $fileLocation,
 				RelativeFileCreator $relativeFiles,
+				EncryptionKeyLoader $encryptionKeyLoader,
 				private \Closure $openBody,
 			) {
-				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles);
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles, $encryptionKeyLoader);
 			}
 
 			#[\Override]
@@ -630,7 +645,7 @@ final class WopiControllerLockTest extends TestCase {
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
 		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader()) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://memory', 'w+b');
@@ -646,7 +661,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader()) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -885,6 +900,61 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testPutFileWithoutTimestampHeaderStillWrites(): void {
 		$this->lockedFileForPut(expectWrite: true);
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+	}
+
+	// --- server-side encryption ---
+
+	public function testAnEncryptedFileIsOpenedAndClosedBeforeItIsOverwritten(): void {
+		$this->encrypted = true;
+		$file = $this->lockedFileForPut(expectWrite: true);
+		$old = self::body('old content');
+		$file->expects($this->once())->method('fopen')->with('rb')->willReturnCallback(function () use ($old) {
+			$this->assertSame(0, $this->writes, 'opened before the write');
+			return $old;
+		});
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+		$this->assertFalse(is_resource($old), 'closed again');
+	}
+
+	public function testASaveOverAFileThatIsNotEncryptedOpensNothing(): void {
+		$file = $this->lockedFileForPut(expectWrite: true);
+		$file->expects($this->never())->method('fopen');
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+	}
+
+	/** @return iterable<string, array{\Closure(): false}> */
+	public static function failedOpens(): iterable {
+		yield 'no stream' => [static fn (): bool => false];
+		yield 'an exception' => [static fn (): never => throw new \RuntimeException('no key')];
+	}
+
+	#[DataProvider('failedOpens')]
+	public function testASaveGoesOnWhenTheFileCannotBeOpenedForItsKey(\Closure $open): void {
+		$this->encrypted = true;
+		$file = $this->lockedFileForPut(expectWrite: true);
+		$file->expects($this->once())->method('fopen')->willReturnCallback($open);
+		$this->keyLoaderLogger->expects($this->once())->method('warning');
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+	}
+
+	public function testASaveOverAFileLockedWhileItIsOpenedForItsKeyIsAConflict(): void {
+		$this->encrypted = true;
+		$file = $this->lockedFileForPut(expectWrite: false);
+		$file->expects($this->once())->method('fopen')->willThrowException(new LockedException('files/report.docx'));
+
+		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
+	}
+
+	public function testASaveWithNoActingUserOpensNothing(): void {
+		$this->encrypted = true;
+		$this->loggedIn = false;
+		$file = $this->lockedFileForPut(expectWrite: true);
+		$file->expects($this->never())->method('fopen');
 
 		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
 	}
