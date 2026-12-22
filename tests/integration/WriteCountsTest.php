@@ -16,6 +16,7 @@ use OCA\Office\BackgroundJob\ForgetRemovedFilesJob;
 use OCA\Office\Db\WriteCounts;
 use OCA\Office\Listener\FileWrittenListener;
 use OCP\DB\Exception;
+use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -40,6 +41,25 @@ final class WriteCountsTest extends ScenarioTestCase {
 		$before = $this->counts()->of($opened->getId());
 		$this->put('/opened.odt');
 		$this->assertSame($before + 1, $this->counts()->of($opened->getId()));
+	}
+
+	public function testAWriteIsCountedEvenWhenAnotherAppsListenerFails(): void {
+		$file = $this->upload($this->u1, 'template.odt', '/failing-listener.odt');
+		$count = $this->counts()->of($file->getId());
+		$failing = static fn () => throw new \RuntimeException('another app failed');
+		$dispatcher = Server::get(IEventDispatcher::class);
+		// Ahead of a listener with the default priority, like that of an app loaded before office.
+		$dispatcher->addListener(NodeWrittenEvent::class, $failing, 1);
+		try {
+			$dispatcher->dispatchTyped(new NodeWrittenEvent($file));
+			$this->fail('the other listener did not run');
+		} catch (\RuntimeException $e) {
+			$this->assertSame('another app failed', $e->getMessage());
+		} finally {
+			$dispatcher->removeListener(NodeWrittenEvent::class, $failing);
+		}
+
+		$this->assertSame($count + 1, $this->counts()->of($file->getId()));
 	}
 
 	/** Two requests ask about a new file at once: whichever row is stored, both answer the same number. */

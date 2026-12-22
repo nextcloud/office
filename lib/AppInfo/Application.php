@@ -64,9 +64,10 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(FileCreatedFromTemplateEvent::class, FileCreatedFromTemplateListener::class);
 		$context->registerEventListener(BeforeNodeDeletedEvent::class, NodeDeletedListener::class);
 		$context->registerEventListener(NodeDeletedEvent::class, NodeDeletedListener::class);
-		$context->registerEventListener(NodeWrittenEvent::class, FileWrittenListener::class);
+		// Ahead of other apps' listeners: one that fails keeps those after it from running.
+		$context->registerEventListener(NodeWrittenEvent::class, FileWrittenListener::class, 1000);
 		// The event of an app that may not be there; then nothing sends it.
-		$context->registerEventListener(VersionRestoredEvent::class, FileWrittenListener::class);
+		$context->registerEventListener(VersionRestoredEvent::class, FileWrittenListener::class, 1000);
 		$context->registerEventListener(ShareDeletedEvent::class, ShareDeletedListener::class);
 		$context->registerEventListener(BeforeUserDeletedEvent::class, UserDeletedListener::class);
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);
