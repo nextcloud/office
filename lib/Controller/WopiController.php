@@ -18,6 +18,8 @@ use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\FolderLock;
+use OCA\Office\Service\FreeName;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\WopiFileLocation;
@@ -41,7 +43,7 @@ use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
-use OCP\Files\NotFoundException;
+use OCP\Files\Node;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
@@ -70,6 +72,7 @@ class WopiController extends Controller {
 		private WopiFileLocation $fileLocation,
 		private RelativeFileCreator $relativeFiles,
 		private EncryptionKeyLoader $encryptionKeyLoader,
+		private FolderLock $folderLock,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -638,31 +641,33 @@ class WopiController extends Controller {
 			}
 		}
 
-		// Reject if a file with the requested name already exists in the same directory.
-		try {
-			$file->getParent()->get($newName);
-			$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
-			$response->addHeader('X-WOPI-InvalidFileNameError', 'A file with that name already exists');
-			return $response;
-		} catch (NotFoundException) {
-			// Target name is free — proceed with rename.
+		// The file itself has this name: nothing to do, and the name isn't taken by another.
+		if ($newName === $file->getName()) {
+			return new JSONResponse(['Name' => $newName]);
 		}
 
-		$newPath = $file->getParent()->getPath() . '/' . $newName;
-
+		$folder = $file->getParent();
 		try {
-			try {
-				$this->lockManager->runInScope(
-					new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
-					static function () use (&$file, $newPath): void {
-						$file = $file->move($newPath);
-					},
-				);
-			} catch (NoLockProviderException|PreConditionNotMetException) {
-				$file = $file->move($newPath);
-			} catch (OwnerLockedException) {
-				return $this->lockConflict('', 'File is locked by another user');
-			}
+			// move() writes over a file that has the name, so picking a free one and moving hold the folder.
+			$file = $this->folderLock->whileHeld($folder, function () use ($file, $folder, $newName): Node {
+				$newPath = $folder->getPath() . '/' . FreeName::in($folder, $newName);
+				try {
+					$this->lockManager->runInScope(
+						new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
+						static function () use (&$file, $newPath): void {
+							$file = $file->move($newPath);
+						},
+					);
+				} catch (NoLockProviderException|PreConditionNotMetException) {
+					$file = $file->move($newPath);
+				}
+				return $file;
+			});
+		} catch (OwnerLockedException) {
+			return $this->lockConflict('', 'File is locked by another user');
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
 		} catch (\Throwable $e) {
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);

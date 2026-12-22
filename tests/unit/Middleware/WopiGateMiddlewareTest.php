@@ -170,7 +170,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	}
 
 	private function controller(): WopiController {
-		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader());
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock());
 	}
 
 	/**
@@ -585,7 +585,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('downloadByToken')]
 	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
 		$this->token(['hideDownload' => $hideDownload]);
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader()) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock()) extends WopiController {
 			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
 			public function reportsDownload(int $fileId): JSONResponse {
 				return new JSONResponse([]);
@@ -723,7 +723,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
 		$this->token();
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader()) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock()) extends WopiController {
 			public function unguarded(int $fileId): JSONResponse {
 				return new JSONResponse(['reached' => $fileId]);
 			}
@@ -809,11 +809,15 @@ final class WopiGateMiddlewareTest extends TestCase {
 		return new EncryptionKeyLoader($this->createMock(IUserSession::class), $this->createMock(LoggerInterface::class));
 	}
 
+	private function folderLock(): FolderLock {
+		return new FolderLock($this->createMock(ILockingProvider::class), $this->createMock(Sleeper::class));
+	}
+
 	/** A creator for tests that never reach PutRelativeFile. */
 	private function relativeFiles(): RelativeFileCreator {
 		return new RelativeFileCreator(
 			$this->createMock(IRootFolder::class),
-			new FolderLock($this->createMock(ILockingProvider::class), $this->createMock(Sleeper::class)),
+			$this->folderLock(),
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),

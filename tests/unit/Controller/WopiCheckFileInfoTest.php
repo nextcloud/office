@@ -301,7 +301,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$rootFolder->method('getUserFolder')->willReturn($userFolder);
 		$location = new WopiFileLocation($urlGenerator, $rootFolder);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader());
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock());
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();
@@ -313,11 +313,15 @@ final class WopiCheckFileInfoTest extends TestCase {
 		return new EncryptionKeyLoader($this->createMock(IUserSession::class), $this->createMock(LoggerInterface::class));
 	}
 
+	private function folderLock(): FolderLock {
+		return new FolderLock($this->createMock(ILockingProvider::class), $this->createMock(Sleeper::class));
+	}
+
 	/** A creator for tests that never reach PutRelativeFile. */
 	private function relativeFiles(): RelativeFileCreator {
 		return new RelativeFileCreator(
 			$this->createMock(IRootFolder::class),
-			new FolderLock($this->createMock(ILockingProvider::class), $this->createMock(Sleeper::class)),
+			$this->folderLock(),
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),

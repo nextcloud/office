@@ -234,7 +234,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader());
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper));
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -431,7 +431,7 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param \Closure(): (resource|false) $openBody
 	 */
 	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
-		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), $openBody) extends WopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $openBody) extends WopiController {
 			/** @param \Closure(): (resource|false) $openBody */
 			public function __construct(
 				string $appName,
@@ -446,9 +446,10 @@ final class WopiControllerLockTest extends TestCase {
 				WopiFileLocation $fileLocation,
 				RelativeFileCreator $relativeFiles,
 				EncryptionKeyLoader $encryptionKeyLoader,
+				FolderLock $folderLock,
 				private \Closure $openBody,
 			) {
-				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles, $encryptionKeyLoader);
+				parent::__construct($appName, $request, $wopiLockMapper, $lockManager, $logger, $filenameValidator, $sessionAccess, $tempManager, $logThrottle, $fileLocation, $relativeFiles, $encryptionKeyLoader, $folderLock);
 			}
 
 			#[\Override]
@@ -649,7 +650,7 @@ final class WopiControllerLockTest extends TestCase {
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
 		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader()) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://memory', 'w+b');
@@ -665,7 +666,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader()) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -980,7 +981,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
 		$parent = $this->createMock(Folder::class);
 		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('get')->willThrowException(new NotFoundException());
+		$parent->method('getNonExistingName')->willReturnArgument(0);
 		$parent->method('getPath')->willReturn('/admin/files');
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
@@ -1432,7 +1433,7 @@ final class WopiControllerLockTest extends TestCase {
 
 		$parent = $this->createMock(Folder::class);
 		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('get')->with('Renamed.docx')->willThrowException(new NotFoundException());
+		$parent->method('getNonExistingName')->willReturnArgument(0);
 		$parent->method('getPath')->willReturn('/admin/files');
 		$originalFile->method('getParent')->willReturn($parent);
 
@@ -1537,7 +1538,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
 		$parent = $this->createMock(Folder::class);
 		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('get')->willThrowException(new NotFoundException());
+		$parent->method('getNonExistingName')->willReturnArgument(0);
 		$parent->method('getPath')->willReturn('/admin/files');
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
@@ -1572,7 +1573,7 @@ final class WopiControllerLockTest extends TestCase {
 		$file->expects($this->once())->method('move')->with('/admin/files/' . $kept . '.docx')->willReturn($this->fileForRename($kept . '.docx'));
 		$parent = $this->createMock(Folder::class);
 		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('get')->willThrowException(new NotFoundException());
+		$parent->method('getNonExistingName')->willReturnArgument(0);
 		$parent->method('getPath')->willReturn('/admin/files');
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
@@ -1601,27 +1602,70 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
 	}
 
-	public function testRenameFileNameCollisionReturns400(): void {
+	/** The other file keeps its name, and the editor is told the one this file got. */
+	public function testRenamingToATakenNameGivesTheNextFreeOne(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
-		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
+		$file = $this->fileForRename('Original.docx');
+		$folder = $this->folderTakingNewFiles(7, ['Original.docx', 'Renamed.docx']);
+		$folder->method('getPath')->willReturn('/admin/files');
+		$file->method('getParent')->willReturn($folder);
+		$file->expects($this->once())->method('move')->with('/admin/files/Renamed (2).docx')->willReturn($this->fileForRename('Renamed (2).docx'));
+		$this->mockFileLookup($file);
 
-		$originalFile = $this->fileForRename('Original.docx');
-		$existing = $this->fileForRename('Renamed.docx');
-		$parent = $this->createMock(Folder::class);
-		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('get')->with('Renamed.docx')->willReturn($existing);
-		$originalFile->method('getParent')->willReturn($parent);
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
 
-		$this->mockFileLookup($originalFile);
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame('Renamed (2).docx', $response->getData()['Name']);
+	}
 
-		$controller = $this->controller([
-			'X-WOPI-Override' => 'RENAME_FILE',
-			'X-WOPI-RequestedName' => 'Renamed',
-		]);
-		$response = $controller->executeOperation(82);
+	public function testRenamingToTheNameItHasMovesNothing(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$file = $this->fileForRename('Original.docx', $this->folderTakingNewFiles(7, ['Original.docx']));
+		$file->expects($this->never())->method('move');
+		$this->mockFileLookup($file);
 
-		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
-		$this->assertNotEmpty($this->header($response, 'X-WOPI-InvalidFileNameError'));
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Original'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame('Original.docx', $response->getData()['Name']);
+	}
+
+	/** move() writes over a file that has the name: nothing else of office's may come between picking it and moving. */
+	public function testTheFolderIsHeldWhileANameIsPickedAndTheFileMoved(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$events = [];
+		$log = static function (string $event) use (&$events): void {
+			$events[] = $event;
+		};
+		$this->lockingProvider->method('acquireLock')->willReturnCallback(static fn (string $key) => $log('held ' . $key));
+		$this->lockingProvider->method('releaseLock')->willReturnCallback(static fn (string $key) => $log('released ' . $key));
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getId')->willReturn(7);
+		$folder->method('isCreatable')->willReturn(true);
+		$folder->method('getPath')->willReturn('/admin/files');
+		$folder->method('getNonExistingName')->willReturnCallback(static function (string $name) use ($log): string {
+			$log('picked');
+			return $name;
+		});
+		$file = $this->fileForRename('Original.docx', $folder);
+		$file->method('move')->willReturnCallback(function () use ($log): File {
+			$log('moved');
+			return $this->fileForRename('Renamed.docx');
+		});
+		$this->mockFileLookup($file);
+
+		$this->assertSame(Http::STATUS_OK, $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82)->getStatus());
+		$this->assertSame(['held office/put-relative/7', 'picked', 'moved', 'released office/put-relative/7'], $events);
+	}
+
+	public function testARenameInAFolderHeldTooLongIs503(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->lockingProvider->method('acquireLock')->willThrowException(new LockedException('office/put-relative/7'));
+		$file = $this->fileForRename('Original.docx', $this->folderTakingNewFiles(7));
+		$file->expects($this->never())->method('move');
+		$this->mockFileLookup($file);
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82)->getStatus());
 	}
 
 	public function testRenameFileLockMismatchReturns409(): void {

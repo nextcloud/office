@@ -272,7 +272,7 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 | RefreshLock | `REFRESH_LOCK` | ✅ | |
 | GetLock | `GET_LOCK` | ✅ | |
 | UnlockAndRelock | `LOCK` + `X-WOPI-OldLock` | ✅ | |
-| RenameFile | `RENAME_FILE` | ✅ | Authenticated users only; conflict returns 400 + `X-WOPI-InvalidFileNameError` |
+| RenameFile | `RENAME_FILE` | ✅ | Authenticated users only; a taken name gets the next free one, a name that isn't allowed returns 400 + `X-WOPI-InvalidFileNameError` |
 | PutRelativeFile | `PUT_RELATIVE_FILE` | ⏳ Phase 6 | `UserCanNotWriteRelative: true` suppresses Save As in the editor UI |
 | DeleteFile | `DELETE` | — | Deletion is handled by NC outside WOPI |
 
