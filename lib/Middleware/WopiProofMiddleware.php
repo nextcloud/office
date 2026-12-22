@@ -34,8 +34,8 @@ use Psr\Log\LoggerInterface;
  * WOPI endpoints are public and authorised by the access token alone. When the editor
  * publishes proof keys, also require its signature, so a token copied out of a browser
  * (e.g. on a "hide download" share) can't be used to fetch or overwrite the file directly.
- * Editors that don't sign are let through; the admin page warns about it. While no discovery is
- * stored for the configured editor, whether it signs isn't known and every request is refused.
+ * Editors that don't sign are let through; the admin page warns about it. While nothing stored is
+ * about the configured editor, whether it signs isn't known and every request is refused.
  */
 final class WopiProofMiddleware extends Middleware {
 	private ?bool $hasValidToken = null;
@@ -59,25 +59,21 @@ final class WopiProofMiddleware extends Middleware {
 			return;
 		}
 
-		// Keys still stored don't decide it: they may be another editor's.
-		if (!$this->discoveryService->isAvailable()) {
+		$editor = $this->discoveryService->knownEditor();
+		if ($editor === null) {
 			if (!$this->hasValidToken()) {
 				// The gate answers 401.
 				$this->requestProof->record(WopiProofOutcome::Unverified);
 				return;
 			}
 			// Rate limited. Rather than waiting for the background job.
-			$this->discoveryService->refreshProofKeys();
-			if (!$this->discoveryService->isAvailable()) {
-				$this->requestProof->record(WopiProofOutcome::Refused);
-				throw new UnknownEditorException();
-			}
+			$editor = $this->discoveryService->refreshKnownEditor() ?? $this->refuseUnknownEditor();
 		}
 
-		$keys = $this->discoveryService->getProofKeys();
+		$keys = $editor->proofKeys;
 		if ($keys === null && $this->request->getHeader('X-WOPI-Proof') !== '' && $this->hasValidToken()) {
 			// The editor may have started signing since the keys were last read.
-			$keys = $this->discoveryService->refreshProofKeys();
+			$keys = ($this->discoveryService->refreshKnownEditor() ?? $this->refuseUnknownEditor())->proofKeys;
 		}
 		if ($keys === null) {
 			$this->requestProof->record(WopiProofOutcome::NoKeys);
@@ -106,13 +102,21 @@ final class WopiProofMiddleware extends Middleware {
 		}
 
 		// Keys regenerated on the editor (e.g. a recreated container) aren't known yet.
-		$current = $this->discoveryService->refreshProofKeys();
+		$current = $this->discoveryService->refreshKnownEditor()?->proofKeys;
 		if ($current !== null && $current != $keys && $this->isSignedWith($current)) {
 			$this->requestProof->record(WopiProofOutcome::Verified);
 			return;
 		}
 
 		throw new WopiProofException('Invalid X-WOPI-Proof');
+	}
+
+	/**
+	 * @throws UnknownEditorException
+	 */
+	private function refuseUnknownEditor(): never {
+		$this->requestProof->record(WopiProofOutcome::Refused);
+		throw new UnknownEditorException();
 	}
 
 	/**

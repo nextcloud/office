@@ -29,6 +29,7 @@ use OCA\Office\Service\EncryptionMode;
 use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
+use OCA\Office\Service\KnownEditor;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
@@ -774,9 +775,8 @@ final class WopiGateMiddlewareTest extends TestCase {
 		// The editor signs, but no keys are cached: the proof check looks the token up before it refreshes.
 		$this->headers = ['X-WOPI-Proof' => 'proof'];
 		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('isAvailable')->willReturn(true);
-		$discovery->method('getProofKeys')->willReturn(null);
-		$discovery->expects($this->once())->method('refreshProofKeys')->willReturn(null);
+		$discovery->method('knownEditor')->willReturn(new KnownEditor(null));
+		$discovery->expects($this->once())->method('refreshKnownEditor')->willReturn(new KnownEditor(null));
 		$cacheFactory = $this->createMock(ICacheFactory::class);
 		$cacheFactory->method('createLocal')->willReturn(new MemoryCache());
 		$proof = new WopiProofMiddleware($this->request, $discovery, new WopiProofVerifier($this->createMock(ITimeFactory::class)), $this->createMock(IURLGenerator::class), $this->logger, new LogThrottle($cacheFactory), new AccessTokenReader($this->request), $this->tokenLookup, new WopiRequestProof());

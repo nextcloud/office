@@ -33,8 +33,10 @@ final class RefreshDiscovery implements IRepairStep {
 
 	#[\Override]
 	public function run(IOutput $output): void {
-		// Left by development builds that stored the editor URL next to the document.
+		// Left by development builds: the editor URL next to the document, and when the proof
+		// keys were last checked.
 		$this->appConfig->deleteKey(Application::APP_ID, 'discovery_url');
+		$this->appConfig->deleteKey(Application::APP_ID, 'proof_keys_checked_at');
 		// A failure is logged by refresh(), RefreshDiscoveryJob retries it.
 		$this->discoveryService->refresh(force: true);
 	}

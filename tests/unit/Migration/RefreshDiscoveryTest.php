@@ -23,11 +23,16 @@ class RefreshDiscoveryTest extends TestCase {
 		(new RefreshDiscovery($discovery, $this->createMock(IAppConfig::class)))->run($this->createMock(IOutput::class));
 	}
 
-	public function testRemovesTheEditorUrlKeyOfEarlierBuilds(): void {
+	public function testRemovesTheKeysOfEarlierBuilds(): void {
+		$deleted = [];
 		$appConfig = $this->createMock(IAppConfig::class);
-		$appConfig->expects($this->once())->method('deleteKey')->with('office', 'discovery_url');
+		$appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key) use (&$deleted): void {
+			$deleted[] = $app . '/' . $key;
+		});
 
 		(new RefreshDiscovery($this->createMock(DiscoveryService::class), $appConfig))->run($this->createMock(IOutput::class));
+
+		$this->assertSame(['office/discovery_url', 'office/proof_keys_checked_at'], $deleted);
 	}
 
 	public function testIsRegisteredAsInstallAndPostMigrationStep(): void {

@@ -34,7 +34,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->appConfigValues['wopi_url'] = 'http://eo';
 		$this->discovery = $this->createMock(DiscoveryService::class);
 		$this->discovery->expects($this->never())->method('refresh');
-		$this->discovery->expects($this->never())->method('refreshProofKeys');
+		$this->discovery->expects($this->never())->method('refreshKnownEditor');
 		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock(), $this->createMock(LoggerInterface::class));
 		$this->check = new ProofKeySetupCheck($appConfig, $this->discovery, $this->fetchLog, $this->fakeDateTimeFormatter(), $this->fakeL10n());
 	}

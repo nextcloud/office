@@ -16,7 +16,6 @@ use OCA\Office\Service\DiscoveryFetchLog;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorServerClient;
 use OCA\Office\Service\EditorSettingsWriter;
-use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
@@ -24,6 +23,7 @@ use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use OCP\IDBConnection;
 use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 
@@ -110,7 +110,6 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 		$this->assertEveryRequestRefused();
 	}
 
-	/** `occ config:app:set` leaves the previous editor's keys behind. */
 	public function testRefusesThePreviousEditorWhenOnlyTheAddressValueChanged(): void {
 		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::NOT_ANSWERING);
 		self::waitForWebServerConfig();
@@ -174,7 +173,6 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 			Server::get(ICacheFactory::class),
 			$appConfig,
 			Server::get(LoggerInterface::class),
-			Server::get(ITimeFactory::class),
 			Server::get(WindowClaims::class),
 			Server::get(DiscoveryFetchLog::class),
 		);
@@ -183,6 +181,65 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 
 		$this->assertSame($before, $appConfig->getValueString(Application::APP_ID, 'proof_keys'));
 		$this->assertFalse($discovery->isAvailable());
+	}
+
+	/** @return array<string, array{bool}> */
+	public static function previousEditors(): array {
+		return ['one that signs' => [true], 'one that does not sign' => [false]];
+	}
+
+	/**
+	 * A web server can hold the config it loaded for a few seconds: here the request has read the
+	 * new address before the new editor's discovery is stored, and reads the rest after.
+	 */
+	#[DataProvider('previousEditors')]
+	public function testARequestHoldingOlderConfigUsesTheNewEditorsKeys(bool $previousSigns): void {
+		$discovery = Server::get(DiscoveryService::class);
+		$appConfig = Server::get(IAppConfig::class);
+		if (!$previousSigns) {
+			static::$editor->signDiscovery(false);
+			$discovery->resetCache();
+			$this->assertTrue($discovery->refresh(force: true));
+		}
+		$this->other = StubEditor::start();
+		$appConfig->setValueString(Application::APP_ID, 'wopi_url', $this->other->url);
+		$requestConfig = self::anotherProcessesConfig();
+		$requestConfig->getValueString(Application::APP_ID, 'wopi_url');
+
+		$this->assertTrue($discovery->refresh(force: true, acceptUnsigned: true));
+
+		$request = new DiscoveryService(
+			Server::get(EditorServerClient::class),
+			Server::get(ICacheFactory::class),
+			$requestConfig,
+			Server::get(LoggerInterface::class),
+			Server::get(WindowClaims::class),
+			Server::get(DiscoveryFetchLog::class),
+		);
+		$this->assertTrue($request->isAvailable());
+		$keys = $request->getProofKeys();
+		$this->assertNotNull($keys);
+		$this->assertEquals($discovery->getProofKeys(), $keys);
+	}
+
+	/** App config loses an update of a row that another process has deleted meanwhile. */
+	public function testAChangeOfEditorKeepsWhatAnotherProcessWritesNext(): void {
+		$other = self::anotherProcessesConfig();
+		$other->getValueString(Application::APP_ID, 'proof_keys');
+
+		Server::get(DiscoveryService::class)->resetCache();
+		$other->setValueString(Application::APP_ID, 'proof_keys', "http://editor\nnone");
+
+		$other->clearCache();
+		$this->assertSame("http://editor\nnone", $other->getValueString(Application::APP_ID, 'proof_keys'));
+	}
+
+	/** App config with its own cache, as another PHP process has. */
+	private static function anotherProcessesConfig(): IAppConfig {
+		$config = clone Server::get(IAppConfig::class);
+		$config->clearCache();
+
+		return $config;
 	}
 
 	public function testAnUnknownTokenIsStill401(): void {

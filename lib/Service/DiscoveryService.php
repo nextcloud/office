@@ -11,7 +11,6 @@ namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WindowClaims;
-use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use Psr\Log\LoggerInterface;
@@ -53,12 +52,13 @@ class DiscoveryService {
 	// Real documents are below 100 KiB; a larger answer is something else, and receiving it
 	// whole would cost memory or disk on every node and end up in app config.
 	private const int MAX_DOCUMENT_SIZE = 1024 * 1024;
-	// The editor's proof keys, remembered in app config rather than a memcache: WOPI requests
-	// check them on every call, and once the editor has been seen signing, a failed discovery
-	// fetch must not switch the checks off.
+	// Which editor the known proof keys are from, and whether it signs: "<editor URL>\n<keys>", the
+	// keys being NO_PROOF_KEYS for an editor that publishes none. One value, so a request never
+	// pairs one address with another's keys, however old the config it holds is. Every successful
+	// fetch writes it; a failed one leaves it, so an outage doesn't switch the checks off. Not
+	// lazy: every WOPI request reads it.
 	private const string PROOF_KEYS_CONFIG = 'proof_keys';
-	private const string PROOF_KEYS_CHECKED_AT_CONFIG = 'proof_keys_checked_at';
-	private const int PROOF_KEYS_TTL = 3600;
+	private const string NO_PROOF_KEYS = 'none';
 	// A proof that doesn't verify against the known keys may mean the editor's keys changed;
 	// rereading discovery for it is allowed once per period, so forged proofs can't turn every
 	// WOPI request into a discovery fetch. One request claims each period.
@@ -70,7 +70,6 @@ class DiscoveryService {
 		private ICacheFactory $cacheFactory,
 		private IAppConfig $appConfig,
 		private LoggerInterface $logger,
-		private ITimeFactory $timeFactory,
 		private WindowClaims $windowClaims,
 		private DiscoveryFetchLog $fetchLog,
 	) {
@@ -134,24 +133,27 @@ class DiscoveryService {
 			$this->logger->info('Discarded the WOPI discovery of an editor server address that is no longer configured');
 			return false;
 		}
+		$keys = $this->proofKeysIn($parsed);
 		// Losing the proof keys would switch off the checks of who calls the WOPI endpoints.
-		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
+		if (!$acceptUnsigned && $keys === null && $this->needsAcceptanceWithoutProofKeys()) {
 			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Nextcloud Office admin settings, or run occ office:setup --accept-unsigned-discovery, to accept it.');
 			$this->fetchLog->recordFailure($url, DiscoveryFetchProblem::ProofKeysDropped);
 			return false;
 		}
 
-		// Both are written every time, so a run cut off between them is completed by the next
-		// one; app config skips a write that doesn't change the value.
+		// All are written every time, so a run cut off between them is completed by the next one;
+		// app config skips a write that doesn't change the value. The keys first: they let the
+		// editor's requests in, and keep an accepted unsigned editor accepted if the run stops.
+		// Four base64 values, which never contain '|'.
+		$this->appConfig->setValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG, $url . "\n" . ($keys === null
+			? self::NO_PROOF_KEYS
+			: implode('|', [$keys->modulus, $keys->exponent, $keys->oldModulus, $keys->oldExponent])));
 		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, [
 			'url' => $url,
 			'mimes' => $this->parseMimeTypes($parsed),
 			'editable' => $this->parseEditableExtensions($parsed),
 		]);
-		if ($this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true)) {
-			// The keys of the new document are in force right away.
-			$this->storeProofKeysFrom($xml);
-		}
+		$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true);
 		$this->fetchLog->recordSuccess($url);
 		return true;
 	}
@@ -171,9 +173,10 @@ class DiscoveryService {
 		$this->appConfig->deleteKey(Application::APP_ID, self::MIMES_CONFIG);
 		// Only clears this node; other nodes retry once their marker expires.
 		$this->cacheFactory->createLocal('office')->remove(self::FAILURE_CACHE_KEY);
-		// A different editor server has different keys.
-		$this->appConfig->deleteKey(Application::APP_ID, self::PROOF_KEYS_CONFIG);
-		$this->appConfig->deleteKey(Application::APP_ID, self::PROOF_KEYS_CHECKED_AT_CONFIG);
+		// A different editor server has different keys, and whether the previous one signed says
+		// nothing about it. Emptied, not deleted: app config loses another process's next write to
+		// a deleted row.
+		$this->appConfig->setValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG, '');
 	}
 
 	/**
@@ -330,66 +333,56 @@ class DiscoveryService {
 	}
 
 	/**
-	 * The editor's proof keys, or null when it doesn't sign its requests.
-	 *
-	 * Rechecked against discovery once per PROOF_KEYS_TTL. While discovery can't be read,
-	 * the last known keys stay in force.
+	 * The configured editor server and its proof keys, from what is stored: null while nothing
+	 * stored is about that address, so that it isn't known whether it signs. Never fetches.
 	 */
-	public function getProofKeys(): ?WopiProofKeys {
-		$now = $this->timeFactory->getTime();
-		if ($this->appConfig->getValueInt(Application::APP_ID, self::PROOF_KEYS_CHECKED_AT_CONFIG) > $now - self::PROOF_KEYS_TTL) {
-			return $this->storedProofKeys();
+	public function knownEditor(): ?KnownEditor {
+		[$address, $keys] = $this->storedKeys();
+		if ($address !== null && $this->isCurrentEditorUrl($address)) {
+			if ($keys === self::NO_PROOF_KEYS) {
+				return new KnownEditor(null);
+			}
+			$proofKeys = self::readKeys($keys);
+			if ($proofKeys !== null) {
+				return new KnownEditor($proofKeys);
+			}
 		}
 
-		return $this->storeProofKeysFrom($this->get());
-	}
-
-	/**
-	 * Reread the proof keys from the editor now, at most once per PROOF_REFRESH_PERIOD;
-	 * otherwise return the known keys.
-	 *
-	 * The known keys and the stored discovery stay in place until the new keys are stored,
-	 * so requests arriving during the fetch use them rather than fetching too.
-	 */
-	public function refreshProofKeys(): ?WopiProofKeys {
-		if (!$this->windowClaims->claim(self::PROOF_REFRESH_CLAIM, self::PROOF_REFRESH_PERIOD)) {
-			return $this->getProofKeys();
-		}
-
-		// Not forced: while this web server remembers a failed fetch, the known keys stay.
-		return $this->refresh() ? $this->storeProofKeysFrom($this->get()) : $this->storedProofKeys();
-	}
-
-	/**
-	 * Store the proof keys read from $xml as the known keys, checked now, and return them.
-	 * Without a document, or with one that can't be parsed, the known keys stay in force.
-	 */
-	private function storeProofKeysFrom(?string $xml): ?WopiProofKeys {
+		// Nothing usable for this address, as after an upgrade: the stored discovery says.
+		$xml = $this->get();
 		if ($xml === null) {
-			return $this->storedProofKeys();
+			return null;
 		}
-
 		try {
-			$keys = $this->parseProofKeys($xml);
+			return new KnownEditor($this->proofKeysIn($this->parse($xml)));
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
-			return $this->storedProofKeys();
+			return null;
 		}
-
-		// Four base64 values, which never contain '|'.
-		$this->appConfig->setValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG, $keys === null
-			? ''
-			: implode('|', [$keys->modulus, $keys->exponent, $keys->oldModulus, $keys->oldExponent]));
-		$this->appConfig->setValueInt(Application::APP_ID, self::PROOF_KEYS_CHECKED_AT_CONFIG, $this->timeFactory->getTime());
-
-		return $keys;
 	}
 
 	/**
-	 * @throws \Exception on malformed XML
+	 * The editor's proof keys, or null when it doesn't sign its requests or isn't known;
+	 * knownEditor() tells those apart.
 	 */
-	private function parseProofKeys(string $xml): ?WopiProofKeys {
-		return $this->proofKeysIn($this->parse($xml));
+	public function getProofKeys(): ?WopiProofKeys {
+		return $this->knownEditor()?->proofKeys;
+	}
+
+	/**
+	 * Read discovery from the editor now, at most once per PROOF_REFRESH_PERIOD, and return
+	 * knownEditor().
+	 *
+	 * What is known stays in place until the new keys are stored, so requests arriving during
+	 * the fetch use it rather than fetching too.
+	 */
+	public function refreshKnownEditor(): ?KnownEditor {
+		if ($this->windowClaims->claim(self::PROOF_REFRESH_CLAIM, self::PROOF_REFRESH_PERIOD)) {
+			// Not forced: while this web server remembers a failed fetch, nothing is fetched.
+			$this->refresh();
+		}
+
+		return $this->knownEditor();
 	}
 
 	/**
@@ -409,19 +402,17 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Whether the editor has been seen signing: the stored document has keys, or keys are
-	 * remembered without one (stored before discovery was kept in app config).
+	 * Whether discovery without proof keys needs the admin's acceptance. A known editor says it
+	 * itself. While nothing is known about this address, keys of another one count too, so that
+	 * changing only the `wopi_url` value doesn't switch the checks off.
 	 */
-	private function hasKnownProofKeys(): bool {
-		if ($this->storedProofKeys() !== null) {
-			return true;
+	private function needsAcceptanceWithoutProofKeys(): bool {
+		$editor = $this->knownEditor();
+		if ($editor !== null) {
+			return $editor->proofKeys !== null;
 		}
-		$stored = $this->get();
-		try {
-			return $stored !== null && $this->parseProofKeys($stored) !== null;
-		} catch (\Exception) {
-			return false;
-		}
+
+		return self::readKeys($this->storedKeys()[1]) !== null;
 	}
 
 	private function proofKeysIn(SimpleXMLElement $discovery): ?WopiProofKeys {
@@ -448,8 +439,18 @@ class DiscoveryService {
 		);
 	}
 
-	private function storedProofKeys(): ?WopiProofKeys {
-		$parts = explode('|', $this->appConfig->getValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG));
+	/**
+	 * @return array{string|null, string} the address the stored keys are from, null for a value
+	 *                                    without one, and the keys
+	 */
+	private function storedKeys(): array {
+		$parts = explode("\n", $this->appConfig->getValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG), 2);
+
+		return count($parts) === 2 ? [$parts[0], $parts[1]] : [null, $parts[0]];
+	}
+
+	private static function readKeys(string $keys): ?WopiProofKeys {
+		$parts = explode('|', $keys);
 		if (count($parts) !== 4 || in_array('', $parts, true)) {
 			return null;
 		}

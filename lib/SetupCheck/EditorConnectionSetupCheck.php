@@ -83,7 +83,8 @@ final class EditorConnectionSetupCheck implements ISetupCheck {
 			);
 		}
 
-		// Whatever was recorded before: without the stored copy every editor request is refused.
+		// Whatever was recorded before: without the stored copy no document can be opened. Keys
+		// stored alone, by a fetch that stopped part-way, still let the editor's requests in.
 		if (!$stored) {
 			return SetupResult::error($this->l10n->t('No discovery from %s is stored, so documents can\'t be opened or saved. Run "occ office:check" or save the Nextcloud Office admin settings.', [$shownUrl]));
 		}

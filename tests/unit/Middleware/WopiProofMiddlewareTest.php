@@ -20,6 +20,7 @@ use OCA\Office\Exception\WopiProofException;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\KnownEditor;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiProofKeys;
 use OCA\Office\Service\WopiProofOutcome;
@@ -53,7 +54,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 	private array $params = [];
 	private string $requestUri;
 	private ?WopiProofKeys $keys;
-	// Whether discovery is stored for the configured editor server.
+	// Whether something stored is about the configured editor server.
 	private bool $known = true;
 	private int $now = 1793016000 + 60;
 	private DiscoveryService&MockObject $discoveryService;
@@ -82,8 +83,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
-		$this->discoveryService->method('getProofKeys')->willReturnCallback(fn (): ?WopiProofKeys => $this->keys);
-		$this->discoveryService->method('isAvailable')->willReturnCallback(fn (): bool => $this->known);
+		$this->discoveryService->method('knownEditor')->willReturnCallback(fn (): ?KnownEditor => $this->known ? new KnownEditor($this->keys) : null);
 		$this->discoveryService->method('editorReachableUrl')->willReturnCallback(
 			static fn (string $url): string => str_replace(self::NC_BASE, self::CALLBACK_BASE, $url),
 		);
@@ -150,7 +150,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$current = $this->keys;
 		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
 		$this->headers['X-WOPI-ProofOld'] = '';
-		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($current);
+		$this->discoveryService->expects($this->once())->method('refreshKnownEditor')->willReturn(new KnownEditor($current));
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 
@@ -211,7 +211,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$signedWith = $this->keys;
 		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
 		$this->headers['X-WOPI-ProofOld'] = '';
-		$this->discoveryService->method('refreshProofKeys')->willReturn($signedWith);
+		$this->discoveryService->method('refreshKnownEditor')->willReturn(new KnownEditor($signedWith));
 		$this->now = 1793016000 + 25 * 60;
 
 		$this->expectException(WopiProofException::class);
@@ -229,7 +229,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 	public function testLetsRequestsThroughWhenTheEditorDoesNotSign(): void {
 		$this->keys = null;
 		$this->headers = [];
-		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+		$this->discoveryService->expects($this->never())->method('refreshKnownEditor');
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 
@@ -239,14 +239,14 @@ final class WopiProofMiddlewareTest extends TestCase {
 	public function testRefreshesDiscoveryWhenAProofArrivesWithoutACachedKey(): void {
 		$keys = $this->keys;
 		$this->keys = null;
-		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($keys);
+		$this->discoveryService->expects($this->once())->method('refreshKnownEditor')->willReturn(new KnownEditor($keys));
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
 
 	public function testIgnoresOtherControllers(): void {
 		$this->headers = [];
-		$this->discoveryService->expects($this->never())->method('getProofKeys');
+		$this->discoveryService->expects($this->never())->method('knownEditor');
 
 		$this->middleware->beforeController($this->createMock(SettingsController::class), 'getAdmin');
 
@@ -288,7 +288,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$current = $this->keys;
 		$this->keys = new WopiProofKeys($d['oldmodulus'], $d['oldexponent'], $d['oldmodulus'], $d['oldexponent']);
 		$this->headers['X-WOPI-ProofOld'] = '';
-		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($current);
+		$this->discoveryService->expects($this->once())->method('refreshKnownEditor')->willReturn(new KnownEditor($current));
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 
@@ -299,7 +299,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->headers['X-WOPI-Proof'] = $this->fixture['proofOtherKey'];
 		$this->headers['X-WOPI-ProofOld'] = '';
 		$keys = $this->keys;
-		$this->discoveryService->method('refreshProofKeys')->willReturn($keys);
+		$this->discoveryService->method('refreshKnownEditor')->willReturn(new KnownEditor($keys));
 
 		$this->expectException(WopiProofException::class);
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
@@ -324,7 +324,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->token = $token;
 		$this->headers['X-WOPI-Proof'] = $this->fixture['proofOtherKey'];
 		$this->headers['X-WOPI-ProofOld'] = $this->fixture['proofOtherKey'];
-		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+		$this->discoveryService->expects($this->never())->method('refreshKnownEditor');
 
 		$this->assertLeftToTheGate();
 	}
@@ -333,7 +333,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 	public function testAProofWithoutKnownKeysAndAnInvalidTokenDoesNotRereadTheKeys(string $token): void {
 		$this->token = $token;
 		$this->keys = null;
-		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+		$this->discoveryService->expects($this->never())->method('refreshKnownEditor');
 
 		// Let through to the controller, which refuses the token.
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
@@ -355,7 +355,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 
 	public function testAcceptsAKeyChangeSignedOnceAfterOneRereadWithAValidToken(): void {
 		$published = $this->keyChangedWithOneSignature();
-		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturn($published);
+		$this->discoveryService->expects($this->once())->method('refreshKnownEditor')->willReturn(new KnownEditor($published));
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 	}
@@ -364,7 +364,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 	public function testLeavesAKeyChangeSignedOnceWithAnInvalidTokenToTheGateWithoutRereading(string $token): void {
 		$this->token = $token;
 		$this->keyChangedWithOneSignature();
-		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+		$this->discoveryService->expects($this->never())->method('refreshKnownEditor');
 
 		$this->assertLeftToTheGate();
 	}
@@ -402,7 +402,7 @@ final class WopiProofMiddlewareTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider('refusals')]
 	public function testARefusalWithALiveTokenIsRecordedAsRefused(callable $arrange): void {
 		$arrange($this);
-		$this->discoveryService->method('refreshProofKeys')->willReturn($this->keys);
+		$this->discoveryService->method('refreshKnownEditor')->willReturn(new KnownEditor($this->keys));
 
 		try {
 			$this->middleware->beforeController($this->wopiController(), 'getFile');
@@ -442,13 +442,13 @@ final class WopiProofMiddlewareTest extends TestCase {
 		}
 	}
 
-	public function testRefusesASignedRequestWhileNoDiscoveryIsStoredWhateverKeysAreLeft(): void {
+	public function testRefusesASignedRequestWhileTheEditorIsUnknownWhateverKeysAreLeft(): void {
 		$this->known = false;
 
 		$this->assertRefusedForAnUnknownEditor();
 	}
 
-	public function testRefusesAnUnsignedRequestWhileNoDiscoveryIsStored(): void {
+	public function testRefusesAnUnsignedRequestWhileTheEditorIsUnknown(): void {
 		$this->known = false;
 		$this->keys = null;
 		$this->headers = [];
@@ -456,24 +456,32 @@ final class WopiProofMiddlewareTest extends TestCase {
 		$this->assertRefusedForAnUnknownEditor();
 	}
 
-	public function testLeavesAnUnknownTokenToTheGateWhileNoDiscoveryIsStored(): void {
+	public function testLeavesAnUnknownTokenToTheGateWhileTheEditorIsUnknown(): void {
 		$this->known = false;
 		$this->token = 'unknown';
-		$this->discoveryService->expects($this->never())->method('refreshProofKeys');
+		$this->discoveryService->expects($this->never())->method('refreshKnownEditor');
 
 		$this->assertLeftToTheGate();
 	}
 
 	public function testReadsDiscoveryForATokenOfThisServerAndThenChecksTheProof(): void {
 		$this->known = false;
-		$this->discoveryService->expects($this->once())->method('refreshProofKeys')->willReturnCallback(function (): ?WopiProofKeys {
+		$this->discoveryService->expects($this->once())->method('refreshKnownEditor')->willReturnCallback(function (): ?KnownEditor {
 			$this->known = true;
-			return $this->keys;
+			return new KnownEditor($this->keys);
 		});
 
 		$this->middleware->beforeController($this->wopiController(), 'getFile');
 
 		$this->assertSame(WopiProofOutcome::Verified, $this->requestProof->outcome());
+	}
+
+	/** The address changed while the keys were reread: nothing says the new editor is unsigned. */
+	public function testRefusesWhenTheEditorIsUnknownAfterRereadingForANewProof(): void {
+		$this->keys = null;
+		$this->discoveryService->expects($this->once())->method('refreshKnownEditor')->willReturn(null);
+
+		$this->assertRefusedForAnUnknownEditor();
 	}
 
 	public function testAnswers503ForAnUnknownEditorAndLogsItApartFromABadProof(): void {
