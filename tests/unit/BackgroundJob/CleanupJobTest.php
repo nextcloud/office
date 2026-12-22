@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\BackgroundJob;
 
 use OCA\Office\BackgroundJob\CleanupJob;
-use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -18,13 +17,10 @@ use PHPUnit\Framework\TestCase;
 
 final class CleanupJobTest extends TestCase {
 	private WopiMapper&MockObject $wopiMapper;
-	private WopiLockMapper&MockObject $wopiLockMapper;
 	private ITimeFactory&MockObject $time;
 
 	protected function setUp(): void {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
-		$this->wopiLockMapper = $this->createMock(WopiLockMapper::class);
-		$this->wopiLockMapper->method('getExpiredLockIds')->willReturn([]);
 		// A clock that stands still: only the amount of expired rows ends a run.
 		$this->time = $this->createMock(ITimeFactory::class);
 		$this->time->method('getTime')->willReturn(1_000_000);
@@ -35,7 +31,7 @@ final class CleanupJobTest extends TestCase {
 	}
 
 	private function job(): CleanupJob {
-		return new CleanupJob($this->time, $this->wopiMapper, $this->wopiLockMapper);
+		return new CleanupJob($this->time, $this->wopiMapper);
 	}
 
 	public function testRunsInTheQuietHours(): void {
@@ -59,30 +55,17 @@ final class CleanupJobTest extends TestCase {
 		$this->runJob($this->job());
 	}
 
-	public function testStopsAfterOneBatchPerTableOnceTheTimeBudgetIsSpent(): void {
+	public function testStopsAfterOneBatchOnceTheTimeBudgetIsSpent(): void {
 		$this->wopiMapper->method('getExpiredTokenIds')->willReturn(range(1, 500));
 		$this->wopiMapper->expects($this->once())->method('deleteByIds');
-		$lockMapper = $this->createMock(WopiLockMapper::class);
-		$lockMapper->method('getExpiredLockIds')->willReturn([7, 8]);
-		$lockMapper->expects($this->once())->method('deleteExpiredByIds');
 
-		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, $lockMapper, timeBudget: 0));
+		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, timeBudget: 0));
 	}
 
 	public function testAsksForBatchesOfTheConfiguredSize(): void {
 		$this->wopiMapper->expects($this->exactly(2))->method('getExpiredTokenIds')->with(2)
 			->willReturnOnConsecutiveCalls([1, 2], []);
 
-		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, $this->wopiLockMapper, batchSize: 2));
-	}
-
-	public function testDeletesExpiredLocksUntilNoneAreLeft(): void {
-		$this->wopiMapper->method('getExpiredTokenIds')->willReturn([]);
-		$lockMapper = $this->createMock(WopiLockMapper::class);
-		$lockMapper->method('getExpiredLockIds')->willReturnOnConsecutiveCalls([7, 8], [9], []);
-		$lockMapper->expects($this->exactly(2))->method('deleteExpiredByIds');
-		$this->wopiLockMapper = $lockMapper;
-
-		$this->runJob($this->job());
+		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, batchSize: 2));
 	}
 }

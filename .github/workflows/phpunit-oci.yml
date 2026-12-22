@@ -116,6 +116,15 @@ jobs:
           ref: ${{ matrix.server-versions == 'master' && 'main' || matrix.server-versions }}
           path: apps/activity
 
+      # The Files lock tests need it: office mirrors its WOPI locks into files_lock.
+      - name: Checkout files_lock
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: nextcloud/files_lock
+          ref: ${{ matrix.server-versions == 'master' && 'main' || matrix.server-versions }}
+          path: apps/files_lock
+
       - name: Set up php ${{ matrix.php-versions }}
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
@@ -171,6 +180,7 @@ jobs:
           mkdir data
           ./occ maintenance:install --verbose --database=oci --database-name=${{ matrix.oci-versions < 23 && 'XE' || 'FREE'  }} --database-host=127.0.0.1 --database-port=$DB_PORT --database-user=system --database-pass=oracle --admin-user admin --admin-pass admin
           ./occ app:enable activity
+          ./occ app:enable files_lock
           ./occ app:enable --force ${{ env.APP_NAME }}
 
       - name: Check PHPUnit script is defined

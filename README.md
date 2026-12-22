@@ -296,6 +296,15 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 
 ---
 
+## Locks in Files
+
+With [files_lock](https://github.com/nextcloud/files_lock) enabled, a document being edited is also locked in Files, by office, so other apps and sync clients can't write to it. The lock goes when the editor closes the document, or within a few minutes of the editor's own lock running out (30 minutes after its last renewal).
+
+- **`lock_timeout` of files_lock:** leave it at the default (locks don't expire) or set at least 30 minutes. With a shorter time the lock in Files can run out between two renewals, and others can write to the open document until the next one.
+- **Disabling office:** `occ app:disable office` releases its locks in Files, but not in maintenance mode, where no app is loaded. Those locks stay until office is enabled again and its background job has run, or until `occ files:lock --unlock <fileId>` removes them one by one.
+
+---
+
 ## Public share support
 
 Share link visitors (`/s/{token}`) receive a share-link WOPI token via `ShareController`,

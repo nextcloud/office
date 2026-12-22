@@ -124,15 +124,57 @@ class WopiLockMapper extends QBMapper {
 	}
 
 	/**
-	 * UNLOCK: release the lock while $lockId holds it.
+	 * Takes back a lock just granted, while $lockId still holds it: for a LOCK that has to be
+	 * refused after all. UNLOCK goes through expire().
 	 */
-	public function unlock(int $fileId, string $lockId): ?string {
+	public function unlock(int $fileId, string $lockId): void {
 		$now = $this->timeFactory->getTime();
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete('office_wopi_locks')
 			->where($this->heldBy($qb, $fileId, $lockId, $now));
+		$qb->executeStatement();
+	}
+
+	/**
+	 * UNLOCK's first half: the lock stops counting, but its row stays until the lock is released in
+	 * Files (deleteExpiredByFileId()), so that ReleaseExpiredLocksJob retries a release that fails.
+	 *
+	 * @return string|null null when the caller held the lock, else the current lock ID ('' for none)
+	 */
+	public function expire(int $fileId, string $lockId): ?string {
+		$now = $this->timeFactory->getTime();
+		$qb = $this->db->getQueryBuilder();
+		$qb->update('office_wopi_locks')
+			->set('expiry', $qb->createNamedParameter($now - 1, IQueryBuilder::PARAM_INT))
+			->where($this->heldBy($qb, $fileId, $lockId, $now));
 
 		return $qb->executeStatement() > 0 ? null : $this->currentLockId($fileId);
+	}
+
+	/**
+	 * Expires the locks on these files, whoever holds them: for files being deleted.
+	 *
+	 * @param int[] $fileIds
+	 */
+	public function expireByFileIds(array $fileIds): void {
+		$past = $this->timeFactory->getTime() - 1;
+		foreach (array_chunk($fileIds, IQueryBuilder::MAX_IN_PARAMETERS) as $chunk) {
+			$qb = $this->db->getQueryBuilder();
+			$qb->update('office_wopi_locks')
+				->set('expiry', $qb->createNamedParameter($past, IQueryBuilder::PARAM_INT))
+				->where($qb->expr()->in('fileid', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
+				->andWhere($qb->expr()->gt('expiry', $qb->createNamedParameter($past, IQueryBuilder::PARAM_INT)));
+			$qb->executeStatement();
+		}
+	}
+
+	/** Deletes the file's lock row if it is still expired: a LOCK may have taken it over since. */
+	public function deleteExpiredByFileId(int $fileId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('office_wopi_locks')
+			->where($qb->expr()->eq('fileid', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->lt('expiry', $qb->createNamedParameter($this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
 	}
 
 	private function heldBy(IQueryBuilder $qb, int $fileId, string $lockId, int $now): ICompositeExpression {
@@ -149,23 +191,77 @@ class WopiLockMapper extends QBMapper {
 	}
 
 	/**
-	 * Return IDs of expired lock rows for the cleanup job.
+	 * Expired lock rows, for the job that removes them, a page at a time in row ID order.
 	 *
-	 * @return int[]
+	 * @param int|null $expiredBefore only rows that expired before this time; null for now
+	 * @param int|null $expiredSince only rows that expired at or after this time
+	 * @return array<int, int> file IDs by row ID, for rows after $afterId
 	 */
-	public function getExpiredLockIds(int $limit = 500): array {
+	public function getExpiredLocks(int $afterId = 0, int $limit = 500, ?int $expiredBefore = null, ?int $expiredSince = null): array {
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id')
+		$qb->select('id', 'fileid')
 			->from('office_wopi_locks')
-			->where($qb->expr()->lt('expiry', $qb->createNamedParameter($this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)))
+			->where($qb->expr()->lt('expiry', $qb->createNamedParameter($expiredBefore ?? $this->timeFactory->getTime(), IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+			->orderBy('id')
+			->setMaxResults($limit);
+		if ($expiredSince !== null) {
+			$qb->andWhere($qb->expr()->gte('expiry', $qb->createNamedParameter($expiredSince, IQueryBuilder::PARAM_INT)));
+		}
+
+		return $this->fileIdsById($qb);
+	}
+
+	/**
+	 * Lock rows, expired or not, a page at a time in row ID order.
+	 *
+	 * @return array<int, int> file IDs by row ID, for rows after $afterId
+	 */
+	public function lockedFileIds(int $afterId, int $limit): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id', 'fileid')
+			->from('office_wopi_locks')
+			->where($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+			->orderBy('id')
 			->setMaxResults($limit);
 
-		return array_map('intval', array_column($qb->executeQuery()->fetchAll(), 'id'));
+		return $this->fileIdsById($qb);
+	}
+
+	/**
+	 * Which of these files have a lock row, expired or not.
+	 *
+	 * @param int[] $fileIds
+	 * @return int[]
+	 */
+	public function lockedAmong(array $fileIds): array {
+		$locked = [];
+		foreach (array_chunk($fileIds, IQueryBuilder::MAX_IN_PARAMETERS) as $chunk) {
+			$qb = $this->db->getQueryBuilder();
+			$qb->select('fileid')
+				->from('office_wopi_locks')
+				->where($qb->expr()->in('fileid', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+			$result = $qb->executeQuery();
+			$locked = [...$locked, ...array_map(intval(...), $result->fetchFirstColumn())];
+			$result->closeCursor();
+		}
+		return $locked;
+	}
+
+	/** @return array<int, int> */
+	private function fileIdsById(IQueryBuilder $qb): array {
+		$result = $qb->executeQuery();
+		$fileIds = [];
+		while (($row = $result->fetch()) !== false) {
+			$fileIds[(int)$row['id']] = (int)$row['fileid'];
+		}
+		$result->closeCursor();
+		return $fileIds;
 	}
 
 	/**
 	 * Delete the lock rows with these primary-key IDs that are still expired: a LOCK may have
-	 * taken one over since getExpiredLockIds() read it.
+	 * taken one over since getExpiredLocks() read it.
 	 *
 	 * @param int[] $ids
 	 */

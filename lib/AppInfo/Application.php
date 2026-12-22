@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\Office\AppInfo;
 
 use OCA\Office\Capabilities;
+use OCA\Office\Listener\AppDisabledListener;
 use OCA\Office\Listener\AppMenuActionListener;
 use OCA\Office\Listener\FileCreatedFromTemplateListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
@@ -20,6 +21,7 @@ use OCA\Office\Middleware\WopiProofMiddleware;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
+use OCP\App\Events\AppDisableEvent;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -49,6 +51,7 @@ final class Application extends App implements IBootstrap {
 
 	#[\Override]
 	public function register(IRegistrationContext $context): void {
+		$context->registerEventListener(AppDisableEvent::class, AppDisabledListener::class);
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, AppMenuActionListener::class);
 		$context->registerEventListener(LoadAdditionalEntriesEvent::class, LoadNavigationEntryListener::class);
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, LoadAdditionalScriptsListener::class);

@@ -15,21 +15,27 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Integration;
 
 use OCA\Office\BackgroundJob\CleanupJob;
+use OCA\Office\BackgroundJob\ReleaseExpiredLocksJob;
+use OCA\Office\BackgroundJob\RetryStuckLocksJob;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
+use OCA\Office\Service\ExpiredLocks;
+use OCA\Office\Service\FilesLockMirror;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Server;
 
 class CleanupJobTest extends IntegrationTestCase {
 	private function runCleanupJob(): void {
 		$this->runJob(Server::get(CleanupJob::class));
+		$this->runJob(Server::get(ReleaseExpiredLocksJob::class));
 	}
 
-	private function runJob(CleanupJob $job): void {
+	private function runJob(CleanupJob|ReleaseExpiredLocksJob $job): void {
 		(new \ReflectionMethod($job, 'run'))->invoke($job, null);
 	}
 
@@ -88,9 +94,9 @@ class CleanupJobTest extends IntegrationTestCase {
 	}
 
 	/**
-	 * More expired rows than one batch holds, in batches of 2: one run deletes them all, from
-	 * both tables, and leaves live rows alone. Other tests share the tables, so this counts
-	 * expired rows rather than looking for its own.
+	 * More expired rows than one batch holds, in batches of 2: one run of each job deletes them
+	 * all, tokens and locks, and leaves live rows alone. Other tests share the tables, so this
+	 * counts expired rows rather than looking for its own.
 	 */
 	public function testOneRunDeletesEveryExpiredRowBatchByBatch(): void {
 		$start = time();
@@ -100,6 +106,7 @@ class CleanupJobTest extends IntegrationTestCase {
 		$this->assertGreaterThanOrEqual(5, $this->countWhereExpiryBefore('office_wopi_locks', $start - 1));
 
 		$this->runJob($this->smallBatchJob());
+		$this->runJob($this->smallBatchLockJob());
 
 		$this->assertSame(0, $this->countWhereExpiryBefore('office_wopi', $start - 61));
 		$this->assertSame(0, $this->countWhereExpiryBefore('office_wopi_locks', $start - 1));
@@ -107,19 +114,17 @@ class CleanupJobTest extends IntegrationTestCase {
 		$this->assertNotNull(Server::get(WopiLockMapper::class)->findByFileId(self::LOCK_FILE_IDS + 99));
 	}
 
-	/** With its time already spent, a run still deletes one batch from each table, and no more. */
+	/** With its time already spent, a run still deletes one batch of tokens, and no more. */
 	public function testARunStopsWhenItsTimeBudgetIsSpent(): void {
-		$this->seedExpiredRows(5, 5);
-		// One cutoff past any the job can use, before and after, so both counts include whatever
+		$this->seedExpiredRows(5, 0);
+		// One cutoff past any the job can use, before and after, so the count includes whatever
 		// it deletes; live rows expire far later.
 		$cutoff = time() + 5;
 		$tokensBefore = $this->countWhereExpiryBefore('office_wopi', $cutoff);
-		$locksBefore = $this->countWhereExpiryBefore('office_wopi_locks', $cutoff);
 
 		$this->runJob($this->smallBatchJob(timeBudget: 0));
 
 		$this->assertSame($tokensBefore - 2, $this->countWhereExpiryBefore('office_wopi', $cutoff));
-		$this->assertSame($locksBefore - 2, $this->countWhereExpiryBefore('office_wopi_locks', $cutoff));
 	}
 
 	private const int LOCK_FILE_IDS = 2_000_000_100;
@@ -137,9 +142,15 @@ class CleanupJobTest extends IntegrationTestCase {
 		return new CleanupJob(
 			Server::get(ITimeFactory::class),
 			Server::get(WopiMapper::class),
-			Server::get(WopiLockMapper::class),
 			batchSize: 2,
 			timeBudget: $timeBudget,
+		);
+	}
+
+	private function smallBatchLockJob(): ReleaseExpiredLocksJob {
+		return new ReleaseExpiredLocksJob(
+			Server::get(ITimeFactory::class),
+			new ExpiredLocks(Server::get(WopiLockMapper::class), Server::get(FilesLockMirror::class), Server::get(ITimeFactory::class), Server::get(IAppConfig::class), batchSize: 2),
 		);
 	}
 
@@ -187,5 +198,7 @@ class CleanupJobTest extends IntegrationTestCase {
 		$jobList = Server::get(IJobList::class);
 
 		$this->assertTrue($jobList->has(CleanupJob::class, null));
+		$this->assertTrue($jobList->has(ReleaseExpiredLocksJob::class, null));
+		$this->assertTrue($jobList->has(RetryStuckLocksJob::class, null));
 	}
 }

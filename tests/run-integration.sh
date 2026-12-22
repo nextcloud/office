@@ -8,7 +8,8 @@
 #   OFFICE_IT_CONTAINER   run inside this container instead, with the app at
 #                         /var/www/html/apps-extra/office (the dev setup: nextcloud)
 #   OFFICE_TEST_BASE_URL  the URL the server answers on (default http://localhost)
-#   NEXTCLOUD_ROOT        the server checkout (default /var/www/html)
+#   NEXTCLOUD_ROOT        the server checkout, inside the container when there is one
+#                         (default /var/www/html)
 #
 # Runs each *Test.php class as its OWN phpunit process rather than one
 # combined run. Verified by reproduction: running the full suite in a single
@@ -46,6 +47,22 @@ phpunit() {
 	docker exec -u www-data -w /var/www/html/apps-extra/office ${env[@]+"${env[@]}"} "$OFFICE_IT_CONTAINER" \
 		php vendor/bin/phpunit "$@"
 }
+
+occ() {
+	if [ -z "${OFFICE_IT_CONTAINER:-}" ]; then
+		php "${NEXTCLOUD_ROOT:-/var/www/html}/occ" "$@"
+		return
+	fi
+	docker exec -u www-data "$OFFICE_IT_CONTAINER" php "${NEXTCLOUD_ROOT:-/var/www/html}/occ" "$@"
+}
+
+# FilesLockMirrorTest needs files_lock, as CI has it. Enabled here when the server has the app;
+# without it that class fails, saying so.
+if occ app:getpath files_lock >/dev/null 2>&1; then
+	occ app:enable files_lock >/dev/null || echo "could not enable files_lock: FilesLockMirrorTest will fail" >&2
+else
+	echo "occ found no files_lock app (or could not run): FilesLockMirrorTest will fail" >&2
+fi
 
 exit_code=0
 for test_file in tests/integration/*Test.php; do
