@@ -73,7 +73,7 @@ final class SaveLock {
 		return self::isOffices($lockId) ? '' : $lockId;
 	}
 
-	private static function isOffices(string $lockId): bool {
+	public static function isOffices(string $lockId): bool {
 		return str_starts_with($lockId, self::ID_PREFIX);
 	}
 }

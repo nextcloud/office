@@ -15,6 +15,7 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\ExpiredLocks;
 use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
@@ -34,6 +35,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\IRequest;
 use OCP\ITempManager;
@@ -254,6 +256,56 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->assertNotNull($this->lockOfRecord($fileId));
 	}
 
+	/** @return array<string, array{\Closure(self, IDBConnection, int): void}> what releases an ended session's lock in Files */
+	public static function releases(): array {
+		return [
+			'UNLOCK' => [static function (self $test, IDBConnection $connection, int $fileId): void {
+				$unlock = $test->send($connection, $fileId, $test->tokenFor($fileId), ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-a']);
+				$test->assertSame(Http::STATUS_OK, $unlock->getStatus(), 'UNLOCK');
+			}],
+			'the job that releases expired locks' => [static function (self $test, IDBConnection $connection, int $fileId): void {
+				Server::get(WopiLockMapper::class)->expire($fileId, 'lock-a');
+				$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
+				(new ExpiredLocks($locks, $test->mirror($locks), Server::get(ITimeFactory::class), Server::get(IAppConfig::class)))->release(null, null);
+			}],
+		];
+	}
+
+	/**
+	 * With a save going on that took over the ended session's row. Were its lock taken for a session,
+	 * the file would be locked in Files again, with no row left to release it by.
+	 *
+	 * @param \Closure(self, IDBConnection, int): void $release
+	 */
+	#[DataProvider('releases')]
+	public function testASaveDuringAReleaseLeavesNoLockInFiles(\Closure $release): void {
+		$fileId = $this->newFile('');
+		$session = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-a']);
+		$this->assertSame(Http::STATUS_OK, $session->getStatus(), 'LOCK');
+		if (Server::get(ILockManager::class)->isLockProviderAvailable()) {
+			$this->assertSame(1, $this->officeLocksInFiles($fileId), 'locked in Files for the session');
+		}
+		$saves = $this->saveLock();
+		$own = null;
+
+		$release($this, $this->appConnectionWith([
+			1 => static function () use (&$own, $saves, $fileId): void {
+				$own = $saves->take($fileId);
+			},
+			3 => static function () use (&$own, $saves, $fileId): void {
+				$saves->release($fileId, (string)$own);
+			},
+		]), $fileId);
+
+		$this->assertNotNull($own, 'the save had the file');
+		$this->assertFalse($this->isLocked($fileId));
+		$this->assertSame(0, $this->officeLocksInFiles($fileId));
+	}
+
+	private function mirror(WopiLockMapper $locks): FilesLockMirror {
+		return new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class), Server::get(LogThrottle::class));
+	}
+
 	private function saveLock(): SaveLock {
 		return new SaveLock(Server::get(WopiLockMapper::class), $this->createMock(Sleeper::class), Server::get(LoggerInterface::class));
 	}
@@ -318,7 +370,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
-		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class), Server::get(LogThrottle::class)), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class))) extends WopiController {
+		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class))) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://temp', 'r+b');
