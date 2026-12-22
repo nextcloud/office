@@ -50,6 +50,7 @@ final class FilesLockMirror {
 		private LoggerInterface $logger,
 		private IUserSession $userSession,
 		private IFileAccess $fileAccess,
+		private LogThrottle $logThrottle,
 	) {
 	}
 
@@ -103,7 +104,13 @@ final class FilesLockMirror {
 		} catch (\Throwable $e) {
 			// files_lock refuses a session without Update on the file, with an exception of its own.
 			// The WOPI lock is granted all the same, as it was before Files showed it.
-			$this->logger->warning('Could not lock file {fileId} in Files for an editing session', ['fileId' => $file->getId(), 'exception' => $e]);
+			$context = ['fileId' => $file->getId(), 'exception' => $e];
+			// An editor renewing its lock comes here every few minutes.
+			if ($this->logThrottle->allows('files-lock-failed-' . $file->getId(), 86400)) {
+				$this->logger->warning('Could not lock file {fileId} in Files for an editing session (repeats within a day are logged at debug level)', $context);
+			} else {
+				$this->logger->debug('Could not lock file {fileId} in Files for an editing session', $context);
+			}
 			return true;
 		}
 

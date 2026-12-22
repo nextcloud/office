@@ -1664,6 +1664,20 @@ final class WopiControllerLockTest extends TestCase {
 
 	// --- REFRESH_LOCK ---
 
+	public function testARenewalOfAFileSomeoneElseLockedInFilesIsAWarningOnlyTheFirstTime(): void {
+		$this->withFilesLock();
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('refresh')->willReturn(null);
+		$this->lockManager->method('lock')->willThrowException(new OwnerLockedException($this->userLock('bob')));
+		$this->logger->expects($this->once())->method('warning');
+		$this->logger->expects($this->once())->method('debug');
+
+		foreach ([1, 2] as $renewal) {
+			$response = $this->controller(['X-WOPI-Override' => 'REFRESH_LOCK', 'X-WOPI-Lock' => 'lock-1'])->executeOperation(82);
+			$this->assertSame(Http::STATUS_OK, $response->getStatus(), 'renewal ' . $renewal);
+		}
+	}
+
 	public function testRefreshLockOkReturns200(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->expects($this->once())->method('refresh')->with(82, 'lock-1')->willReturn(null);
@@ -2011,7 +2025,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
 	private function filesLock(): FilesLockMirror {
-		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->userSession, $this->createMock(IFileAccess::class));
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->userSession, $this->createMock(IFileAccess::class), $this->logThrottle);
 	}
 
 	/** files_lock is enabled, and the token's file is the one it finds by id. */

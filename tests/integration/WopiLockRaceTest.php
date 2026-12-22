@@ -179,7 +179,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(RelativeFileCreator::class),
 			Server::get(EncryptionKeyLoader::class),
 			Server::get(FolderLock::class),
-			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class)),
+			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class), Server::get(LogThrottle::class)),
 		);
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(

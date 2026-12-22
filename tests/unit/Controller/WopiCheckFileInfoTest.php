@@ -341,7 +341,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$rootFolder->method('getUserFolder')->willReturn($userFolder);
 		$location = new WopiFileLocation($urlGenerator, $rootFolder);
 
-		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->createMock(LoggerInterface::class), $this->actingAs(), $this->createMock(IFileAccess::class)));
+		$controller = new WopiController('office', $this->createMock(IRequest::class), $this->createMock(WopiLockMapper::class), $lockManager, $logger ?? $this->createMock(LoggerInterface::class), $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $logThrottle ?? new LogThrottle($this->createMock(ICacheFactory::class)), $location, $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), new FilesLockMirror($lockManager, $this->createMock(IRootFolder::class), $this->createMock(WopiLockMapper::class), $this->createMock(LoggerInterface::class), $this->actingAs(), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class))));
 		$controller->setRequestContext(new WopiRequestContext($token, $file, $rights, $editor));
 
 		$data = $controller->checkFileInfo()->getData();

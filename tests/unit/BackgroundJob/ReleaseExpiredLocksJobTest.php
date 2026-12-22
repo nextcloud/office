@@ -15,6 +15,7 @@ use OCA\Office\Db\WopiLock;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\ExpiredLocks;
 use OCA\Office\Service\FilesLockMirror;
+use OCA\Office\Service\LogThrottle;
 use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -23,6 +24,7 @@ use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
+use OCP\ICacheFactory;
 use OCP\IUserSession;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -119,7 +121,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 			$file->method('getId')->willReturn($id);
 			return $file;
 		});
-		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->mirrorLogger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class));
+		$filesLock = new FilesLockMirror($this->lockManager, $rootFolder, $this->locks, $this->mirrorLogger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class)));
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
 		$expiredLocks = new ExpiredLocks($this->locks, $filesLock, $time, $this->fakeAppConfig(), $batchSize);
@@ -445,7 +447,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 	}
 
 	public function testReleasesEveryFiveMinutesAndRetriesStuckLocksOnceADay(): void {
-		$expiredLocks = new ExpiredLocks($this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class)), $this->createMock(ITimeFactory::class), $this->fakeAppConfig());
+		$expiredLocks = new ExpiredLocks($this->locks, new FilesLockMirror($this->lockManager, $this->createMock(IRootFolder::class), $this->locks, $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class))), $this->createMock(ITimeFactory::class), $this->fakeAppConfig());
 
 		$this->assertSame(300, (new ReleaseExpiredLocksJob($this->createMock(ITimeFactory::class), $expiredLocks))->getInterval());
 		$this->assertSame(self::DAY, (new RetryStuckLocksJob($this->createMock(ITimeFactory::class), $expiredLocks, $this->logger))->getInterval());

@@ -12,6 +12,8 @@ namespace OCA\Office\Tests\Unit\Service;
 use OCA\Office\Db\WopiLock;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\FilesLockMirror;
+use OCA\Office\Service\LogThrottle;
+use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
@@ -19,6 +21,7 @@ use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\OwnerLockedException;
+use OCP\ICacheFactory;
 use OCP\IUser;
 use OCP\IUserSession;
 use OCP\PreConditionNotMetException;
@@ -53,7 +56,7 @@ final class FilesLockMirrorTest extends TestCase {
 	}
 
 	private function mirror(): FilesLockMirror {
-		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class));
+		return new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class)));
 	}
 
 	/** Like files_lock: each file has one lock of this app's, and unlocking a file without one throws. */
@@ -200,7 +203,7 @@ final class FilesLockMirrorTest extends TestCase {
 		$lockManager->method('isLockProviderAvailable')->willReturn(false);
 		$this->locks->expects($this->never())->method('lockedFileIds');
 		$this->rootFolder->expects($this->never())->method('getFirstNodeById');
-		$mirror = new FilesLockMirror($lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class));
+		$mirror = new FilesLockMirror($lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class)));
 
 		$mirror->releaseAll();
 		$this->assertTrue($mirror->release(10));
@@ -318,6 +321,25 @@ final class FilesLockMirrorTest extends TestCase {
 		$this->logger->expects($this->once())->method('warning');
 
 		$this->assertTrue($this->mirror()->hold($this->createMock(File::class)));
+	}
+
+	/** An editor renews its lock every few minutes, and each line would carry its access token. */
+	public function testAnErrorInFilesIsAWarningOnceADayPerFile(): void {
+		$caches = $this->createMock(ICacheFactory::class);
+		$caches->method('createLocal')->willReturn(new MemoryCache());
+		$this->lockManager->method('lock')->willThrowException(new \Error('Call to a member function getUID() on null'));
+		$warned = [];
+		$this->logger->method('warning')->willReturnCallback(static function (string $message, array $context) use (&$warned): void {
+			$warned[] = $context['fileId'];
+		});
+		$this->logger->expects($this->once())->method('debug');
+		$mirror = new FilesLockMirror($this->lockManager, $this->rootFolder, $this->locks, $this->logger, $this->actingAs(), $this->createMock(IFileAccess::class), new LogThrottle($caches));
+
+		$mirror->hold($this->file(10));
+		$mirror->hold($this->file(10));
+		$mirror->hold($this->file(20));
+
+		$this->assertSame([10, 20], $warned);
 	}
 
 	public function testHoldingAFileTheEditorHasLockedThemselvesSucceedsWithoutALockOfItsOwn(): void {

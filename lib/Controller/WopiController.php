@@ -637,8 +637,14 @@ class WopiController extends Controller {
 	 * editor learns of it.
 	 */
 	private function holdInFiles(File $file): void {
-		if (!$this->filesLock->hold($file)) {
-			$this->logger->warning('File {fileId} is locked in Files by another user or app while an editing session holds its WOPI lock', ['fileId' => $file->getId()]);
+		if ($this->filesLock->hold($file)) {
+			return;
+		}
+		$context = ['fileId' => $file->getId()];
+		if ($this->logThrottle->allows('wopi-lock-without-files-lock-' . $file->getId(), 86400)) {
+			$this->logger->warning('File {fileId} is locked in Files by another user or app while an editing session holds its WOPI lock (repeats within a day are logged at debug level)', $context);
+		} else {
+			$this->logger->debug('File {fileId} is locked in Files by another user or app while an editing session holds its WOPI lock', $context);
 		}
 	}
 
