@@ -80,7 +80,7 @@ final class EditingSwitchTest extends TestCase {
 			if ($this->failToRecord && $key === 'switch_pending') {
 				throw new \RuntimeException('database gone');
 			}
-			if ($this->failToActivate && $app === 'office') {
+			if ($this->failToActivate && $key === 'editing_activated') {
 				throw new \RuntimeException('database gone');
 			}
 			$this->calls[] = "set $app/$key=$value";
@@ -262,8 +262,18 @@ final class EditingSwitchTest extends TestCase {
 		$e = $this->refusal();
 
 		$this->assertSame(SwitchRefusedException::ACTIVATE_FAILED, $e->reason);
-		$this->assertSame(['discovery'], $this->calls);
 		$this->assertSame(['richdocuments'], $this->enabled);
+		$this->assertArrayNotHasKey('switch_pending', $this->config['office'], 'nothing is left for a rerun to finish');
+	}
+
+	public function testAFailedFlagWriteKeepsTheRecordOfAnEarlierKilledRun(): void {
+		$this->config['office']['switch_pending'] = '{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}';
+		$this->enabled = ['eurooffice'];
+		$this->failToActivate = true;
+
+		$this->refusal();
+
+		$this->assertSame('{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}', $this->config['office']['switch_pending']);
 	}
 
 	public function testAnAppStoredAsEnabledForNoGroupGetsThatBackNotEveryone(): void {
@@ -326,7 +336,7 @@ final class EditingSwitchTest extends TestCase {
 		$this->failToRecord = true;
 
 		$this->assertSame(SwitchRefusedException::ACTIVATE_FAILED, $this->refusal()->reason);
-		$this->assertSame(['discovery'], $this->calls);
+		$this->assertSame(['discovery', 'delete office/switch_pending'], $this->calls);
 	}
 
 	public function testReleasesTheDisabledAppsFilesLocksOnceTheSwitchIsDone(): void {

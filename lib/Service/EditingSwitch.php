@@ -73,6 +73,10 @@ final class EditingSwitch {
 			$this->record->changing($wasActivated, $previous);
 			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		} catch (\Throwable $e) {
+			if ($pending === null) {
+				$this->forgetRecord();
+			}
+			// Otherwise it still names the apps the killed run disabled.
 			throw new SwitchRefusedException(SwitchRefusedException::ACTIVATE_FAILED, [], $e);
 		}
 
