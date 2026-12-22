@@ -17,6 +17,7 @@ use GuzzleHttp\Client;
 use OCA\Office\Db\WopiMapper;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\ResponseInterface;
 
 class WopiProofTest extends IntegrationTestCase {
 	private Client $unsigned;
@@ -35,6 +36,12 @@ class WopiProofTest extends IntegrationTestCase {
 		return [$token, $this->wopiFilesUrl($file->getId(), $token)];
 	}
 
+	private function assertProofRefused(ResponseInterface $response): void {
+		$this->assertSame(500, $response->getStatusCode());
+		// Office's refusal answers with an empty list; a crash's 500 doesn't.
+		$this->assertSame('[]', (string)$response->getBody());
+	}
+
 	public function testSignedRequestIsAccepted(): void {
 		[$token, $path] = $this->tokenForNewFile('proof-signed.docx');
 
@@ -48,7 +55,7 @@ class WopiProofTest extends IntegrationTestCase {
 	public function testUnsignedRequestIsRejected(): void {
 		[, $path] = $this->tokenForNewFile('proof-unsigned.docx');
 
-		$this->assertSame(500, $this->unsigned->get($path)->getStatusCode());
+		$this->assertProofRefused($this->unsigned->get($path));
 	}
 
 	public function testRequestSignedWithAnotherKeyIsRejected(): void {
@@ -58,7 +65,7 @@ class WopiProofTest extends IntegrationTestCase {
 			'headers' => static::$editor->proofHeaders($token, self::baseUrl() . $path, key: StubEditor::newKey()),
 		]);
 
-		$this->assertSame(500, $response->getStatusCode());
+		$this->assertProofRefused($response);
 	}
 
 	public function testProofOlderThan20MinutesIsRejected(): void {
@@ -68,7 +75,7 @@ class WopiProofTest extends IntegrationTestCase {
 			'headers' => static::$editor->proofHeaders($token, self::baseUrl() . $path, unixTime: time() - 21 * 60),
 		]);
 
-		$this->assertSame(500, $response->getStatusCode());
+		$this->assertProofRefused($response);
 	}
 
 	public function testProofForOneFileDoesNotOpenAnother(): void {
@@ -80,7 +87,7 @@ class WopiProofTest extends IntegrationTestCase {
 		]);
 
 		$this->assertNotSame($token, $otherToken);
-		$this->assertSame(500, $response->getStatusCode());
+		$this->assertProofRefused($response);
 	}
 
 	/**
