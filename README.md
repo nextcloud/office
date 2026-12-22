@@ -146,9 +146,13 @@ the signed WOPI requests get 500.
 [WOPI validator](https://github.com/microsoft/wopi-validator-core) against the WOPI
 endpoints, with the same environment as the integration runner plus `OFFICE_APP_DIR`
 (the app inside `OFFICE_IT_CONTAINER`, default `/var/www/html/apps-extra/office`).
-It needs Docker and an instance without an editor server, as the validator sends no
-valid proof. It turns editing on there, with a placeholder `wopi_url`, and leaves both
-set. CI fails when a test fails that isn't in `tests/validator/known-failures.txt`,
+It needs Docker and a test instance without an editor server, never a real one. The
+validator signs its requests with two proof keys made for the run, which office reads
+as it would an editor's discovery. For the run it also installs the app in
+`tests/validator/office_validator` into the server's `apps/`, which adds DeleteFile;
+it is removed on exit, but a killed run leaves it enabled until the next run. The run
+turns editing on, with a placeholder `wopi_url` and the test proof keys, and leaves
+them set. CI fails when a test fails that isn't in `tests/validator/known-failures.txt`,
 or when a listed test no longer fails. It also lists the skipped tests per
 CheckFileInfo property the app doesn't advertise: the backlog of WOPI features it
 doesn't offer. Extra arguments go to the validator, e.g.
