@@ -40,6 +40,23 @@ final class RecipientSaveScenarioTest extends ScenarioTestCase {
 		$this->assertSame($this->u2, $activity['user'], 'the activity names the recipient: ' . json_encode($activity));
 	}
 
+	/** The same for a link, and no lock stays behind that would keep the owner from writing. */
+	#[DataProvider('profiles')]
+	public function testALinkSaveKeepsTheOwnerVersionAndLeavesNoLock(EditorProfile $profile): void {
+		$file = $this->upload($this->u1, 'template.odt', '/link-save.odt');
+		$share = $this->share($this->u1, ['path' => '/link-save.odt', 'shareType' => 3, 'permissions' => 3]);
+		sleep(1);
+
+		$editor = $this->openShare((string)$share['token'], $profile);
+		$this->assertStatus(200, $editor->putFile(self::fixture('template.ods')), 'guest PutFile');
+		$this->assertOwnerVersionHas($file->getId(), self::fixture('template.odt'));
+		$this->assertNotNull($this->latestFileChangedActivity($file->getId()), 'a file_changed activity');
+
+		$this->assertStatus(200, $editor->unlock(), 'UNLOCK');
+		$put = static::$http->put('/remote.php/dav/files/' . $this->u1 . '/link-save.odt', ['auth' => [$this->u1, self::PASSWORD], 'body' => 'by the owner']);
+		$this->assertSame(204, $put->getStatusCode(), 'owner WebDAV PUT');
+	}
+
 	/** Control for the version and activity checks: the owner saves the same way, and the rows are found. */
 	#[DataProvider('profiles')]
 	public function testOwnerSaveVersionAndActivityControl(EditorProfile $profile): void {
