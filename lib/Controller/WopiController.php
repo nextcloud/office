@@ -328,6 +328,8 @@ class WopiController extends Controller {
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
 		try {
+			// Read once the write has let go of the file: a write by someone else just after it can be counted
+			// in here, unless the lock provider keeps the file locked until the request ends (the database one does).
 			$response->addHeader('X-WOPI-ItemVersion', $this->fileVersion->of($file));
 		} catch (\Throwable $e) {
 			// The document is saved: an error here must not tell the editor otherwise.
