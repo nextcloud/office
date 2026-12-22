@@ -110,6 +110,18 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/reports/owner-name.odt'));
 	}
 
+	/** It contains everything its session saved before, and Euro-Office doesn't send it again. */
+	#[DataProvider('setups')]
+	public function testASaveSentOnClosingIsWrittenAfterANewerOneToo(string $setup): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), $setup);
+		$save[1]['X-LOOL-WOPI-IsExitSave'] = 'true';
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file));
+
+		$this->assertStatus(200, $response, 'PutFile');
+		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
 	/** Past the lock this test holds and office's own in Files, as a writer does between two of the save's tries. */
 	private function change(File $file): void {
 		$path = $file->getStorage()->getLocalFile($file->getInternalPath());

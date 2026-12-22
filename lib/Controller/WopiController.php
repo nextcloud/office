@@ -318,8 +318,10 @@ class WopiController extends Controller {
 					return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
 				}
 				// What changed the file during a wait can be a newer save of the same session: refused, as
-				// it was when a save didn't wait. The session's next save is written.
-				if ($waited && $coolTimestamp === '' && $file->getMTime() !== $mtimeOnArrival) {
+				// it was when a save didn't wait. Not the save Euro-Office sends on closing: it contains all
+				// the earlier ones, and no other save comes after it.
+				$closing = $this->request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
+				if ($waited && !$closing && $coolTimestamp === '' && $file->getMTime() !== $mtimeOnArrival) {
 					$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
 					return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
 				}
