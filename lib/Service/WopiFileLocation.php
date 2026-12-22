@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\Db\Wopi;
+use OCA\Office\Wopi\BrowserFacingUrl;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
@@ -39,8 +40,7 @@ final class WopiFileLocation {
 	 */
 	public function breadcrumb(Wopi $token, File $file): array {
 		$uid = $token->getEditorUid();
-		$serverHost = $token->getServerHost();
-		if ($token->isShareSession() || $uid === null || $uid === '' || preg_match('#^https?://#i', $serverHost) !== 1) {
+		if ($token->isShareSession() || $uid === null || $uid === '') {
 			return [];
 		}
 
@@ -67,31 +67,16 @@ final class WopiFileLocation {
 		if ($path === '') {
 			return [];
 		}
-		$fields = ['BreadcrumbFolderUrl' => $this->onBrowserFacingHost($serverHost, $path)];
+		$url = BrowserFacingUrl::build($token->getServerHost(), $this->urlGenerator->getWebroot(), $path);
+		if ($url === null) {
+			return [];
+		}
+		$fields = ['BreadcrumbFolderUrl' => $url];
 		// The home folder itself has no name of its own to show.
 		if ($folder !== '/') {
 			$fields['BreadcrumbFolderName'] = $parent->getName();
 		}
 
 		return $fields;
-	}
-
-	/**
-	 * The user's browser opens the link, but CheckFileInfo comes from the editor server, which
-	 * may reach Nextcloud by another address (callback_url). The token keeps the address the
-	 * browser opened the editor from, with the web root, as the base for the link.
-	 */
-	private function onBrowserFacingHost(string $serverHost, string $path): string {
-		$webroot = $this->urlGenerator->getWebroot();
-		if ($webroot !== '' && str_starts_with($path, $webroot)) {
-			$path = substr($path, strlen($webroot));
-		}
-		// Whether Nextcloud's links carry /index.php depends on the web server of the request at
-		// hand, and the editor server's may rewrite to the front controller where the browser's
-		// doesn't. A link through /index.php works on both.
-		if (!str_starts_with($path, '/index.php/')) {
-			$path = '/index.php' . $path;
-		}
-		return rtrim($serverHost, '/') . $path;
 	}
 }
