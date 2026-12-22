@@ -94,9 +94,9 @@ final class SaveLockTest extends TestCase {
 		$this->assertSame('editor', SaveLock::shown('editor'));
 	}
 
-	public function testASaveThatOutlastedItsLockIsLogged(): void {
+	public function testASaveWhoseLockEndedFirstIsLogged(): void {
 		$this->locks->method('expire')->willReturn('');
-		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('ended before the save did'));
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('or the file was deleted'));
 
 		$this->saveLock->release(7, 'id');
 	}

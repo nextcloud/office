@@ -49,7 +49,7 @@ final class SaveLock {
 	public function release(int $fileId, string $lockId): void {
 		try {
 			if ($this->locks->expire($fileId, $lockId) !== null) {
-				$this->logger->warning('The lock office held while saving file {fileId} ended before the save did. It lasts {seconds} seconds. Another editor may have locked or saved the file meanwhile.', ['fileId' => $fileId, 'seconds' => self::SECONDS]);
+				$this->logger->warning('The lock office held while saving file {fileId} ended before the save did: the save took longer than {seconds} seconds, or the file was deleted. Another editor may have locked or saved the file meanwhile.', ['fileId' => $fileId, 'seconds' => self::SECONDS]);
 			}
 		} catch (\Throwable $e) {
 			// The document is saved, and the lock runs out by itself.
