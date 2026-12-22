@@ -17,7 +17,6 @@ use OC\Installer;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SwitchCommand;
 use OCA\Office\Service\EditingAvailability;
-use OCA\Office\Service\EditingSwitch;
 use OCP\IAppConfig;
 use OCP\Server;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -34,7 +33,7 @@ class SwitchCommandRaceTest extends IntegrationTestCase {
 		self::disableStandIns();
 		$appConfig = Server::get(IAppConfig::class);
 		$appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
-		$appConfig->deleteKey(Application::APP_ID, EditingSwitch::PENDING);
+		$appConfig->deleteKey(Application::APP_ID, 'switch_pending');
 	}
 
 	public static function tearDownAfterClass(): void {

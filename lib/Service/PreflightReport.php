@@ -21,7 +21,9 @@ final class PreflightReport {
 	/**
 	 * @param list<string> $legacyApps enabled legacy apps, in the order the switch disables them
 	 * @param list<array{app: string, control: string, setting: string}> $blockingControls
-	 * @param bool $switchInProgress a run of the switch was killed part-way and left its record
+	 * @param bool $switchInProgress a run of the switch was killed before it had disabled every app
+	 * @param list<string>|null $locksLeft the apps whose Files locks a run killed after that had
+	 *                                     still to release; null if there was none
 	 * @param array<string, int> $appLocks files each app to disable holds a Files lock on
 	 * @param array<string, int> $openFiles files with an unexpired session in each app that tracks them
 	 */
@@ -31,6 +33,7 @@ final class PreflightReport {
 		public readonly array $legacyApps,
 		public readonly array $blockingControls,
 		public readonly bool $switchInProgress = false,
+		public readonly ?array $locksLeft = null,
 		public readonly array $appLocks = [],
 		public readonly array $openFiles = [],
 	) {
@@ -49,8 +52,8 @@ final class PreflightReport {
 	}
 
 	/**
-	 * The switch was made and finished, and nothing has been enabled since that it would disable.
-	 * After a run killed once every app was disabled, Files locks may be left to release.
+	 * The switch was made, and nothing has been enabled since that it would disable. The run that
+	 * made it may have been killed before it released every Files lock: see $locksLeft.
 	 */
 	public function isSwitched(): bool {
 		return $this->connectionConfigured && $this->activated && $this->legacyApps === [] && !$this->switchInProgress;

@@ -15,6 +15,7 @@ use OCA\Office\Service\EditingSwitch;
 use OCA\Office\Service\LegacyAppNames;
 use OCA\Office\Service\PreflightReport;
 use OCA\Office\Service\SwitchPreflight;
+use OCA\Office\Service\SwitchResult;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -88,7 +89,16 @@ final class SwitchCommand extends Command {
 		$report = $this->preflight->run();
 
 		if ($report->isSwitched()) {
-			$output->writeln('Editing in Nextcloud Office is already on. Nothing changed.');
+			if ($report->locksLeft === null) {
+				$output->writeln('Editing in Nextcloud Office is already on. Nothing changed.');
+				return self::SUCCESS;
+			}
+			$output->writeln('Editing in Nextcloud Office is already on, but the switch was stopped before it finished releasing Files locks.');
+			if (!$input->getOption('confirm')) {
+				$output->writeln('Nothing changed. Run again with --confirm to release them.');
+				return self::SUCCESS;
+			}
+			$this->printLocks($this->switch->releaseLeftLocks(), $output, $errors);
 			return self::SUCCESS;
 		}
 
@@ -100,6 +110,9 @@ final class SwitchCommand extends Command {
 			return self::EXIT_ROLLED_BACK;
 		}
 
+		if ($report->switchInProgress) {
+			$output->writeln('An earlier switch was stopped part-way. --confirm finishes it, and disables every app listed below, also one enabled since.');
+		}
 		$this->printReport($report, $output, $errors);
 
 		if (!$input->getOption('confirm')) {
@@ -118,16 +131,9 @@ final class SwitchCommand extends Command {
 		}
 
 		foreach ($result->disabled as $appId) {
-			$released = $result->released[$appId] ?? 0;
-			$label = $this->names->label($appId);
-			$output->writeln($released === 0 ? "Disabled $label." : "Disabled $label and released its Files locks on $released files.");
+			$output->writeln('Disabled ' . $this->names->label($appId) . '.');
 		}
-		foreach ($result->notReleased as $appId => $fileIds) {
-			$errors->writeln(sprintf(
-				'%s still holds a Files lock on files %s; release each with occ files:lock --unlock <file id>.',
-				$this->names->label($appId), implode(', ', $fileIds),
-			));
-		}
+		$this->printLocks($result, $output, $errors);
 		// Read again: an admin can enable an app while the switch runs.
 		if (!$this->availability->isActive()) {
 			$enabled = $this->availability->enabledLegacyApps();
@@ -140,6 +146,20 @@ final class SwitchCommand extends Command {
 		}
 		$output->writeln('Editing in Nextcloud Office is on.');
 		return self::SUCCESS;
+	}
+
+	private function printLocks(SwitchResult $result, OutputInterface $output, OutputInterface $errors): void {
+		foreach ($result->released as $appId => $count) {
+			if ($count > 0) {
+				$output->writeln('Released the Files locks of ' . $this->names->label($appId) . " on $count files.");
+			}
+		}
+		foreach ($result->notReleased as $appId => $fileIds) {
+			$errors->writeln(sprintf(
+				'%s still holds a Files lock on files %s; release each with occ files:lock --unlock <file id>.',
+				$this->names->label($appId), implode(', ', $fileIds),
+			));
+		}
 	}
 
 	private function printReport(PreflightReport $report, OutputInterface $output, OutputInterface $errors): void {

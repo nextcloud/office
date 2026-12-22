@@ -18,11 +18,11 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SwitchCommand;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
-use OCA\Office\Service\EditingSwitch;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
 use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Tester\CommandTester;
 
 class SwitchCommandTest extends IntegrationTestCase {
@@ -50,7 +50,7 @@ class SwitchCommandTest extends IntegrationTestCase {
 		self::disableStandIns();
 		$appConfig = Server::get(IAppConfig::class);
 		$appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
-		$appConfig->deleteKey(Application::APP_ID, EditingSwitch::PENDING);
+		$appConfig->deleteKey(Application::APP_ID, 'switch_pending');
 		if (self::$watermarkBefore === null) {
 			$appConfig->deleteKey('files', 'watermark_enabled');
 		} else {
@@ -206,47 +206,73 @@ class SwitchCommandTest extends IntegrationTestCase {
 		Server::get(Installer::class)->installApp('richdocuments');
 		$this->enableStandIn('officeonline', 'legacy-apps-failing-disable');
 		$appConfig = Server::get(IAppConfig::class);
-		$appConfig->setValueString(Application::APP_ID, EditingSwitch::PENDING, '{"activated":false,"apps":{"richdocuments":"yes","officeonline":"yes"}}', lazy: true);
+		$appConfig->setValueString(Application::APP_ID, 'switch_pending', '{"activated":false,"apps":{"richdocuments":"yes","officeonline":"yes"}}', lazy: true);
 		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 
 		$this->assertSame(4, $this->occ(['--confirm' => true]));
 		$this->assertStringContainsString('Enabled again: richdocuments, officeonline.', $this->tester->getErrorOutput());
 		$this->assertSame('yes', $appConfig->getValueString('richdocuments', 'enabled'));
 		$this->assertFalse($this->availability()->isActivated(), 'the switch had not been made before run 1');
-		$this->assertSame('', $appConfig->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true));
+		$this->assertSame('', $appConfig->getValueString(Application::APP_ID, 'switch_pending', '', lazy: true));
 	}
 
-	public function testFinishesARunKilledAfterItsLastDisable(): void {
-		$this->leaveARunKilledAfterItsLastDisable();
+	/** @return array<string, array{string}> */
+	public static function recordsOfAMadeSwitch(): array {
+		return [
+			'killed while releasing locks' => ['{"release":["richdocuments"]}'],
+			'killed between the last disable and recording it' => ['{"activated":false,"apps":{"richdocuments":"yes"}}'],
+		];
+	}
 
-		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
-		$this->assertStringContainsString('Disabled Stub richdocuments (richdocuments).', $this->tester->getDisplay());
-		$this->assertSame('', $this->pendingRecord());
-		$this->assertTrue($this->availability()->isActive());
+	#[DataProvider('recordsOfAMadeSwitch')]
+	public function testFinishesAMadeSwitchWithoutTheEditor(string $record): void {
+		$this->leaveARunKilledAfterItsLastDisable($record);
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+
+		$this->assertSame(0, $this->occ([]));
+		$this->assertStringContainsString('stopped before it finished', $this->tester->getDisplay());
+		$this->assertSame($record, $this->pendingRecord(), 'a dry run changes nothing');
 
 		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
 		$this->assertStringContainsString('already on', $this->tester->getDisplay());
+		$this->assertSame('', $this->pendingRecord());
+		$this->assertTrue($this->availability()->isActive());
 	}
 
-	public function testFinishingAKilledRunNeedsTheEditor(): void {
-		$this->leaveARunKilledAfterItsLastDisable();
-		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', self::UNREACHABLE_EDITOR);
+	public function testARollbackAfterARunKilledWhileReleasingIsLeftAlone(): void {
+		$this->leaveARunKilledAfterItsLastDisable('{"release":["richdocuments"]}');
+		Server::get(IAppManager::class)->enableApp('richdocuments');
 
-		$this->assertSame(3, $this->occ(['--confirm' => true]));
-		$this->assertNotSame('', $this->pendingRecord(), 'left for the next run');
+		$this->assertSame(5, $this->occ(['--confirm' => true]), $this->tester->getDisplay());
+		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
 	}
 
-	private function leaveARunKilledAfterItsLastDisable(): void {
+	public function testSaysThatItFinishesASwitchStoppedBeforeItsLastDisable(): void {
+		$this->enableStandIn('richdocuments');
+		$appConfig = Server::get(IAppConfig::class);
+		$appConfig->setValueString(Application::APP_ID, 'switch_pending', '{"activated":false,"apps":{"richdocuments":"yes"}}', lazy: true);
+		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
+
+		$this->assertSame(0, $this->occ([]));
+		$this->assertStringContainsString('stopped part-way', $this->tester->getDisplay());
+		$this->assertSame(['richdocuments'], $this->availability()->enabledLegacyApps());
+
+		$this->assertSame(0, $this->occ(['--confirm' => true]), $this->tester->getErrorOutput());
+		$this->assertStringContainsString('stopped part-way', $this->tester->getDisplay());
+		$this->assertTrue($this->availability()->isActive());
+	}
+
+	private function leaveARunKilledAfterItsLastDisable(string $record): void {
 		$this->placeStandIn('richdocuments');
 		Server::get(Installer::class)->installApp('richdocuments');
 		$appConfig = Server::get(IAppConfig::class);
-		$appConfig->setValueString(Application::APP_ID, EditingSwitch::PENDING, '{"activated":false,"apps":{"richdocuments":"yes"}}', lazy: true);
+		$appConfig->setValueString(Application::APP_ID, 'switch_pending', $record, lazy: true);
 		$appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		$this->assertSame([], $this->availability()->enabledLegacyApps());
 	}
 
 	private function pendingRecord(): string {
-		return Server::get(IAppConfig::class)->getValueString(Application::APP_ID, EditingSwitch::PENDING, '', lazy: true);
+		return Server::get(IAppConfig::class)->getValueString(Application::APP_ID, 'switch_pending', '', lazy: true);
 	}
 
 	/** @param array<string, mixed> $input */

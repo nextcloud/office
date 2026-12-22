@@ -13,6 +13,7 @@ use OCA\Office\Db\LegacyAppHolds;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\PreflightReport;
 use OCA\Office\Service\SwitchPreflight;
+use OCA\Office\Service\SwitchRecord;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
@@ -47,7 +48,7 @@ final class SwitchPreflightTest extends TestCase {
 		$holds = $this->createStub(LegacyAppHolds::class);
 		$holds->method('appLockedFileIds')->willReturnCallback(static fn (string $appId): array => $appLocks[$appId] ?? []);
 		$holds->method('filesOpenInRichdocuments')->willReturn($openInRichdocuments);
-		return (new SwitchPreflight($availability, $appConfig, $systemConfig, $holds))->run();
+		return (new SwitchPreflight($availability, $appConfig, $systemConfig, $holds, new SwitchRecord($appConfig)))->run();
 	}
 
 	public function testNothingToDisableWithoutALegacyApp(): void {
@@ -82,8 +83,7 @@ final class SwitchPreflightTest extends TestCase {
 			'a legacy app enabled again' => [['eurooffice'], ['office' => ['editing_activated' => 'yes']]],
 			'no connection' => [[], ['office' => ['editing_activated' => 'yes', 'wopi_url' => '']]],
 			'never activated' => [[], []],
-			// Killed after its last disable: --confirm has that run to finish.
-			'a killed run left its record' => [[], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}']]],
+			'killed before the flag was written' => [[], ['office' => ['switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}']]],
 		];
 	}
 
@@ -94,6 +94,50 @@ final class SwitchPreflightTest extends TestCase {
 	#[DataProvider('notSwitched')]
 	public function testNotSwitched(array $enabled, array $config): void {
 		$this->assertFalse($this->preflight($enabled, $config)->isSwitched());
+	}
+
+	/** @return array<string, array{string}> */
+	public static function recordsOfAMadeSwitch(): array {
+		return [
+			'killed while releasing' => ['{"release":["richdocuments"]}'],
+			'killed between the last disable and recording it' => ['{"activated":false,"apps":{"richdocuments":"yes"}}'],
+		];
+	}
+
+	#[DataProvider('recordsOfAMadeSwitch')]
+	public function testAMadeSwitchThatWasKilledHasOnlyLocksLeft(string $record): void {
+		$report = $this->preflight([], ['office' => ['editing_activated' => 'yes', 'switch_pending' => $record]]);
+
+		$this->assertTrue($report->isSwitched());
+		$this->assertSame(['richdocuments'], $report->locksLeft);
+		$this->assertFalse($report->switchInProgress);
+	}
+
+	public function testAnAppEnabledAgainWhileLocksWereLeftIsARollback(): void {
+		$report = $this->preflight(['richdocuments'], ['office' => ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}']]);
+
+		$this->assertTrue($report->isRolledBack());
+	}
+
+	/** @return array<string, array{string}> */
+	public static function unreadableRecords(): array {
+		return [
+			'not JSON' => ['{"activated"'],
+			'not an object' => ['"yes"'],
+			'activated missing' => ['{"apps":{"richdocuments":"yes"}}'],
+			'activated not a boolean' => ['{"activated":"no","apps":{"richdocuments":"yes"}}'],
+			'apps not a list' => ['{"activated":false,"apps":"richdocuments"}'],
+			'release not a list' => ['{"release":"richdocuments"}'],
+		];
+	}
+
+	#[DataProvider('unreadableRecords')]
+	public function testARecordThatCanNotBeReadIsNoRecord(string $record): void {
+		$report = $this->preflight(['eurooffice'], ['office' => ['editing_activated' => 'yes', 'switch_pending' => $record]]);
+
+		$this->assertTrue($report->isRolledBack());
+		$this->assertFalse($report->switchInProgress);
+		$this->assertNull($report->locksLeft);
 	}
 
 	public function testRolledBackWhenALegacyAppIsEnabledAgainAfterTheSwitch(): void {

@@ -16,6 +16,7 @@ use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditingSwitch;
 use OCA\Office\Service\LegacyAppLockRelease;
 use OCA\Office\Service\SwitchPreflight;
+use OCA\Office\Service\SwitchRecord;
 use OCP\App\IAppManager;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
@@ -37,6 +38,7 @@ final class EditingSwitchTest extends TestCase {
 	private ?string $failToDisable = null;
 	private bool $failToActivate = false;
 	private bool $failToRecord = false;
+	private bool $failToForget = false;
 	/** @var array<string, string> app config 'enabled' as stored, where it isn't 'yes' or the restriction */
 	private array $storedEnabled = [];
 	/** @var array<string, list<int>> the files each app holds a Files app lock on */
@@ -68,6 +70,9 @@ final class EditingSwitchTest extends TestCase {
 		);
 		$appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
 			$this->calls[] = "delete $app/$key";
+			if ($this->failToForget && $key === 'switch_pending') {
+				throw new \RuntimeException('database gone');
+			}
 			unset($this->config[$app][$key]);
 		});
 		$appConfig->method('getAllValues')->willReturnCallback(fn (string $app): array => $this->config[$app] ?? []);
@@ -107,11 +112,13 @@ final class EditingSwitchTest extends TestCase {
 			$this->calls[] = 'unlock ' . $lock->getOwner() . ' #' . $lock->getNode()->getId();
 		});
 
+		$record = new SwitchRecord($appConfig);
 		$availability = new EditingAvailability($appManager, $appConfig, $this->createStub(IConfig::class));
 		return new EditingSwitch(
-			new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class), $holds),
+			new SwitchPreflight($availability, $appConfig, $this->createStub(IConfig::class), $holds, $record),
 			$discovery, $appManager, $appConfig, $config,
 			new LegacyAppLockRelease($holds, $rootFolder, $lockManager, new NullLogger()),
+			$record,
 			new NullLogger(),
 		);
 	}
@@ -148,6 +155,7 @@ final class EditingSwitchTest extends TestCase {
 			'set office/switch_pending={"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes","officeonline":"yes"}}',
 			'set office/editing_activated=yes',
 			'disable richdocuments', 'disable eurooffice', 'disable officeonline',
+			'set office/switch_pending={"release":["richdocuments","eurooffice","officeonline"]}',
 			'delete office/switch_pending',
 		], $this->calls);
 	}
@@ -158,6 +166,7 @@ final class EditingSwitchTest extends TestCase {
 			'discovery',
 			'set office/switch_pending={"activated":false,"apps":[]}',
 			'set office/editing_activated=yes',
+			'set office/switch_pending={"release":[]}',
 			'delete office/switch_pending',
 		], $this->calls);
 	}
@@ -279,6 +288,7 @@ final class EditingSwitchTest extends TestCase {
 			'set office/switch_pending={"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}',
 			'set office/editing_activated=yes',
 			'disable richdocuments', 'disable eurooffice',
+			'set office/switch_pending={"release":["richdocuments","eurooffice"]}',
 			'delete office/switch_pending',
 		], $this->calls);
 	}
@@ -328,10 +338,12 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertSame(['richdocuments' => 2, 'eurooffice' => 1], $result->released);
 		$this->assertSame([
 			'disable richdocuments', 'disable eurooffice',
+			// The switch is made: from here a rerun has only the locks left.
+			'set office/switch_pending={"release":["richdocuments","eurooffice"]}',
 			'unlock richdocuments #5', 'unlock richdocuments #6', 'unlock eurooffice #7',
 			// Only now: a run killed while releasing leaves the record for the next one.
 			'delete office/switch_pending',
-		], array_slice($this->calls, -6));
+		], array_slice($this->calls, -7));
 	}
 
 	public function testAFailedSwitchReleasesNoLock(): void {
@@ -354,5 +366,61 @@ final class EditingSwitchTest extends TestCase {
 
 		$this->assertSame(['richdocuments' => 1, 'eurooffice' => 0], $result->released);
 		$this->assertContains('unlock richdocuments #5', $this->calls);
+	}
+
+	public function testReleasesOnlyTheLocksAMadeSwitchLeft(): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->appLocks = ['richdocuments' => [5], 'eurooffice' => [7]];
+		$this->editorReachable = false;
+
+		$result = $this->switch()->releaseLeftLocks();
+
+		$this->assertSame([], $result->disabled);
+		$this->assertSame(['richdocuments' => 1], $result->released);
+		$this->assertSame(['unlock richdocuments #5', 'delete office/switch_pending'], $this->calls);
+	}
+
+	public function testReapplyingARollbackReleasesTheLocksTheFirstSwitchLeft(): void {
+		// Killed while releasing both apps' locks, then an admin enabled eurooffice again.
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments","eurooffice"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->appLocks = ['richdocuments' => [5], 'eurooffice' => [7]];
+
+		$result = $this->switch()->activate();
+
+		$this->assertSame(['eurooffice'], $result->disabled);
+		$this->assertEqualsCanonicalizing(['richdocuments' => 1, 'eurooffice' => 1], $result->released);
+		$this->assertArrayNotHasKey('switch_pending', $this->config['office']);
+	}
+
+	public function testAFailedReapplyKeepsAnAppOfTheFirstSwitchDisabled(): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->failToDisable = 'eurooffice';
+
+		$this->assertSame(['eurooffice'], $this->refusal()->details['restored']);
+		$this->assertNotContains('enable richdocuments', $this->calls);
+		$this->assertNotContains('delete office/editing_activated', $this->calls);
+	}
+
+	public function testARecordThatCanNotBeClearedStillSaysTheSwitchIsMade(): void {
+		$this->enabled = ['richdocuments'];
+		$this->failToForget = true;
+
+		$this->assertSame(['richdocuments'], $this->switch()->activate()->disabled);
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+	}
+
+	public function testAFailingRerunPutsBackWhatTheAdminSetSinceTheKilledRun(): void {
+		// The killed run recorded 'yes'; the admin has restricted the app to a group since.
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}'];
+		$this->enabled = ['richdocuments', 'eurooffice'];
+		$this->storedEnabled = ['richdocuments' => '["staff"]'];
+		$this->failToDisable = 'eurooffice';
+
+		$this->refusal();
+
+		$this->assertContains('set untyped richdocuments/enabled=["staff"]', $this->calls);
+		$this->assertNotContains('enable richdocuments', $this->calls);
 	}
 }
