@@ -11,7 +11,6 @@ namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\CurlMultiHandler;
-use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\PromiseInterface;
 use OC\Lock\DBLockingProvider;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -234,29 +233,15 @@ final class RenameFileTest extends ScenarioTestCase {
 	private function renamesWaitingWhile(string $folder, array $renames, \Closure $meanwhile): array {
 		$key = 'office/put-relative/' . $this->userFolder($this->u1)->get('/' . $folder)->getId();
 		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
-		$sending = new CurlMultiHandler();
-		$client = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]);
 
 		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
-			$responses = array_map(static fn (array $rename): PromiseInterface => $rename[0]->through($client)->renameAsync($rename[1]), $renames);
-			for ($until = microtime(true) + 3; microtime(true) < $until;) {
-				$sending->tick();
-			}
-			foreach ($responses as $response) {
-				$this->assertSame('pending', $response->getState(), 'the rename waits');
-			}
+			$responses = $this->sendUntilTheyWait(array_map(static fn (array $rename): \Closure => static fn (Client $client): PromiseInterface => $rename[0]->through($client)->renameAsync($rename[1]), $renames));
 			$meanwhile();
 		} finally {
 			$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		}
 		return array_map(static fn (PromiseInterface $response): ResponseInterface => $response->wait(), $responses);
-	}
-
-	private function signing(CurlMultiHandler $handler): HandlerStack {
-		$stack = HandlerStack::create($handler);
-		$stack->push(static::$editor->signingMiddleware());
-		return $stack;
 	}
 
 	/**

@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\CurlMultiHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\PromiseInterface;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -202,6 +206,34 @@ abstract class ScenarioTestCase extends IntegrationTestCase {
 				default => (string)$actual[$key],
 			}, 'CheckFileInfo ' . $key);
 		}
+	}
+
+	/**
+	 * Requests the server keeps waiting, sent at once and still unanswered.
+	 *
+	 * @param list<\Closure(Client): PromiseInterface> $requests
+	 * @param float $seconds how long they get to reach the wait
+	 * @return list<PromiseInterface>
+	 */
+	protected function sendUntilTheyWait(array $requests, float $seconds = 3): array {
+		$sending = new CurlMultiHandler();
+		$client = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]);
+
+		$responses = array_map(static fn (\Closure $request): PromiseInterface => $request($client), $requests);
+		for ($until = microtime(true) + $seconds; microtime(true) < $until;) {
+			$sending->tick();
+		}
+		foreach ($responses as $response) {
+			$this->assertSame('pending', $response->getState(), 'the request waits');
+		}
+		return $responses;
+	}
+
+	/** For a client of the test's own: requests signed as the editor server signs them. */
+	protected function signing(CurlMultiHandler $handler): HandlerStack {
+		$stack = HandlerStack::create($handler);
+		$stack->push(static::$editor->signingMiddleware());
+		return $stack;
 	}
 
 	protected function assertStatus(int $expected, ?ResponseInterface $response, string $what): void {
