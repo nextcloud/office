@@ -11,9 +11,12 @@ namespace OCA\Office\Tests\Unit\Service;
 
 use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Service\FreeName;
+use OCP\Files\Cache\ICache;
+use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\InvalidPathException;
+use OCP\Files\Storage\IStorage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -55,6 +58,38 @@ final class FreeNameTest extends TestCase {
 		$this->expectException(FreeNameNotAllowedException::class);
 
 		FreeName::in($this->validator('('), $this->folderWith(['Copy.docx']), 'Copy.docx');
+	}
+
+	/** @return array<string, array{string, array<string, int>, bool, bool}> name asked for, file cache, whether the storage has it, whether it is the file itself */
+	public static function namesAskedFor(): array {
+		return [
+			'its own' => ['Report.docx', [], true, true],
+			'free' => ['Other.docx', [], false, false],
+			"another file's" => ['Other.docx', ['files/Other.docx' => 9], true, false],
+			'its own in another Unicode spelling' => ["Re\u{301}port.docx", ["files/Re\u{301}port.docx" => 82], true, true],
+			'its own in another case, on storage that ignores case' => ['REPORT.docx', [], true, true],
+			'its own in another case, on storage that does not' => ['REPORT.docx', [], false, false],
+			'another file that differs in case' => ['REPORT.docx', ['files/REPORT.docx' => 9], true, false],
+			'a file the cache does not know yet' => ['Other.docx', [], true, false],
+		];
+	}
+
+	/** @param array<string, int> $cached */
+	#[DataProvider('namesAskedFor')]
+	public function testKnowsTheFileItselfByItsName(string $name, array $cached, bool $exists, bool $itself): void {
+		$cache = $this->createMock(ICache::class);
+		$cache->method('getId')->willReturnCallback(static fn (string $path): int => $cached[$path] ?? -1);
+		$storage = $this->createMock(IStorage::class);
+		$storage->method('getCache')->willReturn($cache);
+		$storage->method('file_exists')->with('files/' . $name)->willReturn($exists);
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getInternalPath')->willReturn('files');
+		$folder->method('getStorage')->willReturn($storage);
+		$file = $this->createMock(File::class);
+		$file->method('getId')->willReturn(82);
+		$file->method('getName')->willReturn('Report.docx');
+
+		$this->assertSame($itself, FreeName::isTakenBy($file, $folder, $name));
 	}
 
 	/**

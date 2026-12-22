@@ -11,6 +11,7 @@ namespace OCA\Office\Service;
 
 use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Wopi\WopiFileName;
+use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 
@@ -36,6 +37,24 @@ final class FreeName {
 			throw new FreeNameNotAllowedException();
 		}
 		return $free;
+	}
+
+	/**
+	 * Whether $name in the folder leads to $file itself: its own name, the same name in another Unicode
+	 * spelling, or, on storage that ignores case, in another case.
+	 */
+	public static function isTakenBy(File $file, Folder $folder, string $name): bool {
+		if ($name === $file->getName()) {
+			return true;
+		}
+		$path = ltrim($folder->getInternalPath() . '/' . $name, '/');
+		$storage = $folder->getStorage();
+		// Asked of the file cache and the storage: getting the node would add a second entry for the file.
+		$known = $storage->getCache()->getId($path);
+		if ($known !== -1) {
+			return $known === $file->getId();
+		}
+		return mb_strtolower($name) === mb_strtolower($file->getName()) && $storage->file_exists($path);
 	}
 
 	/** Core counts up the last number in brackets, and one too long for an integer never gets anywhere. */

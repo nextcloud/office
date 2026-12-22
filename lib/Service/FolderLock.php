@@ -20,13 +20,7 @@ use OCP\Lock\LockedException;
  * each other; other apps and sync clients don't take this lock.
  */
 final class FolderLock {
-	/**
-	 * Requests into one folder queue behind each other: 30 s (120 tries, 250 ms apart) is a
-	 * request's whole wait, not a wait per holder. Then 503, which Euro-Office reports as a failed
-	 * save without retrying.
-	 */
-	private const int ATTEMPTS = 120;
-	private const int RETRY_MICROSECONDS = 250_000;
+	private const int TRIES_PER_SECOND = 4;
 
 	public function __construct(
 		private ILockingProvider $lockingProvider,
@@ -37,12 +31,14 @@ final class FolderLock {
 	/**
 	 * @template T
 	 * @param \Closure(): T $work short: other requests wait for it
+	 * @param int $seconds the request's whole wait, not a wait per request before it. Then 503, which
+	 *                     Euro-Office reports as a failed save without retrying.
 	 * @return T
 	 * @throws WopiRequestRefused if another request holds the folder for too long
 	 */
-	public function whileHeld(Folder $folder, \Closure $work): mixed {
+	public function whileHeld(Folder $folder, \Closure $work, int $seconds = 30): mixed {
 		$key = 'office/put-relative/' . $folder->getId();
-		$this->acquire($key);
+		$this->acquire($key, $seconds * self::TRIES_PER_SECOND);
 		try {
 			return $work();
 		} finally {
@@ -51,16 +47,16 @@ final class FolderLock {
 	}
 
 	/** @throws WopiRequestRefused */
-	private function acquire(string $key): void {
+	private function acquire(string $key, int $attempts): void {
 		for ($attempt = 1; ; $attempt++) {
 			try {
 				$this->lockingProvider->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 				return;
 			} catch (LockedException $e) {
-				if ($attempt >= self::ATTEMPTS) {
+				if ($attempt >= $attempts) {
 					throw WopiRequestRefused::unavailable('The folder for the file is busy', $e);
 				}
-				$this->sleeper->sleep(self::RETRY_MICROSECONDS);
+				$this->sleeper->sleep(intdiv(1_000_000, self::TRIES_PER_SECOND));
 			}
 		}
 	}

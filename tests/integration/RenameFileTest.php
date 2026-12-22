@@ -12,12 +12,14 @@ namespace OCA\Office\Tests\Integration;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\CurlMultiHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\PromiseInterface;
 use OC\Lock\DBLockingProvider;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Lock\ILockingProvider;
 use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 
 /**
@@ -89,6 +91,85 @@ final class RenameFileTest extends ScenarioTestCase {
 		$this->assertSame('the other file', $this->davContent($this->u1, '/rename-shared/Taken.odt'));
 	}
 
+	/**
+	 * Moving a file writes over one that has the name. So a rename waits while another office request
+	 * puts a file into the folder, and picks its name after that.
+	 */
+	public function testARenameWaitsForAFileBeingPutThereAndLeavesItAlone(): void {
+		$file = $this->documents('rename-race');
+
+		[$renamed] = $this->renamesWaitingWhile('rename-race', [[$this->editing($this->u1, $file), 'Arriving']], function (): void {
+			$this->userFolder($this->u1)->newFile('/rename-race/Arriving.odt', 'put there meanwhile');
+		});
+
+		$this->assertStatus(200, $renamed, 'RENAME_FILE');
+		$this->assertSame('Arriving (2).odt', json_decode((string)$renamed->getBody(), true)['Name']);
+		$this->assertSame('put there meanwhile', $this->davContent($this->u1, '/rename-race/Arriving.odt'));
+	}
+
+	public function testAFileThatTookTheDocumentsPlaceDuringTheWaitIsLeftAlone(): void {
+		$file = $this->documents('rename-replaced');
+		$this->newFolder($this->u1, '/rename-elsewhere');
+
+		[$renamed] = $this->renamesWaitingWhile('rename-replaced', [[$this->editing($this->u1, $file), 'Wanted']], function (): void {
+			$this->dav('MOVE', '/rename-replaced/doc.odt', ['headers' => ['Destination' => self::baseUrl() . '/remote.php/dav/files/' . $this->u1 . '/rename-elsewhere/doc.odt']]);
+			$this->dav('PUT', '/rename-replaced/doc.odt', ['body' => 'another document']);
+		});
+
+		$this->assertStatus(409, $renamed, 'RENAME_FILE');
+		$this->assertSame($file, $this->davFileId($this->u1, '/rename-elsewhere/doc.odt'), 'the document stays where it was put');
+		$this->assertSame('another document', $this->davContent($this->u1, '/rename-replaced/doc.odt'));
+		$this->assertNull($this->davFileId($this->u1, '/rename-replaced/Wanted.odt'));
+	}
+
+	/** @return array<string, array{array<string, int>, int}> */
+	public static function lostRights(): array {
+		return ['share removed' => [[], 404], 'share made read-only' => [['permissions' => 1], 403]];
+	}
+
+	/** @param array<string, int> $update what the share becomes; removed when empty */
+	#[DataProvider('lostRights')]
+	public function testARightLostDuringTheWaitRefusesTheRename(array $update, int $status): void {
+		$file = $this->documents('rename-revoked');
+		$share = $this->share($this->u1, ['path' => '/rename-revoked', 'shareType' => self::USER, 'shareWith' => $this->u2, 'permissions' => self::ALL]);
+
+		[$renamed] = $this->renamesWaitingWhile('rename-revoked', [[$this->editing($this->u2, $file), 'Wanted']], function () use ($share, $update): void {
+			$update === [] ? $this->unshare($this->u1, $share['id']) : $this->updateShare($this->u1, $share['id'], $update);
+		});
+
+		$this->assertStatus($status, $renamed, 'RENAME_FILE');
+		$this->assertSame($file, $this->davFileId($this->u1, '/rename-revoked/doc.odt'));
+	}
+
+	public function testALockTakenOverDuringTheWaitRefusesTheRename(): void {
+		$file = $this->documents('rename-relocked');
+		$editor = $this->editing($this->u1, $file);
+		$before = (string)$editor->lockId();
+
+		[$renamed] = $this->renamesWaitingWhile('rename-relocked', [[$editor, 'Wanted']], function () use ($editor, $before): void {
+			$this->assertStatus(200, $editor->relock('another-lock', $before), 'UnlockAndRelock');
+		});
+
+		$this->assertStatus(409, $renamed, 'RENAME_FILE');
+		$this->assertSame('another-lock', $renamed->getHeaderLine('X-WOPI-Lock'));
+		$this->assertSame($file, $this->davFileId($this->u1, '/rename-relocked/doc.odt'));
+	}
+
+	public function testTwoRenamesOfOneFileAtOnceBothSucceed(): void {
+		$file = $this->documents('rename-twice');
+		$editor = $this->editing($this->u1, $file);
+
+		$renamed = $this->renamesWaitingWhile('rename-twice', [[$editor, 'One'], [$editor, 'Two']], static fn () => null);
+
+		$names = [];
+		foreach ($renamed as $response) {
+			$this->assertStatus(200, $response, 'RENAME_FILE');
+			$names[] = json_decode((string)$response->getBody(), true)['Name'];
+		}
+		$this->assertSame(['One.odt', 'Two.odt'], $names);
+		$this->assertContains($file, [$this->davFileId($this->u1, '/rename-twice/One.odt'), $this->davFileId($this->u1, '/rename-twice/Two.odt')]);
+	}
+
 	public function testTheNextFreeNameFollowsTheAdminsRulesToo(): void {
 		$file = $this->documents('rename-brackets');
 		$editor = $this->editing($this->u1, $file);
@@ -114,33 +195,43 @@ final class RenameFileTest extends ScenarioTestCase {
 		$this->assertSame('x (99999999999999999999) (2).odt', json_decode((string)$response->getBody(), true)['Name']);
 	}
 
+	/** Nextcloud stores a name in one Unicode spelling, so the other one leads to the same file. */
+	public function testItsOwnNameInTheOtherUnicodeSpellingMovesNothing(): void {
+		$this->newFolder($this->u1, '/rename-unicode');
+		$file = $this->userFolder($this->u1)->newFile("/rename-unicode/Caf\u{e9}.odt", 'the document')->getId();
+
+		$response = $this->editing($this->u1, $file)->rename((string)mb_convert_encoding("Cafe\u{301}", 'UTF-7', 'UTF-8'));
+
+		$this->assertStatus(200, $response, 'RENAME_FILE');
+		$this->assertSame("Caf\u{e9}.odt", json_decode((string)$response->getBody(), true)['Name']);
+	}
+
 	/**
-	 * Moving a file writes over one that has the name. So a rename waits while another office request
-	 * puts a file into the folder, and picks its name after that.
+	 * The answers to renames sent while another office request holds the folder, which lets go after $meanwhile.
+	 *
+	 * @param list<array{WopiSession, string}> $renames sessions and the names they ask for
+	 * @return list<ResponseInterface>
 	 */
-	public function testARenameWaitsForAFileBeingPutThereAndLeavesItAlone(): void {
-		$file = $this->documents('rename-race');
-		$editor = $this->editing($this->u1, $file);
-		$key = 'office/put-relative/' . $this->userFolder($this->u1)->get('/rename-race')->getId();
+	private function renamesWaitingWhile(string $folder, array $renames, \Closure $meanwhile): array {
+		$key = 'office/put-relative/' . $this->userFolder($this->u1)->get('/' . $folder)->getId();
 		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
 		$sending = new CurlMultiHandler();
+		$client = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]);
 
 		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
-			$response = $editor->through(new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]))->renameAsync('Arriving');
+			$responses = array_map(static fn (array $rename): PromiseInterface => $rename[0]->through($client)->renameAsync($rename[1]), $renames);
 			for ($until = microtime(true) + 3; microtime(true) < $until;) {
 				$sending->tick();
 			}
-			$this->assertSame('pending', $response->getState(), 'the rename waits');
-			$this->userFolder($this->u1)->newFile('/rename-race/Arriving.odt', 'put there meanwhile');
+			foreach ($responses as $response) {
+				$this->assertSame('pending', $response->getState(), 'the rename waits');
+			}
+			$meanwhile();
 		} finally {
 			$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		}
-		$renamed = $response->wait();
-
-		$this->assertStatus(200, $renamed, 'RENAME_FILE');
-		$this->assertSame('Arriving (2).odt', json_decode((string)$renamed->getBody(), true)['Name']);
-		$this->assertSame('put there meanwhile', $this->davContent($this->u1, '/rename-race/Arriving.odt'));
+		return array_map(static fn (PromiseInterface $response): ResponseInterface => $response->wait(), $responses);
 	}
 
 	private function signing(CurlMultiHandler $handler): HandlerStack {
@@ -164,5 +255,11 @@ final class RenameFileTest extends ScenarioTestCase {
 			$before === null ? $config->deleteSystemValue('forbidden_filename_characters') : $config->setSystemValue('forbidden_filename_characters', $before);
 			self::waitForWebServerConfig();
 		}
+	}
+
+	/** @param array<string, mixed> $options */
+	private function dav(string $method, string $path, array $options): void {
+		$response = static::$http->request($method, '/remote.php/dav/files/' . $this->u1 . $path, ['auth' => [$this->u1, self::PASSWORD], ...$options]);
+		$this->assertStatus(201, $response, $method . ' ' . $path);
 	}
 }

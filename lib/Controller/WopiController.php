@@ -39,12 +39,12 @@ use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\Files\File;
+use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
-use OCP\Files\Node;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
@@ -57,6 +57,8 @@ class WopiController extends Controller {
 	private const int COOL_STATUS_DOC_CHANGED = 1010;
 	// PostMessageOrigin for a session without an origin: a URL, so an editor's postMessage to it doesn't throw, whose origin is opaque and matches no page.
 	private const string NO_ORIGIN = 'about:invalid';
+	/** Both editors give up on a rename after 30 s: refuse well before that, or it happens after they said it failed. */
+	private const int RENAME_WAIT_SECONDS = 10;
 
 	private ?WopiRequestContext $context = null;
 
@@ -620,8 +622,35 @@ class WopiController extends Controller {
 			return new JSONResponse(['error' => 'X-WOPI-RequestedName is required'], Http::STATUS_BAD_REQUEST);
 		}
 
-		$newBaseName = (string)WopiFileName::decode($requestedName);
+		try {
+			$folder = $file->getParent();
+			// move() writes over a file that has the name, so picking a free one and moving hold the folder.
+			return $this->folderLock->whileHeld($folder, fn (): Http\Response => $this->renameIn($folder, $fileId, $requestedName), self::RENAME_WAIT_SECONDS);
+		} catch (OwnerLockedException) {
+			return $this->lockConflict('', 'File is locked by another user');
+		} catch (WopiRequestRefused $e) {
+			// The gate answers it, from its status table.
+			throw $e;
+		} catch (\Throwable $e) {
+			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
 
+	/**
+	 * The rename itself, in a folder that may have been waited for: the file, the rights to it, its
+	 * lock and its name are looked up here and not before.
+	 *
+	 * @throws WopiRequestRefused
+	 */
+	private function renameIn(Folder $folder, int $fileId, string $requestedName): Http\Response {
+		$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Rename));
+		if (!$access->rights->has(WopiRight::Rename)) {
+			throw WopiRequestRefused::forbidden('The session lost the right to rename while it waited for the folder');
+		}
+		$file = $access->file;
+
+		$newBaseName = (string)WopiFileName::decode($requestedName);
 		// Euro-Office cuts a name to FileNameMaxLength in UTF-16 code units, which in UTF-8 can be
 		// up to three times as many bytes. Keep the longest start that fits, on a character
 		// boundary, and answer with the name that was kept.
@@ -642,42 +671,30 @@ class WopiController extends Controller {
 			}
 		}
 
-		// The file itself has this name: nothing to do, and the name isn't taken by another.
-		if ($newName === $file->getName()) {
-			return new JSONResponse(['Name' => $newName]);
+		// The folder that is held is the one the file was in when the request came.
+		$parent = $file->getParent();
+		if ($parent->getId() !== $folder->getId()) {
+			return $this->lockConflict($this->currentLockId($fileId), 'The file was moved to another folder');
 		}
-
-		$folder = $file->getParent();
+		if (FreeName::isTakenBy($file, $parent, $newName)) {
+			return new JSONResponse(['Name' => $file->getName()]);
+		}
 		try {
-			// move() writes over a file that has the name, so picking a free one and moving hold the folder.
-			$file = $this->folderLock->whileHeld($folder, function () use ($file, $folder, $newName): Node {
-				$newPath = $folder->getPath() . '/' . FreeName::in($this->filenameValidator, $folder, $newName);
-				try {
-					$this->lockManager->runInScope(
-						new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
-						static function () use (&$file, $newPath): void {
-							$file = $file->move($newPath);
-						},
-					);
-				} catch (NoLockProviderException|PreConditionNotMetException) {
-					$file = $file->move($newPath);
-				}
-				return $file;
-			});
+			$newPath = $parent->getPath() . '/' . FreeName::in($this->filenameValidator, $parent, $newName);
 		} catch (FreeNameNotAllowedException) {
 			return $this->nameRefused();
-		} catch (OwnerLockedException) {
-			return $this->lockConflict('', 'File is locked by another user');
-		} catch (WopiRequestRefused $e) {
-			// The gate answers it, from its status table.
-			throw $e;
-		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
+
+		$this->lockManager->runInScope(
+			new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
+			static function () use (&$file, $newPath): void {
+				$file = $file->move($newPath);
+			},
+		);
 
 		return new JSONResponse(['Name' => $file->getName()]);
 	}
+
 	private function nameRefused(): JSONResponse {
 		$response = new JSONResponse([], Http::STATUS_BAD_REQUEST);
 		$response->addHeader('X-WOPI-InvalidFileNameError', 'File name is not allowed');

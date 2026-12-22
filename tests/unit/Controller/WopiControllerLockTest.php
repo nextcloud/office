@@ -41,6 +41,7 @@ use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
+use OCP\Files\Cache\ICache;
 use OCP\Files\File;
 use OCP\Files\FileNameTooLongException;
 use OCP\Files\Folder;
@@ -48,6 +49,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\InvalidCharacterInPathException;
 use OCP\Files\InvalidPathException;
 use OCP\Files\IRootFolder;
+use OCP\Files\ISetupManager;
 use OCP\Files\Lock\ILockManager;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
@@ -258,7 +260,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	private function sessionAccess(): WopiSessionAccess {
-		return new WopiSessionAccess(EditingState::on()->availability(), $this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
+		return new WopiSessionAccess(EditingState::on()->availability(), $this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts), $this->createMock(ISetupManager::class));
 	}
 
 	/** Hands out real temporary files, and removes any PutFile leaves behind. */
@@ -276,6 +278,31 @@ final class WopiControllerLockTest extends TestCase {
 		foreach ($this->tempFiles as $path) {
 			$this->assertFileDoesNotExist($path, 'PutFile left its spooled body behind');
 		}
+	}
+
+	/** A folder where every name is free. */
+	private function emptyFolder(): Folder&MockObject {
+		$folder = $this->folderIn($this->createMock(IStorage::class));
+		$folder->method('getNonExistingName')->willReturnArgument(0);
+		return $folder;
+	}
+
+	private function folderIn(IStorage&MockObject $storage): Folder&MockObject {
+		$storage->method('getCache')->willReturn($this->fileCacheOf([]));
+		$folder = $this->createMock(Folder::class);
+		$folder->method('getId')->willReturn(7);
+		$folder->method('isCreatable')->willReturn(true);
+		$folder->method('getPath')->willReturn('/admin/files');
+		$folder->method('getInternalPath')->willReturn('files');
+		$folder->method('getStorage')->willReturn($storage);
+		return $folder;
+	}
+
+	/** @param array<string, int> $ids file IDs by path */
+	private function fileCacheOf(array $ids): ICache {
+		$cache = $this->createMock(ICache::class);
+		$cache->method('getId')->willReturnCallback(static fn (string $path): int => $ids[$path] ?? -1);
+		return $cache;
 	}
 
 	private function creatableFolder(): Folder&MockObject {
@@ -979,17 +1006,15 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
 		$file = $this->fileForRename('Original.docx');
 		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
-		$parent = $this->createMock(Folder::class);
-		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('getNonExistingName')->willReturnArgument(0);
-		$parent->method('getPath')->willReturn('/admin/files');
+		$parent = $this->emptyFolder();
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
 
 		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
-		$this->assertSame(['actAs:admin', 'folder:admin'], $this->scopeEvents);
+		// Twice: again once it holds the folder.
+		$this->assertSame(['actAs:admin', 'folder:admin', 'actAs:admin', 'folder:admin'], $this->scopeEvents);
 	}
 
 	public function testLinkSessionWriteRunsWithoutActingUser(): void {
@@ -1431,10 +1456,7 @@ final class WopiControllerLockTest extends TestCase {
 		$renamedFile = $this->fileForRename('Renamed.docx');
 		$originalFile->method('move')->willReturn($renamedFile);
 
-		$parent = $this->createMock(Folder::class);
-		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('getNonExistingName')->willReturnArgument(0);
-		$parent->method('getPath')->willReturn('/admin/files');
+		$parent = $this->emptyFolder();
 		$originalFile->method('getParent')->willReturn($parent);
 
 		$this->mockFileLookup($originalFile);
@@ -1536,10 +1558,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
 		$file = $this->fileForRename('Original.docx');
 		$file->method('move')->willReturn($this->fileForRename('Renamed.docx'));
-		$parent = $this->createMock(Folder::class);
-		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('getNonExistingName')->willReturnArgument(0);
-		$parent->method('getPath')->willReturn('/admin/files');
+		$parent = $this->emptyFolder();
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
 
@@ -1571,10 +1590,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);
 		$file = $this->fileForRename('Original.docx');
 		$file->expects($this->once())->method('move')->with('/admin/files/' . $kept . '.docx')->willReturn($this->fileForRename($kept . '.docx'));
-		$parent = $this->createMock(Folder::class);
-		$parent->method('isCreatable')->willReturn(true);
-		$parent->method('getNonExistingName')->willReturnArgument(0);
-		$parent->method('getPath')->willReturn('/admin/files');
+		$parent = $this->emptyFolder();
 		$file->method('getParent')->willReturn($parent);
 		$this->mockFileLookup($file);
 
@@ -1618,6 +1634,18 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('Renamed (2).docx', $response->getData()['Name']);
 	}
 
+	/** Another session's lock comes before the answer that there is nothing to do. */
+	public function testItsOwnNameUnderAnotherSessionsLockIsStillAConflict(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$this->wopiLockMapper->method('findByFileId')->willReturn($this->lock('lock-1'));
+		$this->mockFileLookup($this->fileForRename('Original.docx', $this->emptyFolder()));
+
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Original', 'X-WOPI-Lock' => 'lock-2'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
+	}
+
 	public function testRenamingToTheNameItHasMovesNothing(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$file = $this->fileForRename('Original.docx', $this->folderTakingNewFiles(7, ['Original.docx']));
@@ -1639,10 +1667,7 @@ final class WopiControllerLockTest extends TestCase {
 		};
 		$this->lockingProvider->method('acquireLock')->willReturnCallback(static fn (string $key) => $log('held ' . $key));
 		$this->lockingProvider->method('releaseLock')->willReturnCallback(static fn (string $key) => $log('released ' . $key));
-		$folder = $this->createMock(Folder::class);
-		$folder->method('getId')->willReturn(7);
-		$folder->method('isCreatable')->willReturn(true);
-		$folder->method('getPath')->willReturn('/admin/files');
+		$folder = $this->folderIn($this->createMock(IStorage::class));
 		$folder->method('getNonExistingName')->willReturnCallback(static function (string $name) use ($log): string {
 			$log('picked');
 			return $name;
@@ -1666,6 +1691,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->mockFileLookup($file);
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82)->getStatus());
+		$this->assertSame(9_750_000, array_sum($this->sleeps), 'well before the editor gives up at 30 s');
 	}
 
 	public function testRenameFileLockMismatchReturns409(): void {
@@ -1720,10 +1746,11 @@ final class WopiControllerLockTest extends TestCase {
 		$folder->method('getInternalPath')->willReturn('');
 		$storage = $this->createMock(IStorage::class);
 		$storage->method('free_space')->willReturn($freeSpace);
+		// A name that is taken is a file of its own: 900, 901, … in the order of $existing.
+		$storage->method('getCache')->willReturn($this->fileCacheOf(array_combine($existing, array_map(static fn (int $n): int => 900 + $n, array_keys($existing)))));
 		$folder->method('getStorage')->willReturn($storage);
 		$taken = fn (string $name): bool => in_array($name, $existing, true) || array_key_exists($name, $this->created);
 		$folder->method('nodeExists')->willReturnCallback(fn (string $name): bool => $taken($name) || in_array($name, $this->vanishing, true));
-		// A name that is taken is a file of its own: 900, 901, … in the order of $existing.
 		$folder->method('get')->willReturnCallback(function (string $name) use ($existing): File {
 			$index = array_search($name, $existing, true);
 			if ($index === false) {

@@ -16,6 +16,7 @@ use OCP\AppFramework\Http;
 use OCP\Files\Folder;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -70,15 +71,22 @@ final class FolderLockTest extends TestCase {
 		}
 	}
 
-	public function testGivesUpAfterThirtySecondsWithoutDoingTheWork(): void {
+	/** @return array<string, array{list<int>, int}> the seconds given, if any, and the waits between the tries */
+	public static function waits(): array {
+		return ['30 s unless told otherwise' => [[], 119], '10 s' => [[10], 39]];
+	}
+
+	/** @param list<int> $seconds */
+	#[DataProvider('waits')]
+	public function testGivesUpAfterItsTimeWithoutDoingTheWork(array $seconds, int $waits): void {
 		$this->refusals = PHP_INT_MAX;
 
 		try {
-			$this->folderLock->whileHeld($this->folder, $this->work(...));
+			$this->folderLock->whileHeld($this->folder, $this->work(...), ...$seconds);
 			$this->fail('a folder held too long refuses the request');
 		} catch (WopiRequestRefused $e) {
 			$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $e->status);
 		}
-		$this->assertSame(array_fill(0, 119, 'slept 250000'), $this->events, 'nothing held, nothing released');
+		$this->assertSame(array_fill(0, $waits, 'slept 250000'), $this->events, 'nothing held, nothing released');
 	}
 }
