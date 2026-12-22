@@ -13,6 +13,8 @@ use OCA\Office\Db\WopiLock;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\SaveLock;
+use OCA\Office\Service\Sleeper;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
@@ -249,6 +251,20 @@ final class FilesLockMirrorTest extends TestCase {
 		$this->recordUnlocks();
 
 		$this->assertTrue($this->mirror()->hold($this->file(10)));
+		$this->assertSame([10], $this->unlocked);
+	}
+
+	public function testTheLockOfASaveDoesNotTakeTheFilesLockBack(): void {
+		$noLocks = $this->createMock(WopiLockMapper::class);
+		$noLocks->method('lock')->willReturn(null);
+		$save = new WopiLock();
+		$save->setLockId((string)(new SaveLock($noLocks, $this->createMock(Sleeper::class), $this->logger))->take(10));
+		$save->setExpiry(time() + 60);
+		$this->locks->method('findByFileId')->willReturn($save);
+		$this->recordUnlocks();
+		$this->lockManager->expects($this->never())->method('lock');
+
+		$this->assertTrue($this->mirror()->release(10));
 		$this->assertSame([10], $this->unlocked);
 	}
 

@@ -57,12 +57,12 @@ class WopiLockMapper extends QBMapper {
 	 * LOCK: take the file's lock for $lockId, or extend it when $lockId already holds it.
 	 * An expired lock counts as none.
 	 */
-	public function lock(int $fileId, string $lockId): ?string {
+	public function lock(int $fileId, string $lockId, int $seconds = self::LOCK_TTL): ?string {
 		$now = $this->timeFactory->getTime();
 		$qb = $this->db->getQueryBuilder();
 		$qb->update('office_wopi_locks')
 			->set('lock_id', $qb->createNamedParameter($lockId))
-			->set('expiry', $qb->createNamedParameter($now + self::LOCK_TTL, IQueryBuilder::PARAM_INT))
+			->set('expiry', $qb->createNamedParameter($now + $seconds, IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('fileid', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->orX(
 				$qb->expr()->eq('lock_id', $qb->createNamedParameter($lockId)),
@@ -83,7 +83,7 @@ class WopiLockMapper extends QBMapper {
 		$lock = new WopiLock();
 		$lock->setFileid($fileId);
 		$lock->setLockId($lockId);
-		$lock->setExpiry($now + self::LOCK_TTL);
+		$lock->setExpiry($now + $seconds);
 		try {
 			$this->insert($lock);
 			return null;

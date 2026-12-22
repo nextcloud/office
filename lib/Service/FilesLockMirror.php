@@ -193,9 +193,10 @@ final class FilesLockMirror {
 		}
 	}
 
+	/** Whether an editing session holds the file. The lock office takes for a save isn't one, and is never held in Files. */
 	private function hasLiveLock(int $fileId): bool {
 		$lock = $this->locks->findByFileId($fileId);
-		return $lock !== null && !$lock->isExpired();
+		return $lock !== null && !$lock->isExpired() && !SaveLock::isOffices($lock->getLockId());
 	}
 
 	/**
@@ -229,8 +230,7 @@ final class FilesLockMirror {
 			if (!$this->unlockAll($file)) {
 				return false;
 			}
-			$lock = $keepForLiveLock ? $this->locks->findByFileId($fileId) : null;
-			if ($lock !== null && !$lock->isExpired()) {
+			if ($keepForLiveLock && $this->hasLiveLock($fileId)) {
 				$this->hold($file);
 			}
 			return true;

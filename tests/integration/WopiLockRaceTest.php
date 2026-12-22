@@ -15,11 +15,14 @@ use OCA\Office\Db\WopiMapper;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\ExpiredLocks;
 use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
+use OCA\Office\Service\SaveLock;
+use OCA\Office\Service\Sleeper;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
@@ -32,6 +35,7 @@ use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
 use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\IRequest;
 use OCP\ITempManager;
@@ -126,8 +130,222 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->assertSame(0, $this->officeLocksInFiles($fileId), 'nor in Files');
 	}
 
-	private function newFile(): int {
-		$fileId = $this->createTestFile('lock-race-' . bin2hex(random_bytes(4)) . '.odt')->getId();
+	/** @return array<string, array{int, bool}> after how many of the save's queries on the lock table the other request runs, and whether that one wins */
+	public static function moments(): array {
+		return [
+			'after the first check' => [1, true],
+			'when no lock was found to take over' => [2, true],
+			'just before the save locks the file' => [3, true],
+			'once the save has locked it' => [4, false],
+		];
+	}
+
+	/** An empty file may be saved without a lock: whoever gets a lock at that moment keeps the content they locked. */
+	#[DataProvider('moments')]
+	public function testAnUnlockedSaveNeverWritesUnderALockTakenMeanwhile(int $afterQueries, bool $lockWins): void {
+		$fileId = $this->newFile('');
+		$contentWhenLocked = null;
+
+		[$save, $lock] = $this->interleave(
+			$fileId,
+			['X-WOPI-Override' => 'PUT', 'Content-Length' => '5'],
+			['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'],
+			$afterQueries,
+			function () use (&$contentWhenLocked, $fileId): void {
+				$contentWhenLocked = $this->contentOf($fileId);
+			},
+		);
+
+		if ($lockWins) {
+			$this->assertSame(Http::STATUS_OK, $lock->getStatus());
+			$this->assertSame($contentWhenLocked, $this->contentOf($fileId), 'nothing is written under the lock');
+			$this->assertSame(Http::STATUS_CONFLICT, $save->getStatus());
+			$this->assertSame('lock-b', $this->lockOfRecord($fileId));
+		} else {
+			$this->assertSame([Http::STATUS_CONFLICT, Http::STATUS_OK], [$lock->getStatus(), $save->getStatus()]);
+			$this->assertSame('', $lock->getHeaders()['X-WOPI-Lock'] ?? null, "office's own lock is nobody's to use");
+			$this->assertSame('saved', $this->contentOf($fileId));
+			$this->assertFalse($this->isLocked($fileId), 'the save let go');
+		}
+	}
+
+	/** The second one finds a document that isn't empty any more. */
+	#[DataProvider('moments')]
+	public function testOfTwoUnlockedSavesAtOnceOneIsWritten(int $afterQueries, bool $secondWins): void {
+		$fileId = $this->newFile('');
+		$headers = ['X-WOPI-Override' => 'PUT', 'Content-Length' => '5'];
+
+		[$first, $second] = $this->interleave($fileId, $headers, $headers, $afterQueries);
+
+		$this->assertSame($secondWins ? Http::STATUS_CONFLICT : Http::STATUS_OK, $first->getStatus());
+		$this->assertSame($secondWins ? Http::STATUS_OK : Http::STATUS_CONFLICT, $second->getStatus());
+		$this->assertFalse($this->isLocked($fileId));
+	}
+
+	/** Its first query is the lock check, its second takes the lock: what it knows of the file has to be newer than that. */
+	public function testASaveSeesWhatWasWrittenJustBeforeItTookTheFile(): void {
+		$fileId = $this->newFile('');
+		$headers = ['X-WOPI-Override' => 'PUT', 'Content-Length' => '5'];
+		$earlier = null;
+		$connection = $this->appConnectionWith([], before: [2 => function () use (&$earlier, $fileId, $headers): void {
+			$earlier = $this->send($this->newConnection(), $fileId, $this->tokenFor($fileId), $headers);
+		}]);
+
+		$save = $this->send($connection, $fileId, $this->tokenFor($fileId), $headers);
+
+		$this->assertSame(Http::STATUS_OK, $earlier?->getStatus());
+		$this->assertSame(Http::STATUS_CONFLICT, $save->getStatus(), 'the file is no longer empty');
+	}
+
+	/** An editor refused the lock would open the document read-only. */
+	public function testALockWaitsForASaveToFinish(): void {
+		$fileId = $this->newFile('');
+		$saves = $this->saveLock();
+		$own = $saves->take($fileId);
+		$this->assertNotNull($own);
+		$this->assertLessThanOrEqual(time() + 60, Server::get(WopiLockMapper::class)->findByFileId($fileId)?->getExpiry(), 'gone within a minute if PHP dies during the save');
+		$sleeper = $this->createMock(Sleeper::class);
+		$sleeper->expects($this->once())->method('sleep')->willReturnCallback(static fn () => $saves->release($fileId, $own));
+
+		$lock = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'], $sleeper);
+
+		$this->assertSame(Http::STATUS_OK, $lock->getStatus());
+		$this->assertSame('lock-b', $this->lockOfRecord($fileId));
+	}
+
+	/** @return array<string, array{int}> after how many of the LOCK's queries the save ends */
+	public static function momentsInALock(): array {
+		return [
+			'after the LOCK\'s first try to take it' => [3],
+			'after its second try' => [5],
+		];
+	}
+
+	/** Nobody holds the file then, so a refusal would be for nothing. */
+	#[DataProvider('momentsInALock')]
+	public function testALockIsGrantedWhenASaveEndsInTheMiddleOfIt(int $afterQueries): void {
+		$fileId = $this->newFile('');
+		$saves = $this->saveLock();
+		$own = (string)$saves->take($fileId);
+		$connection = $this->appConnectionWith([$afterQueries => static fn () => $saves->release($fileId, $own)]);
+
+		$lock = $this->send($connection, $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b']);
+
+		$this->assertSame(Http::STATUS_OK, $lock->getStatus());
+		$this->assertSame('lock-b', $this->lockOfRecord($fileId));
+	}
+
+	/** @return array<string, array{int}> after how many of the LOCK's queries the save runs */
+	public static function momentsForAWholeSave(): array {
+		return [
+			'after the LOCK\'s try to take it' => [3],
+			'once the LOCK has found no lock' => [4],
+		];
+	}
+
+	#[DataProvider('momentsForAWholeSave')]
+	public function testALockIsGrantedWhenAWholeSaveRunsInTheMiddleOfIt(int $afterQueries): void {
+		$fileId = $this->newFile('');
+
+		[$lock, $save] = $this->interleave(
+			$fileId,
+			['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-b'],
+			['X-WOPI-Override' => 'PUT', 'Content-Length' => '5'],
+			$afterQueries,
+		);
+
+		$this->assertSame([Http::STATUS_OK, Http::STATUS_OK], [$save->getStatus(), $lock->getStatus()]);
+		$this->assertSame('saved', $this->contentOf($fileId));
+		$this->assertSame('lock-b', $this->lockOfRecord($fileId));
+	}
+
+	/** The row must outlive the save: ReleaseExpiredLocksJob needs it to release the ended session's lock in Files. */
+	public function testASaveKeepsTheRowOfAnEndedSession(): void {
+		$fileId = $this->newFile('');
+		$this->insertLock($fileId, 'abandoned-lock', time() - 60);
+
+		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'PUT', 'Content-Length' => '5']);
+
+		$this->assertSame(Http::STATUS_OK, $save->getStatus());
+		$this->assertFalse($this->isLocked($fileId));
+		$this->assertNotNull($this->lockOfRecord($fileId));
+	}
+
+	/** @return array<string, array{\Closure(self, IDBConnection, int): void}> what releases an ended session's lock in Files */
+	public static function releases(): array {
+		return [
+			'UNLOCK' => [static function (self $test, IDBConnection $connection, int $fileId): void {
+				$unlock = $test->send($connection, $fileId, $test->tokenFor($fileId), ['X-WOPI-Override' => 'UNLOCK', 'X-WOPI-Lock' => 'lock-a']);
+				$test->assertSame(Http::STATUS_OK, $unlock->getStatus(), 'UNLOCK');
+			}],
+			'the job that releases expired locks' => [static function (self $test, IDBConnection $connection, int $fileId): void {
+				Server::get(WopiLockMapper::class)->expire($fileId, 'lock-a');
+				$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
+				(new ExpiredLocks($locks, $test->mirror($locks), Server::get(ITimeFactory::class), Server::get(IAppConfig::class)))->release(null, null);
+			}],
+		];
+	}
+
+	/**
+	 * With a save going on that took over the ended session's row. Were its lock taken for a session,
+	 * the file would be locked in Files again, with no row left to release it by.
+	 *
+	 * @param \Closure(self, IDBConnection, int): void $release
+	 */
+	#[DataProvider('releases')]
+	public function testASaveDuringAReleaseLeavesNoLockInFiles(\Closure $release): void {
+		$fileId = $this->newFile('');
+		$session = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'lock-a']);
+		$this->assertSame(Http::STATUS_OK, $session->getStatus(), 'LOCK');
+		if (Server::get(ILockManager::class)->isLockProviderAvailable()) {
+			$this->assertSame(1, $this->officeLocksInFiles($fileId), 'locked in Files for the session');
+		}
+		$saves = $this->saveLock();
+		$own = null;
+
+		$release($this, $this->appConnectionWith([
+			1 => static function () use (&$own, $saves, $fileId): void {
+				$own = $saves->take($fileId);
+			},
+			3 => static function () use (&$own, $saves, $fileId): void {
+				$saves->release($fileId, (string)$own);
+			},
+		]), $fileId);
+
+		$this->assertNotNull($own, 'the save had the file');
+		$this->assertFalse($this->isLocked($fileId));
+		$this->assertSame(0, $this->officeLocksInFiles($fileId));
+	}
+
+	private function mirror(WopiLockMapper $locks): FilesLockMirror {
+		return new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class), Server::get(LogThrottle::class));
+	}
+
+	private function saveLock(): SaveLock {
+		return new SaveLock(Server::get(WopiLockMapper::class), $this->createMock(Sleeper::class), Server::get(LoggerInterface::class));
+	}
+
+	private function tokenFor(int $fileId): string {
+		return $this->generateToken($this->fileById($fileId))->token();
+	}
+
+	private function isLocked(int $fileId): bool {
+		$lock = Server::get(WopiLockMapper::class)->findByFileId($fileId);
+		return $lock !== null && !$lock->isExpired();
+	}
+
+	private function contentOf(int $fileId): string {
+		return $this->fileById($fileId)->getContent();
+	}
+
+	private function fileById(int $fileId): \OCP\Files\File {
+		$file = static::$userFolder->getFirstNodeById($fileId);
+		$this->assertInstanceOf(\OCP\Files\File::class, $file);
+		return $file;
+	}
+
+	private function newFile(string $content = 'a document'): int {
+		$fileId = $this->createTestFile('lock-race-' . bin2hex(random_bytes(4)) . '.odt', $content)->getId();
 		$this->fileIds[] = $fileId;
 		return $fileId;
 	}
@@ -138,17 +356,18 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	 *
 	 * @param array<string, string> $headersA
 	 * @param array<string, string> $headersB
+	 * @param ?\Closure(): void $afterB
 	 * @return array{Response, Response}
 	 */
-	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1): array {
-		$file = static::$userFolder->getFirstNodeById($fileId);
-		$this->assertInstanceOf(\OCP\Files\File::class, $file);
+	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1, ?\Closure $afterB = null): array {
+		$file = $this->fileById($fileId);
 		$tokenA = $this->generateToken($file)->token();
 		$tokenB = $this->generateToken($file)->token();
 
 		$responseB = null;
-		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB): void {
+		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB, $afterB): void {
 			$responseB = $this->send($this->newConnection(), $fileId, $tokenB, $headersB);
+			$afterB?->__invoke();
 		};
 		$responseA = $this->send($this->appConnectionThen($sendB, $afterQueries), $fileId, $tokenA, $headersA);
 
@@ -157,7 +376,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	}
 
 	/** @param array<string, string> $headers */
-	private function send(IDBConnection $connection, int $fileId, string $token, array $headers): Response {
+	private function send(IDBConnection $connection, int $fileId, string $token, array $headers, ?Sleeper $sleeper = null): Response {
 		$request = $this->createMock(IRequest::class);
 		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => match ($name) {
 			'access_token' => $token,
@@ -166,23 +385,15 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
-		$controller = new WopiController(
-			'office',
-			$request,
-			$locks,
-			Server::get(ILockManager::class),
-			Server::get(LoggerInterface::class),
-			Server::get(IFilenameValidator::class),
-			Server::get(WopiSessionAccess::class),
-			Server::get(ITempManager::class),
-			Server::get(LogThrottle::class),
-			Server::get(WopiFileLocation::class),
-			Server::get(RelativeFileCreator::class),
-			Server::get(EncryptionKeyLoader::class),
-			Server::get(FolderLock::class),
-			new FilesLockMirror(Server::get(ILockManager::class), Server::get(IRootFolder::class), $locks, Server::get(LoggerInterface::class), Server::get(IUserSession::class), Server::get(IFileAccess::class), Server::get(LogThrottle::class)),
-			Server::get(FileVersion::class),
-		);
+		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class))) extends WopiController {
+			#[\Override]
+			protected function openRequestBody() {
+				$body = fopen('php://temp', 'r+b');
+				fwrite($body, 'saved');
+				rewind($body);
+				return $body;
+			}
+		};
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -193,9 +404,10 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			Server::get(LogThrottle::class),
 		);
 		// The request passes the gate as it would over HTTP; only the lock table goes through $connection.
-		$gate->beforeController($controller, 'executeOperation');
+		$action = $headers['X-WOPI-Override'] === 'PUT' ? 'putFile' : 'executeOperation';
+		$gate->beforeController($controller, $action);
 
-		return $controller->executeOperation($fileId);
+		return $controller->$action($fileId);
 	}
 
 	private function insertLock(int $fileId, string $lockId, int $expiry): void {
