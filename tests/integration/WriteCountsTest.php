@@ -24,6 +24,7 @@ use OCP\ICacheFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 
@@ -108,6 +109,36 @@ final class WriteCountsTest extends ScenarioTestCase {
 		$this->assertTrue($this->hasRow(2_000_000_002), 'written before the failure');
 		$this->assertTrue($this->hasRow(2_000_000_003), 'written after the failure');
 		$this->counts()->forget([2_000_000_002, 2_000_000_003]);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function tables(): array {
+		return ['counted' => ['office_write_counts'], 'failed' => ['office_no_such_table']];
+	}
+
+	/** On PostgreSQL they would pile up, each with a lock, in a transaction that writes many files. */
+	#[DataProvider('tables')]
+	public function testNoSavepointIsLeftInTheUploadsOwnTransaction(string $table): void {
+		$db = Server::get(IDBConnection::class);
+		if ($db->getDatabaseProvider() === IDBConnection::PLATFORM_ORACLE) {
+			$this->markTestSkipped('Oracle has no RELEASE; it replaces a savepoint of the same name');
+		}
+
+		$db->beginTransaction();
+		try {
+			try {
+				(new WriteCounts($db, $table))->increase(2_000_000_006);
+				$this->assertSame('office_write_counts', $table, 'the write was counted');
+			} catch (Exception) {
+				$this->assertSame('office_no_such_table', $table, 'the count failed');
+			}
+			$this->assertSame(1, (int)$db->executeQuery('SELECT 1')->fetchOne(), 'the transaction still works');
+
+			$this->expectException(Exception::class);
+			$db->executeStatement('ROLLBACK TO SAVEPOINT office_write_count');
+		} finally {
+			$db->rollBack();
+		}
 	}
 
 	/** PostgreSQL then refuses every further statement, the count's savepoint included. */

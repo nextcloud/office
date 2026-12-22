@@ -64,6 +64,11 @@ class WriteCounts {
 		} catch (\Throwable $e) {
 			$this->db->executeStatement('ROLLBACK TO SAVEPOINT office_write_count');
 			throw $e;
+		} finally {
+			// PostgreSQL keeps every one, and a lock with it, until the caller commits. Oracle has no RELEASE.
+			if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_ORACLE) {
+				$this->db->executeStatement('RELEASE SAVEPOINT office_write_count');
+			}
 		}
 	}
 
