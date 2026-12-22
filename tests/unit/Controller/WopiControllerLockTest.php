@@ -1980,6 +1980,19 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('lock-1', $this->header($response, 'X-WOPI-Lock'));
 	}
 
+	public function testRenamingALockedFileReturns409(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$file = $this->fileForRename('Original.docx', $this->emptyFolder());
+		$file->method('move')->willThrowException(new LockedException('/admin/files/Original.docx'));
+		$this->mockFileLookup($file);
+
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
+		$this->assertSame('File is locked', $this->header($response, 'X-WOPI-LockFailureReason'));
+	}
+
 	public function testRenameFileFileNotFoundReturns404(): void {
 		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
 		$this->wopiLockMapper->method('findByFileId')->willReturn(null);

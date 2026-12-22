@@ -59,6 +59,31 @@ final class FilesLockMirrorTest extends ScenarioTestCase {
 		$this->assertStatus(423, $this->ownerWrites('mirror-own.odt'), 'the editor\'s own Files lock is still there');
 	}
 
+	public function testAFileLockedInFilesByAnotherUserIsNotRenamed(): void {
+		$this->newFolder($this->u1, '/mirror-shared');
+		$file = $this->upload($this->u1, 'template.odt', '/mirror-shared/doc.odt');
+		$this->share($this->u1, ['path' => '/mirror-shared', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 31]);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$this->ocsLock($this->u1, $file->getId());
+
+		$refused = $editor->rename('renamed');
+
+		$this->assertStatus(409, $refused, 'RENAME_FILE while the owner holds a Files lock');
+		$this->assertSame('', $refused->getHeaderLine('X-WOPI-Lock'));
+		$this->assertSame($file->getId(), $this->davFileId($this->u1, '/mirror-shared/doc.odt'), 'the file keeps its name');
+	}
+
+	public function testThisAppsOwnLockInFilesLetsTheSessionRenameTheFile(): void {
+		$this->newFolder($this->u1, '/mirror-shared');
+		$file = $this->upload($this->u1, 'template.odt', '/mirror-shared/doc.odt');
+		$this->share($this->u1, ['path' => '/mirror-shared', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 31]);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+
+		$this->assertStatus(200, $editor->rename('renamed'), 'RENAME_FILE');
+		$this->assertSame($file->getId(), $this->davFileId($this->u1, '/mirror-shared/renamed.odt'));
+	}
+
 	public function testAnExpiredWopiLockIsReleasedInFiles(): void {
 		$editor = $this->openAsRecipient('mirror-expired.odt');
 		$this->assertStatus(200, $editor->lock(), 'LOCK');

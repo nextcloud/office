@@ -673,8 +673,6 @@ class WopiController extends Controller {
 			$folder = $file->getParent();
 			// move() writes over a file that has the name, so picking a free one and moving hold the folder.
 			return $this->folderLock->whileHeld($folder, fn (): Http\Response => $this->renameIn($folder, $fileId, $requestedName), self::RENAME_WAIT_SECONDS);
-		} catch (OwnerLockedException) {
-			return $this->lockConflict('', 'File is locked by another user');
 		} catch (WopiRequestRefused $e) {
 			// The gate answers it, from its status table.
 			throw $e;
@@ -732,12 +730,20 @@ class WopiController extends Controller {
 			return $this->nameRefused();
 		}
 
-		$this->lockManager->runInScope(
-			new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
-			static function () use (&$file, $newPath): void {
-				$file = $file->move($newPath);
-			},
-		);
+		try {
+			$this->lockManager->runInScope(
+				new LockContext($file, \OCP\Files\Lock\ILock::TYPE_APP, 'office'),
+				static function () use (&$file, $newPath): void {
+					$file = $file->move($newPath);
+				},
+			);
+		} catch (OwnerLockedException) {
+			return $this->lockConflict('', 'File is locked by another user');
+		} catch (LockedException $e) {
+			// By files_lock for a Files lock of someone else's, or by core while the file is in use.
+			$this->logger->warning($e->getMessage(), ['exception' => $e]);
+			return $this->lockConflict('', 'File is locked');
+		}
 
 		return new JSONResponse(['Name' => $file->getName()]);
 	}
