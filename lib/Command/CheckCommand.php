@@ -42,8 +42,8 @@ final class CheckCommand extends Command {
 			->setDescription('Check the connection to the editor server and the settings it depends on')
 			->addOption('output', null, InputOption::VALUE_REQUIRED, 'Output format (plain, json or json_pretty)', 'plain')
 			->setHelp(<<<'HELP'
-				Reads the editor server's discovery and capabilities now, then runs the Office checks
-				the admin overview shows. Changes no settings.
+				Reads the editor server's discovery and capabilities now, then runs the Nextcloud
+				Office checks the admin overview shows. Changes no settings.
 
 				Exit codes:
 				  0  every check passed or only has information
@@ -74,7 +74,7 @@ final class CheckCommand extends Command {
 			return OfficeCheckReport::EXIT_ERROR;
 		}
 		if ($format === 'plain') {
-			foreach ($report->lines('No editor server is set up: set one in the Office admin settings.') as $line) {
+			foreach ($report->lines('No editor server is set up: set one in the Nextcloud Office admin settings.') as $line) {
 				$output->writeln(OutputFormatter::escape($line));
 			}
 		} else {

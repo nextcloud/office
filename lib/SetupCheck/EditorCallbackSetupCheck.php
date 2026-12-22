@@ -38,7 +38,7 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 
 	#[\Override]
 	public function getName(): string {
-		return $this->l10n->t('Office editor server calls to Nextcloud');
+		return $this->l10n->t('Nextcloud Office editor server calls to Nextcloud');
 	}
 
 	#[\Override]
@@ -52,7 +52,7 @@ final class EditorCallbackSetupCheck implements ISetupCheck {
 		// occ config:app:set bypasses the admin settings' own check of this value.
 		if ($callbackUrl !== '' && !self::isPlainHttpUrl($callbackUrl)) {
 			// Not quoted: where a mistyped value's user info ends can't be told.
-			return SetupResult::error($this->l10n->t('The callback URL is not an http or https URL without a user name or password. The editor server calls Nextcloud at this URL, so no document can be opened or saved. Correct it in the Office admin settings.'));
+			return SetupResult::error($this->l10n->t('The callback URL is not an http or https URL without a user name or password. The editor server calls Nextcloud at this URL, so no document can be opened or saved. Correct it in the Nextcloud Office admin settings.'));
 		}
 
 		$warnings = [];

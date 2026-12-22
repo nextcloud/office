@@ -38,7 +38,7 @@ final class SaveFailureSetupCheck implements ISetupCheck {
 
 	#[\Override]
 	public function getName(): string {
-		return $this->l10n->t('Saves from the Office editor server');
+		return $this->l10n->t('Saves from the Nextcloud Office editor server');
 	}
 
 	#[\Override]

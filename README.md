@@ -46,12 +46,27 @@ Restart the container after saving.
 docker compose exec --user www-data nextcloud php occ app:enable office
 ```
 
-If the Euro-Office connector app is also installed, disable it to prevent it from
-competing for the DEFAULT file action:
+Editing stays off until the switch to this app is made. Once the editor server is
+set up (Administration settings > Connected accounts > Nextcloud Office, or
+`occ office:setup`), run:
 
 ```bash
-docker compose exec --user www-data nextcloud php occ app:disable eurooffice
+docker compose exec --user www-data nextcloud php occ office:switch --confirm
 ```
+
+It disables richdocuments, eurooffice, onlyoffice and officeonline where they are
+enabled; without `--confirm` it only lists what it would do. An existing install,
+including one that already edits with this app, needs this once after upgrading to
+a version with the switch: nothing turns editing on by itself. Enabling one of those
+apps again afterwards is the rollback, and `--confirm` leaves it alone unless given
+`--reapply`. Only one run may be active at a time: where several containers start
+together, let one of them run it. To develop next to one of them instead, set
+`'office.dev_allow_alongside_legacy_apps' => true` in config.php; the admin overview
+warns while it is set.
+
+eurooffice-nextcloud is also called "Nextcloud Office" and has an admin section of
+that name; this app's settings are the "Nextcloud Office" heading under Connected
+accounts.
 
 ### 3. Build the frontend
 
@@ -122,8 +137,8 @@ OFFICE_IT_CONTAINER=nextcloud tests/run-integration.sh   # from the host, in the
 The integration runner takes `OFFICE_TEST_BASE_URL` (the URL the server answers on,
 default `http://localhost`) and `NEXTCLOUD_ROOT` (default `/var/www/html`). It starts
 its own stub editor, so no Euro-Office is needed. For the run it points `wopi_url` at
-the stub and clears `public_wopi_url`, `callback_url` and `wopi_allowlist`, and puts
-them back when phpunit exits; an interrupted run (Ctrl-C) leaves them changed. With
+the stub, makes the switch (`editing_activated`), and clears `public_wopi_url`,
+`callback_url` and `wopi_allowlist`, and puts them back when phpunit exits; an interrupted run (Ctrl-C) leaves them changed. With
 `overwritehost` or `overwriteprotocol` set, `OFFICE_TEST_BASE_URL` must match them, or
 the signed WOPI requests get 403.
 
@@ -132,7 +147,8 @@ the signed WOPI requests get 403.
 endpoints, with the same environment as the integration runner plus `OFFICE_APP_DIR`
 (the app inside `OFFICE_IT_CONTAINER`, default `/var/www/html/apps-extra/office`).
 It needs Docker and an instance without an editor server, as the validator sends no
-valid proof. CI fails when a test fails that isn't in `tests/validator/known-failures.txt`,
+valid proof. It turns editing on there, with a placeholder `wopi_url`, and leaves both
+set. CI fails when a test fails that isn't in `tests/validator/known-failures.txt`,
 or when a listed test no longer fails. It also lists the skipped tests per
 CheckFileInfo property the app doesn't advertise: the backlog of WOPI features it
 doesn't offer. Extra arguments go to the validator, e.g.
@@ -210,7 +226,8 @@ is in the page of whoever opened the document, the app also checks the caller:
   Euro-Office signs when its WOPI keys are configured (its images generate them with
   `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor has
   published keys, a discovery without them is only accepted when an admin saves the
-  Office settings, so a fetch that reached something else can't switch the check off.
+  Nextcloud Office settings, so a fetch that reached something else can't switch the
+  check off.
   The integration tests run against a stub editor that publishes a proof key and signs
   their requests.
 - **Allowlist.** `occ config:app:set office wopi_allowlist --value="10.0.0.0/24 192.0.2.7"`

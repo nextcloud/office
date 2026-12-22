@@ -18,10 +18,15 @@ use OCP\IUser;
  * account (null for an anonymous link visitor).
  */
 final readonly class WopiAccess {
+	/**
+	 * @param ?Rights $withEditingOn while editing is off, the rights had it been on
+	 *                               (WopiSessionAccess); null while it's on
+	 */
 	public function __construct(
 		public File $file,
 		public Rights $rights,
 		public ?IUser $editor,
+		public ?Rights $withEditingOn = null,
 	) {
 	}
 }

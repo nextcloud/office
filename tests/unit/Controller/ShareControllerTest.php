@@ -17,6 +17,7 @@ use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
@@ -59,6 +60,8 @@ final class ShareControllerTest extends TestCase {
 	private WopiTokenIssuer&MockObject $tokenIssuer;
 	private DiscoveryService&MockObject $discoveryService;
 	private ShareController $controller;
+	private EditingState $editing;
+	private IShareManager&MockObject $shareManager;
 
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
@@ -73,7 +76,8 @@ final class ShareControllerTest extends TestCase {
 		$this->share->method('getShareOwner')->willReturn('alice');
 		$this->share->method('getNode')->willReturnCallback(fn (): Node => $this->node);
 
-		$shareManager = $this->createMock(IShareManager::class);
+		$this->shareManager = $shareManager = $this->createMock(IShareManager::class);
+		$this->editing = EditingState::on();
 		// Case-insensitive, as a database collation can be: a URL may spell the token unlike the share does.
 		$shareManager->method('getShareByToken')->willReturnCallback(function (string $token): IShare {
 			if (strtolower($token) !== 'sharetok') {
@@ -116,6 +120,8 @@ final class ShareControllerTest extends TestCase {
 			$this->initialStateRecorder(),
 			new EditorActionChooser($this->request()),
 			$this->systemConfig(),
+			$this->editing->availability(),
+			$this->editing->responder(),
 		);
 	}
 
@@ -470,5 +476,17 @@ final class ShareControllerTest extends TestCase {
 
 		$bruteForce = $method->getAttributes(\OCP\AppFramework\Http\Attribute\BruteForceProtection::class)[0]->newInstance();
 		$this->assertSame('officeOpenShare', $bruteForce->getAction());
+	}
+
+	public function testWhileEditingIsOffTheVisitorIsSentToTheSharePageBeforeTheShareIsLookedUp(): void {
+		$this->editing->enabledApps = ['officeonline'];
+		$this->shareManager->expects($this->never())->method('getShareByToken');
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+
+		$response = $this->controller->openShare('shareTok');
+
+		$this->assertInstanceOf(RedirectResponse::class, $response);
+		$this->assertSame('/index.php/s/shareTok', $response->getRedirectURL());
 	}
 }

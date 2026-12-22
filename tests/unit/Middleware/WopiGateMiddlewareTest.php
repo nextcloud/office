@@ -35,6 +35,7 @@ use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RightsList;
 use OCA\Office\Tests\Unit\Support\StoredSession;
@@ -89,8 +90,10 @@ final class WopiGateMiddlewareTest extends TestCase {
 	private bool $updateable = true;
 	private WopiTokenLookup $tokenLookup;
 	private WopiGateMiddleware $gate;
+	private EditingState $editing;
 
 	protected function setUp(): void {
+		$this->editing = EditingState::on();
 		$throttleCaches = $this->createMock(ICacheFactory::class);
 		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
@@ -122,7 +125,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			$accessToken,
 			$this->tokenLookup,
-			new WopiSessionAccess($userScope, new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
+			new WopiSessionAccess($this->editing->availability(), $userScope, new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -158,6 +161,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	/** For a controller whose PutFile isn't called. */
 	private function idleSessionAccess(): WopiSessionAccess {
 		return new WopiSessionAccess(
+			$this->editing->availability(),
 			new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))),
 			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
 		);
@@ -315,7 +319,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiSessionAccess(new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
+			new WopiSessionAccess($this->editing->availability(), new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -483,7 +487,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->request,
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
-			new WopiSessionAccess(new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
+			new WopiSessionAccess($this->editing->availability(), new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users)),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -638,6 +642,79 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->headers = ['X-WOPI-Override' => 'PUT_USER_INFO'];
 		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
 		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus('executeOperation'));
+	}
+
+	// --- while editing in Nextcloud Office is off (a legacy app enabled again: the rollback) ---
+
+	/** @return array<string, array{string, array<string, string>, int}> */
+	public static function changesWhileEditingIsOff(): array {
+		return [
+			'PutFile' => ['putFile', ['X-WOPI-Override' => 'PUT'], Http::STATUS_FORBIDDEN],
+			'LOCK' => ['executeOperation', ['X-WOPI-Override' => 'LOCK'], Http::STATUS_FORBIDDEN],
+			'REFRESH_LOCK' => ['executeOperation', ['X-WOPI-Override' => 'REFRESH_LOCK'], Http::STATUS_FORBIDDEN],
+			'RENAME_FILE' => ['executeOperation', ['X-WOPI-Override' => 'RENAME_FILE'], Http::STATUS_FORBIDDEN],
+			// Changes no file, and a lock left behind would refuse the next session's LOCK until it expired.
+			'UNLOCK' => ['executeOperation', ['X-WOPI-Override' => 'UNLOCK'], 0],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[DataProvider('changesWhileEditingIsOff')]
+	public function testWhileEditingIsOffASessionCanNotChangeTheFile(string $method, array $headers, int $status): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->token();
+		$this->headers = $headers;
+
+		$this->assertSame($status, $this->gateStatus($method));
+	}
+
+	/** @return array<string, array{bool, bool}> whether the file is updateable, whether the token may write */
+	public static function readOnlySessions(): array {
+		return [
+			'read-only file' => [false, true],
+			'read-only token' => [true, false],
+		];
+	}
+
+	#[DataProvider('readOnlySessions')]
+	public function testWhileEditingIsOffAReadOnlySessionStillCanNotUnlock(bool $updateable, bool $tokenMayWrite): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->updateable = $updateable;
+		$this->token(['canwrite' => $tokenMayWrite]);
+		$this->headers = ['X-WOPI-Override' => 'UNLOCK'];
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->gateStatus('executeOperation'));
+	}
+
+	/** Save As writes a new file: as the spec, where UserCanNotWriteRelative is reported, 501. */
+	public function testWhileEditingIsOffASessionCanNotSaveACopy(): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->token();
+		$this->headers = ['X-WOPI-Override' => 'PUT_RELATIVE'];
+
+		$this->assertSame(Http::STATUS_NOT_IMPLEMENTED, $this->gateStatus('executeOperation'));
+	}
+
+	public function testWhileEditingIsOffASessionStillReadsAndIsToldItCanNotWrite(): void {
+		$this->editing->enabledApps = ['richdocuments'];
+		$this->token();
+		$controller = $this->controller();
+
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$rights = $this->context($controller)->rights;
+		$this->assertTrue($rights->has(WopiRight::Read));
+		$this->assertFalse($rights->has(WopiRight::Write), 'CheckFileInfo answers UserCanWrite: false');
+		$this->assertFalse($rights->has(WopiRight::Rename));
+		$this->assertFalse($rights->has(WopiRight::WriteRelative), 'CheckFileInfo answers UserCanNotWriteRelative: true');
+		$this->assertSame(0, $this->gateStatus('getFile'));
+	}
+
+	public function testWhileEditingIsOnASessionKeepsItsWrite(): void {
+		$this->token();
+		$controller = $this->controller();
+
+		$this->assertSame(0, $this->gateStatus('checkFileInfo', $controller));
+		$this->assertTrue($this->context($controller)->rights->has(WopiRight::Write));
 	}
 
 	// --- fails closed ---

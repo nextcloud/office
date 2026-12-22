@@ -31,6 +31,7 @@ use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\ArrivingBody;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
@@ -240,7 +241,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	private function sessionAccess(): WopiSessionAccess {
-		return new WopiSessionAccess($this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
+		return new WopiSessionAccess(EditingState::on()->availability(), $this->userScope, new WopiAccessResolver($this->rootFolder, $this->shareManager, $this->accounts));
 	}
 
 	/** Hands out real temporary files, and removes any PutFile leaves behind. */

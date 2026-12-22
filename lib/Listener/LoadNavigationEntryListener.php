@@ -14,7 +14,7 @@ use OCP\Navigation\Events\LoadAdditionalEntriesEvent;
 
 /**
  * Registers the app's main navigation entry. It is added here rather than in
- * info.xml so that the name stays the untranslated product name "Office".
+ * info.xml so that the name stays the untranslated product name "Nextcloud Office".
  *
  * @template-implements IEventListener<LoadAdditionalEntriesEvent>
  */
@@ -46,7 +46,7 @@ final class LoadNavigationEntryListener implements IEventListener {
 				'order' => 10,
 				'href' => $this->urlGenerator->linkToRoute(Application::APP_ID . '.page.index'),
 				'icon' => $this->urlGenerator->imagePath(Application::APP_ID, 'app.svg'),
-				'name' => 'Office',
+				'name' => 'Nextcloud Office',
 			];
 		});
 	}

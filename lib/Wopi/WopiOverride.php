@@ -25,7 +25,8 @@ enum WopiOverride: string {
 	public function requiredRight(): WopiRight {
 		return match ($this) {
 			// Locks are per file, not per session: releasing one ends another session's hold on the file.
-			// A session whose write was revoked can't let go either; its lock expires.
+			// A session whose write was revoked can't let go either; its lock expires. Editing being
+			// off isn't a revoke: see allowedWhileEditingIsOff().
 			self::Lock, self::RefreshLock, self::Unlock => WopiRight::Write,
 			// The validator and Collabora send it from read-only sessions too.
 			self::GetLock => WopiRight::Read,
@@ -33,5 +34,14 @@ enum WopiOverride: string {
 			// A new file from the document, not a write to it.
 			self::PutRelative => WopiRight::WriteRelative,
 		};
+	}
+
+	/**
+	 * Whether a session that has the right only had editing been on may still do it. UNLOCK changes
+	 * no file, and a lock its session can't let go of refuses the next session's LOCK with a 409
+	 * until it expires.
+	 */
+	public function allowedWhileEditingIsOff(): bool {
+		return $this === self::Unlock;
 	}
 }

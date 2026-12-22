@@ -11,8 +11,10 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\WopiTokenIssuer;
@@ -21,6 +23,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\Files\File;
@@ -43,6 +46,8 @@ final class EditorController extends Controller {
 		private IURLGenerator $urlGenerator,
 		private LoggerInterface $logger,
 		private IInitialState $initialState,
+		private EditingAvailability $availability,
+		private EditingOffResponder $editingOff,
 		private ?string $userId,
 		private EditorActionChooser $actionChooser,
 		private IConfig $config,
@@ -58,7 +63,11 @@ final class EditorController extends Controller {
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/open')]
-	public function open(int $fileId): TemplateResponse|JSONResponse {
+	public function open(int $fileId): TemplateResponse|JSONResponse|RedirectResponse {
+		if (!$this->availability->isActive()) {
+			return $this->editingOff->forFile($fileId);
+		}
+
 		try {
 			$userFolder = $this->rootFolder->getUserFolder((string)$this->userId);
 			$file = $userFolder->getFirstNodeById($fileId);

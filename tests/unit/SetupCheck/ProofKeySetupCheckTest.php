@@ -80,7 +80,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
 		$this->assertStringStartsWith('At @' . $this->now . ' the editor server\'s discovery had no proof keys any more.', (string)$result->getDescription());
 		// Both ways to accept it: occ office:setup prints this check too.
-		$this->assertStringEndsWith('or accept discovery without them: save the Office admin settings, or run "occ office:setup --accept-unsigned-discovery".', (string)$result->getDescription());
+		$this->assertStringEndsWith('or accept discovery without them: save the Nextcloud Office admin settings, or run "occ office:setup --accept-unsigned-discovery".', (string)$result->getDescription());
 	}
 
 	public function testPassesAgainOnceDiscoveryWithKeysIsRead(): void {

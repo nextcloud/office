@@ -39,7 +39,7 @@ describe('AdminSettings', () => {
 	it('renders the form with the stored settings', () => {
 		const wrapper = mount(AdminSettings)
 
-		expect(wrapper.find('h2').text()).toBe('Office')
+		expect(wrapper.find('h2').text()).toBe('Nextcloud Office')
 		const values = wrapper.findAll('input[type="url"]').map((input) => (input.element as HTMLInputElement).value)
 		expect(values).toEqual(['http://eo-internal', 'https://office.example.com', ''])
 	})

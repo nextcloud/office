@@ -11,8 +11,10 @@ namespace OCA\Office\Controller;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Http\EditorPagePolicy;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\WopiTokenIssuer;
@@ -58,6 +60,8 @@ final class ShareController extends Controller {
 		private IInitialState $initialState,
 		private EditorActionChooser $actionChooser,
 		private IConfig $config,
+		private EditingAvailability $availability,
+		private EditingOffResponder $editingOff,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -82,6 +86,11 @@ final class ShareController extends Controller {
 		?string $path = null,
 		?string $guestName = null,
 	): TemplateResponse|JSONResponse|RedirectResponse {
+		// Before the share is looked up: says nothing about the token, issues no session.
+		if (!$this->availability->isActive()) {
+			return $this->editingOff->forShare($shareToken);
+		}
+
 		try {
 			$share = $this->shareManager->getShareByToken($shareToken);
 		} catch (ShareNotFound $e) {

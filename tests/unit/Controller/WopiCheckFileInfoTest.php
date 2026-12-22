@@ -22,6 +22,7 @@ use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiUserScope;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRequestContext;
@@ -31,6 +32,7 @@ use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
+use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\IAppConfig;
 use OCP\ICache;
@@ -210,6 +212,28 @@ final class WopiCheckFileInfoTest extends TestCase {
 		return $factory;
 	}
 
+	/** @return array<string, array{int, string, bool}> */
+	public static function filesLocks(): array {
+		return [
+			// A legacy app's lock: its saves still hold it, and every save of ours would 409.
+			'another app' => [ILock::TYPE_APP, 'richdocuments', false],
+			'this app' => [ILock::TYPE_APP, 'office', true],
+			'another user' => [ILock::TYPE_USER, 'bob', false],
+			'the editing user' => [ILock::TYPE_USER, 'alice', true],
+		];
+	}
+
+	#[DataProvider('filesLocks')]
+	public function testAFilesLockHeldElsewhereTakesWriteAway(int $type, string $owner, bool $canWrite): void {
+		$lock = $this->createMock(ILock::class);
+		$lock->method('getType')->willReturn($type);
+		$lock->method('getOwner')->willReturn($owner);
+
+		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken(), locks: [$lock]);
+
+		$this->assertSame($canWrite, $data['UserCanWrite']);
+	}
+
 	public function testPointsAUsersOwnSessionToTheFilesFolder(): void {
 		$data = $this->checkFileInfo(Rights::of(...WopiRight::cases()), $this->userToken());
 
@@ -240,13 +264,17 @@ final class WopiCheckFileInfoTest extends TestCase {
 	/** For a controller whose PutFile isn't called. */
 	private function idleSessionAccess(): WopiSessionAccess {
 		return new WopiSessionAccess(
+			EditingState::on()->availability(),
 			new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))),
 			new WopiAccessResolver($this->createMock(IRootFolder::class), $this->createMock(IShareManager::class), $this->createMock(IUserManager::class)),
 		);
 	}
 
-	/** @return array<string, mixed> */
-	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx', ?LoggerInterface $logger = null, ?LogThrottle $logThrottle = null): array {
+	/**
+	 * @param list<ILock> $locks the Files locks on the file
+	 * @return array<string, mixed>
+	 */
+	private function checkFileInfo(Rights $rights, Wopi $token, string $name = 'report.docx', ?LoggerInterface $logger = null, ?LogThrottle $logThrottle = null, array $locks = []): array {
 		$file = $this->createMock(File::class);
 		$file->method('getId')->willReturn(82);
 		$file->method('getName')->willReturn($name);
@@ -258,7 +286,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 		$editor = $this->createMock(IUser::class);
 		$editor->method('getDisplayName')->willReturn('Alice');
 		$lockManager = $this->createMock(ILockManager::class);
-		$lockManager->method('getLocks')->willReturn([]);
+		$lockManager->method('getLocks')->willReturn($locks);
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
 		$urlGenerator->method('getWebroot')->willReturn('');

@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<!--
+  - SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<info>
+	<id>officeonline</id>
+	<name>Stub officeonline</name>
+	<summary>Integration-test stand-in that only carries the app id</summary>
+	<description>Integration-test stand-in that only carries the app id</description>
+	<version>0.0.1</version>
+	<licence>agpl</licence>
+	<author>office tests</author>
+	<namespace>OfficeTestStub</namespace>
+	<types>
+		<filesystem/>
+		<dav/>
+		<prevent_group_restriction/>
+	</types>
+	<category>office</category>
+	<dependencies>
+		<nextcloud min-version="36" max-version="36"/>
+	</dependencies>
+</info>

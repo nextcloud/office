@@ -32,6 +32,7 @@ final class OfficeSetupChecks {
 		'proof_keys' => ProofKeySetupCheck::class,
 		'save_failure' => SaveFailureSetupCheck::class,
 		'encryption_keys' => PerUserEncryptionKeys::class,
+		'editing' => EditingSetupCheck::class,
 	];
 
 	/**

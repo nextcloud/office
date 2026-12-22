@@ -12,6 +12,7 @@ namespace OCA\Office\Service;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Wopi\Rights;
+use OCA\Office\Wopi\WopiRight;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
@@ -25,6 +26,7 @@ use OCP\User\Exceptions\UserNotFoundException;
  */
 final class WopiSessionAccess {
 	public function __construct(
+		private EditingAvailability $availability,
 		private WopiUserScope $userScope,
 		private WopiAccessResolver $accessResolver,
 	) {
@@ -47,6 +49,23 @@ final class WopiSessionAccess {
 			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		}
 
-		return new WopiAccess($access->file, $access->rights->intersect($wopi->ceiling()), $access->editor);
+		$rights = $access->rights->intersect($wopi->ceiling());
+		if ($this->availability->isActive()) {
+			return new WopiAccess($access->file, $rights, $access->editor);
+		}
+		return new WopiAccess($access->file, self::whileEditingIsOff($rights), $access->editor, $rights);
+	}
+
+	/**
+	 * A session issued before editing went off (a legacy app enabled again) keeps reading, and is
+	 * told it can't write, so it doesn't save over the app that edits now, nor save a copy beside
+	 * it. Here rather than in the gate, so that every caller applies the same rule (within a
+	 * request the answer doesn't change: see EditingAvailability).
+	 */
+	private static function whileEditingIsOff(Rights $rights): Rights {
+		return $rights->intersect(Rights::of(...array_filter(
+			WopiRight::cases(),
+			static fn (WopiRight $right): bool => !in_array($right, [WopiRight::Write, WopiRight::Rename, WopiRight::WriteRelative], true),
+		)));
 	}
 }

@@ -96,12 +96,15 @@ final class WopiGateMiddleware extends Middleware {
 		}
 
 		$access = $this->sessionAccess->now($wopi, $asked);
+		// Editing being off is in there too (WopiSessionAccess::whileEditingIsOff).
+		$rights = $access->rights;
+		$held = $override?->allowedWhileEditingIsOff() === true ? ($access->withEditingOn ?? $rights) : $rights;
 
 		if ($endpoint instanceof WopiOverrideEndpoint && $override === null) {
 			throw WopiRequestRefused::notImplemented('Unsupported WOPI operation');
 		}
 
-		if (!$access->rights->has($required)) {
+		if (!$held->has($required)) {
 			// CheckFileInfo reports a missing WriteRelative as UserCanNotWriteRelative, which the spec
 			// pairs with 501 for PutRelativeFile.
 			if ($required === WopiRight::WriteRelative) {
@@ -110,7 +113,7 @@ final class WopiGateMiddleware extends Middleware {
 			throw WopiRequestRefused::forbidden('The session lacks the ' . $required->name . ' right');
 		}
 
-		return new WopiRequestContext($wopi, $access->file, $access->rights, $access->editor, $override);
+		return new WopiRequestContext($wopi, $access->file, $rights, $access->editor, $override);
 	}
 
 	/**

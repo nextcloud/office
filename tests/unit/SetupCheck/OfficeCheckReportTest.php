@@ -47,15 +47,15 @@ final class OfficeCheckReportTest extends TestCase {
 
 	public function testToArrayGivesEachChecksIdNameSeverityAndDescription(): void {
 		$report = new OfficeCheckReport(false, [
-			['id' => 'editor_server', 'name' => 'Office editor server', 'result' => SetupResult::info('No editor server is set up.')],
-			['id' => 'proof_keys', 'name' => 'Office editor server proof keys', 'result' => SetupResult::success()],
+			['id' => 'editor_server', 'name' => 'Nextcloud Office editor server', 'result' => SetupResult::info('No editor server is set up.')],
+			['id' => 'proof_keys', 'name' => 'Nextcloud Office editor server proof keys', 'result' => SetupResult::success()],
 		]);
 
 		$this->assertSame([
 			'configured' => false,
 			'checks' => [
-				['id' => 'editor_server', 'name' => 'Office editor server', 'severity' => 'info', 'description' => 'No editor server is set up.'],
-				['id' => 'proof_keys', 'name' => 'Office editor server proof keys', 'severity' => 'success', 'description' => ''],
+				['id' => 'editor_server', 'name' => 'Nextcloud Office editor server', 'severity' => 'info', 'description' => 'No editor server is set up.'],
+				['id' => 'proof_keys', 'name' => 'Nextcloud Office editor server proof keys', 'severity' => 'success', 'description' => ''],
 			],
 		], $report->toArray());
 	}

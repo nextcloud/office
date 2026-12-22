@@ -129,7 +129,7 @@ class DiscoveryService {
 		$localCache->remove(self::FAILURE_CACHE_KEY);
 		// Losing the proof keys would switch off the checks of who calls the WOPI endpoints.
 		if (!$acceptUnsigned && $this->proofKeysIn($parsed) === null && $this->hasKnownProofKeys()) {
-			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Office admin settings, or run occ office:setup --accept-unsigned-discovery, to accept it.');
+			$this->logger->warning('The WOPI discovery of the editor server has no proof keys any more, the stored one is kept. Save the Nextcloud Office admin settings, or run occ office:setup --accept-unsigned-discovery, to accept it.');
 			$this->fetchLog->recordFailure($url, DiscoveryFetchProblem::ProofKeysDropped);
 			return false;
 		}

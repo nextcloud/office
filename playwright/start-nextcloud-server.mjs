@@ -146,6 +146,8 @@ async function configureOffice(nextcloudIp, editorIp, wopiUrl, publicPort) {
 	await runOcc(['config:app:set', 'office', 'public_wopi_url', `--value=http://localhost:${publicPort}`])
 	await runOcc(['config:app:set', 'office', 'callback_url', `--value=http://${nextcloudIp}`])
 	await runOcc(['config:app:set', 'office', 'wopi_allowlist', `--value=${editorIp}`])
+	// Editing stays off until the switch; this server has no other office app to disable.
+	await runOcc(['office:switch', '--confirm'], { verbose: true })
 }
 
 async function configureRichdocuments(nextcloudIp, collaboraIp) {

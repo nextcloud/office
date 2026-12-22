@@ -12,9 +12,9 @@ namespace OCA\Office\Tests\Unit;
 use OCA\Office\Capabilities;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\NewDocumentTypes;
+use OCA\Office\Tests\Unit\Support\EditingState;
 use OCP\App\IAppManager;
 use OCP\Capabilities\IInitialStateExcludedCapability;
-use OCP\IAppConfig;
 use OCP\IL10N;
 use OCP\IUser;
 use OCP\IUserSession;
@@ -23,13 +23,17 @@ use PHPUnit\Framework\TestCase;
 final class CapabilitiesTest extends TestCase {
 	private bool $loggedIn = true;
 	private bool $appEnabled = true;
-	private string $wopiUrl = 'http://eo.example.com';
+	private EditingState $editing;
 	/** @var list<string> */
 	private array $editable = ['docx', 'xlsx', 'pptx'];
 	private const array MIMES = [
 		'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 		'application/vnd.oasis.opendocument.text',
 	];
+
+	protected function setUp(): void {
+		$this->editing = EditingState::on();
+	}
 
 	/** @return array<string, mixed> */
 	private function capabilities(): array {
@@ -51,12 +55,10 @@ final class CapabilitiesTest extends TestCase {
 
 	private function capabilityObject(?IAppManager $appManager = null, ?IUserSession $userSession = null, ?DiscoveryService $discovery = null): Capabilities {
 		$discovery ??= $this->createMock(DiscoveryService::class);
-		$appConfig = $this->createMock(IAppConfig::class);
-		$appConfig->method('getValueString')->willReturnCallback(fn (string $app, string $key, string $default = ''): string => $key === 'wopi_url' ? $this->wopiUrl : $default);
 		return new Capabilities(
 			$appManager ?? $this->createMock(IAppManager::class),
 			$userSession ?? $this->createMock(IUserSession::class),
-			$appConfig,
+			$this->editing->availability(),
 			$discovery,
 			new NewDocumentTypes($discovery, $this->createMock(IL10N::class)),
 		);
@@ -86,7 +88,17 @@ final class CapabilitiesTest extends TestCase {
 
 	/** Clients may take the block's presence to mean office can open files. */
 	public function testNothingWithoutAnEditorServer(): void {
-		$this->wopiUrl = '';
+		$this->editing->officeConfig['wopi_url'] = '';
+		$this->assertSame([], $this->capabilities());
+	}
+
+	public function testNothingBeforeTheSwitchToOfficeIsMade(): void {
+		unset($this->editing->officeConfig['editing_activated']);
+		$this->assertSame([], $this->capabilities());
+	}
+
+	public function testNothingWhileALegacyAppIsEnabled(): void {
+		$this->editing->enabledApps = ['richdocuments'];
 		$this->assertSame([], $this->capabilities());
 	}
 

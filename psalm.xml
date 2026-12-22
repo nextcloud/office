@@ -55,6 +55,7 @@
 			<errorLevel type="suppress">
 				<file name="lib/Controller/SettingsController.php" />
 				<file name="lib/Controller/WopiController.php" />
+				<file name="lib/Db/LegacyAppHolds.php" />
 				<file name="lib/Db/WopiLockMapper.php" />
 				<file name="lib/Db/WindowClaims.php" />
 				<file name="lib/Db/WopiMapper.php" />

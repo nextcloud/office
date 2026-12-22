@@ -15,6 +15,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Command\SetupCommand;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorCapabilitiesRefresher;
 use OCA\Office\Service\EditorSettingsWriter;
 use OCA\Office\SetupCheck\OfficeSetupChecks;
@@ -42,6 +43,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 	protected function tearDown(): void {
 		static::$editor->signDiscovery(true);
+		$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		$changedAllowlist = $this->appConfig->getValueString(Application::APP_ID, 'wopi_allowlist') !== '';
 		foreach (['public_wopi_url', 'callback_url', 'wopi_allowlist', 'disable_certificate_verification'] as $key) {
 			$this->appConfig->deleteKey(Application::APP_ID, $key);
@@ -87,15 +89,26 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$this->assertSame(static::$editor->url, $this->setting('wopi_url'));
 		$this->assertNotNull(Server::get(DiscoveryService::class)->get(), 'discovery from the editor just set');
-		$this->assertStringContainsString('✓ Office editor server: Discovery read from ' . static::$editor->url . ' at ', $this->tester->getDisplay());
-		$this->assertStringContainsString('✓ Office editor server proof keys: The editor server signs its requests', $this->tester->getDisplay());
+		$this->assertStringContainsString('✓ Nextcloud Office editor server: Discovery read from ' . static::$editor->url . ' at ', $this->tester->getDisplay());
+		$this->assertStringContainsString('✓ Nextcloud Office editor server proof keys: The editor server signs its requests', $this->tester->getDisplay());
+	}
+
+	/** Information, not a warning: the switch is a step of its own, after the setup. */
+	public function testSaysThatEditingIsStillOffAndHowToTurnItOn(): void {
+		$this->appConfig->deleteKey(Application::APP_ID, EditingAvailability::ACTIVATED);
+
+		$this->assertSame(0, $this->runSetup(['--wopi-url' => static::$editor->url]), $this->tester->getDisplay());
+		$this->assertMatchesRegularExpression('/^ℹ Editing in Nextcloud Office: .* stays off until "occ office:switch --confirm" is run\.$/m', $this->tester->getDisplay());
+
+		$this->assertSame(0, $this->runSetup(['--output' => 'json']), $this->tester->getDisplay());
+		$this->assertSame('info', $this->severities()['editing']);
 	}
 
 	public function testAnEditorThatDoesNotAnswerIsSavedAndExitsTwo(): void {
 		$this->assertSame(2, $this->runSetup(['--wopi-url' => self::UNREACHABLE_EDITOR]));
 
 		$this->assertSame(self::UNREACHABLE_EDITOR, $this->setting('wopi_url'));
-		$this->assertStringContainsString('✗ Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $this->tester->getDisplay());
+		$this->assertStringContainsString('✗ Nextcloud Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $this->tester->getDisplay());
 	}
 
 	/** The save says discovery wasn't read, whatever the checks' record of it says. */
@@ -128,7 +141,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 
 		$report = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
 		$this->assertFalse($report['configured']);
-		$this->assertSame(['id' => 'editor_server', 'name' => 'Office editor server', 'severity' => 'success', 'description' => ''], $report['checks'][0], 'as office:check and the admin overview');
+		$this->assertSame(['id' => 'editor_server', 'name' => 'Nextcloud Office editor server', 'severity' => 'success', 'description' => ''], $report['checks'][0], 'as office:check and the admin overview');
 
 		$this->assertSame(1, $this->runSetup([]));
 		$this->assertStringContainsString("⚠ No editor server is set: give --wopi-url.\n", $this->tester->getDisplay());
@@ -149,7 +162,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 			'wopi_allowlist' => '192.0.2.10',
 		], $report['settings']);
 		// office's setup checks, as office:check reports them.
-		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys'], array_column($report['checks'], 'id'));
+		$this->assertSame(['editor_server', 'editor_callback', 'proof_keys', 'save_failure', 'encryption_keys', 'editing'], array_column($report['checks'], 'id'));
 		$this->assertSame(['success'], array_values(array_unique(array_column($report['checks'], 'severity'))), $this->tester->getDisplay());
 		$this->assertStringStartsWith('Discovery read from ' . static::$editor->url . ' at ', $report['checks'][0]['description']);
 	}
@@ -247,7 +260,7 @@ final class SetupCommandTest extends IntegrationTestCase {
 		$this->assertSame(1, $this->runSetup(['--callback-url' => 'http://nextcloud.internal']), $this->tester->getDisplay());
 
 		$this->assertSame('http://nextcloud.internal', $this->setting('callback_url'));
-		$this->assertStringContainsString('⚠ Office editor server calls to Nextcloud: The host of the callback URL http://nextcloud.internal is not one of Nextcloud\'s trusted domains', $this->tester->getDisplay());
+		$this->assertStringContainsString('⚠ Nextcloud Office editor server calls to Nextcloud: The host of the callback URL http://nextcloud.internal is not one of Nextcloud\'s trusted domains', $this->tester->getDisplay());
 	}
 
 	/** occ config:app:set can store what saving here wouldn't: plain output leaves it out, JSON keeps it. */

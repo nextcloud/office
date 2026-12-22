@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Controller;
 
+use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\RelativeTargetExistsException;
@@ -94,8 +95,9 @@ class WopiController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: 'wopi/files/{fileId}')]
 	#[WopiEndpoint(WopiRight::Read, reports: [WopiRight::Write, WopiRight::Rename, WopiRight::Print, WopiRight::Copy, WopiRight::Export, WopiRight::WriteRelative])]
 	public function checkFileInfo(): JSONResponse {
-		// Every right-shaped key comes from the rights the endpoints check. Another user's Files lock
-		// is the one thing on top: it takes UserCanWrite away, as before.
+		// Every right-shaped key comes from the rights the endpoints check. A Files lock held by
+		// another user or another app is the one thing on top: it takes UserCanWrite away, so the
+		// editor opens read-only rather than failing every save on that lock.
 		$context = $this->context();
 		$rights = $context->rights;
 		$wopi = $context->token;
@@ -112,7 +114,13 @@ class WopiController extends Controller {
 		try {
 			$locks = $this->lockManager->getLocks($wopi->getFileid());
 			foreach ($locks as $lock) {
-				if ($lock->getType() === \OCP\Files\Lock\ILock::TYPE_USER && $lock->getOwner() !== $wopi->getEditorUid()) {
+				$heldElsewhere = match ($lock->getType()) {
+					\OCP\Files\Lock\ILock::TYPE_USER => $lock->getOwner() !== $wopi->getEditorUid(),
+					// A legacy app's lock, for one: its saves still hold it.
+					\OCP\Files\Lock\ILock::TYPE_APP => $lock->getOwner() !== Application::APP_ID,
+					default => false,
+				};
+				if ($heldElsewhere) {
 					$canWrite = false;
 					break;
 				}

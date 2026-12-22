@@ -70,12 +70,12 @@ final class SetupCommand extends Command {
 			->addOption('accept-unsigned-discovery', null, InputOption::VALUE_NONE, 'Accept a discovery without proof keys from the same editor server, which switches off the check that WOPI requests come from it')
 			->addOption('output', null, InputOption::VALUE_REQUIRED, 'Output format (plain, json or json_pretty)', 'plain')
 			->setHelp(<<<'HELP'
-				Sets what the Office admin settings set, plus the WOPI allowlist, then runs the
-				Office checks the admin overview shows, as office:check does. An option not given
-				keeps its current setting. Nothing is saved if any value is refused.
+				Sets what the Nextcloud Office admin settings set, plus the WOPI allowlist, then runs
+				the Nextcloud Office checks the admin overview shows, as office:check does. An option
+				not given keeps its current setting. Nothing is saved if any value is refused.
 
 				Exit codes:
-				  0  saved, and every check passed
+				  0  saved, and every check passed or only has information
 				  1  saved, but no editor server is set or a check warns
 				  2  nothing was saved (a value was refused, or a stored setting couldn't be
 				     read), saving failed part-way, or the settings were saved and a check or
