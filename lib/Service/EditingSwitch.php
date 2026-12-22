@@ -74,7 +74,7 @@ final class EditingSwitch {
 			$this->appConfig->setValueString(Application::APP_ID, EditingAvailability::ACTIVATED, 'yes');
 		} catch (\Throwable $e) {
 			if ($pending === null) {
-				$this->forgetRecord();
+				$this->recordLeft($report->locksLeft ?? []);
 			}
 			// Otherwise it still names the apps the killed run disabled.
 			throw new SwitchRefusedException(SwitchRefusedException::ACTIVATE_FAILED, [], $e);
@@ -92,11 +92,13 @@ final class EditingSwitch {
 				if (!$wasActivated) {
 					$this->takeBackTheSwitch();
 				}
-				$this->forgetRecord();
+				$notRestored = array_values(array_diff($touched, $restored));
+				// These stay disabled, so their Files locks are still for a later run to release.
+				$this->recordLeft([...$report->locksLeft ?? [], ...$notRestored]);
 				throw new SwitchRefusedException(SwitchRefusedException::DISABLE_FAILED, [
 					'app' => $appId,
 					'restored' => $restored,
-					'not_restored' => array_values(array_diff($touched, $restored)),
+					'not_restored' => $notRestored,
 				], $e);
 			}
 		}
@@ -105,11 +107,7 @@ final class EditingSwitch {
 
 		// The switch is made. From here an app that is enabled again is the admin's rollback, and a
 		// rerun has only the locks left to release, for which it needs no editor server.
-		try {
-			$this->record->releasing($disabled);
-		} catch (\Throwable $e) {
-			$this->logger->error('Could not record that the switch to Nextcloud Office is made', ['exception' => $e]);
-		}
+		$this->recordReleasing($disabled);
 		// Only now: an undo enables the apps again, and their locks with them are theirs to keep.
 		$outcome = $this->releaseLocks($disabled);
 		$this->forgetRecord();
@@ -121,7 +119,10 @@ final class EditingSwitch {
 	 * (PreflightReport::isSwitched()): it disables nothing.
 	 */
 	public function releaseLeftLocks(): SwitchResult {
-		$outcome = $this->releaseLocks($this->preflight->run()->locksLeft ?? []);
+		$left = $this->preflight->run()->locksLeft ?? [];
+		// The killed run may not have got to recording this.
+		$this->recordReleasing($left);
+		$outcome = $this->releaseLocks($left);
 		$this->forgetRecord();
 		return new SwitchResult([], $outcome['released'], $outcome['not_released']);
 	}
@@ -141,6 +142,24 @@ final class EditingSwitch {
 			}
 		}
 		return ['released' => $released, 'not_released' => $notReleased];
+	}
+
+	/** @param list<string> $appIds */
+	private function recordReleasing(array $appIds): void {
+		try {
+			$this->record->releasing($appIds);
+		} catch (\Throwable $e) {
+			$this->logger->error('Could not record that the switch to Nextcloud Office is made', ['exception' => $e]);
+		}
+	}
+
+	/** @param list<string> $appIds disabled apps that may still hold Files locks */
+	private function recordLeft(array $appIds): void {
+		if ($appIds === []) {
+			$this->forgetRecord();
+		} else {
+			$this->recordReleasing($appIds);
+		}
 	}
 
 	private function forgetRecord(): void {

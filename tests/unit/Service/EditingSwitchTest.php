@@ -36,6 +36,7 @@ final class EditingSwitchTest extends TestCase {
 	private array $calls = [];
 	private bool $editorReachable = true;
 	private ?string $failToDisable = null;
+	private ?string $failToEnable = null;
 	private bool $failToActivate = false;
 	private bool $failToRecord = false;
 	private bool $failToForget = false;
@@ -60,6 +61,9 @@ final class EditingSwitchTest extends TestCase {
 			}
 		});
 		$appManager->method('enableApp')->willReturnCallback(function (string $id): void {
+			if ($id === $this->failToEnable) {
+				throw new \RuntimeException('cannot be enabled');
+			}
 			$this->calls[] = "enable $id";
 			$this->enabled[] = $id;
 		});
@@ -273,6 +277,47 @@ final class EditingSwitchTest extends TestCase {
 		$this->assertArrayNotHasKey('switch_pending', $this->config['office'], 'nothing is left for a rerun to finish');
 	}
 
+	public function testFinishingAKilledRunFirstRecordsThatTheSwitchIsMade(): void {
+		// Killed after its last disable, before it could record that. If finishing it fails too, an
+		// app enabled again must still count as a rollback.
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"activated":false,"apps":{"richdocuments":"yes"}}'];
+		$this->failToForget = true;
+
+		$this->switch()->releaseLeftLocks();
+
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+	}
+
+	public function testAReapplyThatCanNotBeRecordedKeepsTheListOfLocksLeft(): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->failToActivate = true;
+
+		$this->refusal();
+
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+	}
+
+	public function testAFailedReapplyKeepsTheListOfLocksLeft(): void {
+		$this->config['office'] += ['editing_activated' => 'yes', 'switch_pending' => '{"release":["richdocuments"]}'];
+		$this->enabled = ['eurooffice'];
+		$this->failToDisable = 'eurooffice';
+
+		$this->refusal();
+
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+	}
+
+	public function testAnAppThatCouldNotBeEnabledAgainKeepsItsLocksOnRecord(): void {
+		$this->enabled = ['richdocuments', 'eurooffice'];
+		$this->failToDisable = 'eurooffice';
+		$this->failToEnable = 'richdocuments';
+
+		$this->assertSame(['richdocuments'], $this->refusal()->details['not_restored']);
+		$this->assertSame('{"release":["richdocuments"]}', $this->config['office']['switch_pending']);
+		$this->assertArrayNotHasKey('editing_activated', $this->config['office']);
+	}
+
 	public function testAFailedFlagWriteKeepsTheRecordOfAnEarlierKilledRun(): void {
 		$this->config['office']['switch_pending'] = '{"activated":false,"apps":{"richdocuments":"yes","eurooffice":"yes"}}';
 		$this->enabled = ['eurooffice'];
@@ -404,7 +449,7 @@ final class EditingSwitchTest extends TestCase {
 
 		$this->assertSame([], $result->disabled);
 		$this->assertSame(['richdocuments' => 1], $result->released);
-		$this->assertSame(['unlock richdocuments #5', 'delete office/switch_pending'], $this->calls);
+		$this->assertSame(['set office/switch_pending={"release":["richdocuments"]}', 'unlock richdocuments #5', 'delete office/switch_pending'], $this->calls);
 	}
 
 	public function testReapplyingARollbackReleasesTheLocksTheFirstSwitchLeft(): void {
