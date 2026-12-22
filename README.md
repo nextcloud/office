@@ -59,7 +59,8 @@ enabled; without `--confirm` it only lists what it would do. An existing install
 including one that already edits with this app, needs this once after upgrading to
 a version with the switch: nothing turns editing on by itself. Enabling one of those
 apps again afterwards is the rollback, and `--confirm` leaves it alone unless given
-`--reapply`. To develop next to one of them instead, set
+`--reapply`. Only one run may be active at a time: where several containers start
+together, let one of them run it. To develop next to one of them instead, set
 `'office.dev_allow_alongside_legacy_apps' => true` in config.php; the admin overview
 warns while it is set.
 

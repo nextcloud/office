@@ -25,7 +25,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 /**
  * `occ office:switch`: what switching editing to Nextcloud Office would do; with --confirm, do
  * it. Meant to be run by scripts (all-in-one, deployment tooling) as well as by hand: it never
- * prompts, running it again once switched changes nothing, a rollback (an admin enabling a
+ * prompts, running it again once switched disables nothing, a rollback (an admin enabling a
  * legacy app again) is left alone unless --reapply is given, and every outcome has its own exit
  * code.
  */
@@ -66,7 +66,12 @@ final class SwitchCommand extends Command {
 				Without --confirm, shows what the switch would do and changes nothing. It doesn't fetch
 				the editor server's discovery, so --confirm can still exit 3 where it exits 0.
 				With --confirm, disables richdocuments, eurooffice, onlyoffice and officeonline where enabled,
-				and turns editing in Nextcloud Office on. Once switched, running it again changes nothing.
+				and turns editing in Nextcloud Office on. Once switched, running it again disables nothing.
+				A run that was stopped part-way is finished by the next one; after its last disable only
+				Files locks are left, and an app enabled again since then counts as a rollback.
+
+				Only one run may be active at a time. Nothing prevents a second one: where several
+				containers start together, let one of them run it.
 
 				Enabling one of those apps again after the switch is the rollback: editing in Nextcloud
 				Office stays off while it is enabled, and --confirm leaves it alone (exit 5). Add --reapply
