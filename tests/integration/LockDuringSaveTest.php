@@ -18,6 +18,18 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 /** What another editor's LOCK gets over HTTP while office saves an empty file under a lock of its own. */
 final class LockDuringSaveTest extends ScenarioTestCase {
+	/** With the ID, an editor could save or unlock as if the lock were its own. */
+	public function testNoAnswerNamesOfficesLock(): void {
+		$file = $this->userFolder($this->u1)->newFile('/empty.odt', '')->getId();
+		$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$this->assertNotNull(Server::get(SaveLock::class)->take($file));
+
+		foreach (['GET_LOCK' => [200, $editor->getLock()], 'UNLOCK' => [409, $editor->unlockWith('another-lock')]] as $operation => [$status, $response]) {
+			$this->assertStatus($status, $response, $operation);
+			$this->assertSame([''], $response->getHeader('X-WOPI-Lock'), $operation);
+		}
+	}
+
 	/** @return array<string, array{?array<string, int>, int}> what becomes of the share during the wait (null: removed), and the answer */
 	public static function changesOfTheShare(): array {
 		return [

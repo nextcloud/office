@@ -182,6 +182,21 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->assertFalse($this->isLocked($fileId));
 	}
 
+	/** Its first query is the lock check, its second takes the lock: what it knows of the file has to be newer than that. */
+	public function testASaveSeesWhatWasWrittenJustBeforeItTookTheFile(): void {
+		$fileId = $this->newFile('');
+		$headers = ['X-WOPI-Override' => 'PUT', 'Content-Length' => '5'];
+		$earlier = null;
+		$connection = $this->appConnectionWith([], before: [2 => function () use (&$earlier, $fileId, $headers): void {
+			$earlier = $this->send($this->newConnection(), $fileId, $this->tokenFor($fileId), $headers);
+		}]);
+
+		$save = $this->send($connection, $fileId, $this->tokenFor($fileId), $headers);
+
+		$this->assertSame(Http::STATUS_OK, $earlier?->getStatus());
+		$this->assertSame(Http::STATUS_CONFLICT, $save->getStatus(), 'the file is no longer empty');
+	}
+
 	/** An editor refused the lock would open the document read-only. */
 	public function testALockWaitsForASaveToFinish(): void {
 		$fileId = $this->newFile('');

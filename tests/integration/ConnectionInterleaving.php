@@ -58,18 +58,23 @@ trait ConnectionInterleaving {
 	 * As appConnectionThen(), at several moments.
 	 *
 	 * @param array<int, \Closure(): void> $after what runs right after a query, by the query's number from 1
+	 * @param array<int, \Closure(): void> $before the same, for right before it
 	 */
-	private function appConnectionWith(array $after): IDBConnection {
+	private function appConnectionWith(array $after, array $before = []): IDBConnection {
 		$app = Server::get(IDBConnection::class);
 		$this->assertInstanceOf(ConnectionAdapter::class, $app);
 
-		return new class($app->getInner(), $after) extends ConnectionAdapter {
+		return new class($app->getInner(), $after, $before) extends ConnectionAdapter {
 			private int $queries = 0;
 
-			/** @param array<int, \Closure(): void> $after */
+			/**
+			 * @param array<int, \Closure(): void> $after
+			 * @param array<int, \Closure(): void> $before
+			 */
 			public function __construct(
 				Connection $inner,
 				private array $after,
+				private array $before,
 			) {
 				parent::__construct($inner);
 			}
@@ -83,6 +88,7 @@ trait ConnectionInterleaving {
 			#[\Override]
 			public function executeQuery(string $sql, array $params = [], $types = []): IResult {
 				$query = ++$this->queries;
+				($this->before[$query] ?? null)?->__invoke();
 				$rows = parent::executeQuery($sql, $params, $types)->fetchAll();
 				($this->after[$query] ?? null)?->__invoke();
 				return new ArrayResult($rows);
@@ -91,6 +97,7 @@ trait ConnectionInterleaving {
 			#[\Override]
 			public function executeStatement($sql, array $params = [], array $types = []): int {
 				$query = ++$this->queries;
+				($this->before[$query] ?? null)?->__invoke();
 				$affected = parent::executeStatement($sql, $params, $types);
 				($this->after[$query] ?? null)?->__invoke();
 				return $affected;
