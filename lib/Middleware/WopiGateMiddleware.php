@@ -164,6 +164,10 @@ final class WopiGateMiddleware extends Middleware {
 			? LogLevel::DEBUG
 			: $exception->level;
 		$this->logger->log($level, 'Refused WOPI request for file {fileId} with {status}: {reason}', $context);
-		return new JSONResponse([], $exception->status);
+		$response = new JSONResponse([], $exception->status);
+		if ($exception->retryAfter !== null) {
+			$response->addHeader('Retry-After', (string)$exception->retryAfter);
+		}
+		return $response;
 	}
 }

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Exception;
 
 use OCP\AppFramework\Http;
+use OCP\Lock\LockedException;
 use Psr\Log\LogLevel;
 
 /**
@@ -21,6 +22,7 @@ final class WopiRequestRefused extends \Exception {
 	 * @param 401|403|404|500|501|503 $status
 	 * @param LogLevel::* $level how loudly the gate logs it
 	 * @param ?int $tokenFileId the file the token was issued for, when the request named another
+	 * @param ?int $retryAfter in how many seconds the editor should try again, if it should
 	 */
 	private function __construct(
 		string $reason,
@@ -28,6 +30,7 @@ final class WopiRequestRefused extends \Exception {
 		public readonly string $level,
 		?\Throwable $previous = null,
 		public readonly ?int $tokenFileId = null,
+		public readonly ?int $retryAfter = null,
 	) {
 		parent::__construct($reason, 0, $previous);
 	}
@@ -62,6 +65,14 @@ final class WopiRequestRefused extends \Exception {
 	/** The file's storage can't be reached right now; the editor may try again. */
 	public static function unavailable(string $reason, \Throwable $previous): self {
 		return new self($reason, Http::STATUS_SERVICE_UNAVAILABLE, LogLevel::WARNING, $previous);
+	}
+
+	/**
+	 * Someone is using the file, which passes. Not 409: Collabora takes that for a changed document
+	 * and asks the person what to do, and Euro-Office doesn't try again after it (both read).
+	 */
+	public static function busy(string $reason, LockedException $previous): self {
+		return new self($reason, Http::STATUS_SERVICE_UNAVAILABLE, LogLevel::WARNING, $previous, retryAfter: 5);
 	}
 
 	/** Anything the gate didn't expect; logged, never echoed. */

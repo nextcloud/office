@@ -282,7 +282,7 @@ class WopiController extends Controller {
 
 			try {
 				// The wait comes before the checks: they must see the file as it is afterwards.
-				$saved = $this->readerWait->whenWritable($file, fn (bool $waited): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $waited ? $mtimeOnArrival : null));
+				$saved = $this->readerWait->whenWritable($file, $this->isClosingSave(), fn (bool $waited): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $waited ? $mtimeOnArrival : null));
 				if ($saved instanceof JSONResponse) {
 					return $saved;
 				}
@@ -294,6 +294,7 @@ class WopiController extends Controller {
 			// The gate answers it, from its status table.
 			throw $e;
 		} catch (LockedException $e) {
+			// Someone locked it in Files. A file that is only in use gets 503, from ReaderWait.
 			$this->logger->warning($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse(['message' => 'File locked'], Http::STATUS_CONFLICT);
 		} catch (StorageNotAvailableException $e) {
@@ -367,8 +368,7 @@ class WopiController extends Controller {
 			// What changed the file during a wait can be a newer save of the same session: refused, as
 			// it was when a save didn't wait. Not the save Euro-Office sends on closing: it contains all
 			// the earlier ones, and no other save comes after it.
-			$closing = $this->request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
-			if ($unchangedSince !== null && !$closing && $coolTimestamp === '' && $file->getMTime() !== $unchangedSince) {
+			if ($unchangedSince !== null && !$this->isClosingSave() && $coolTimestamp === '' && $file->getMTime() !== $unchangedSince) {
 				$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
 				return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
 			}
@@ -404,6 +404,11 @@ class WopiController extends Controller {
 	private static function freeSpaceAt(Node $node): ?int {
 		$freeSpace = $node->getStorage()->free_space($node->getInternalPath());
 		return $freeSpace !== false && $freeSpace >= 0 && $freeSpace < PHP_INT_MAX ? (int)$freeSpace : null;
+	}
+
+	/** The save Euro-Office sends once the last person has left. */
+	private function isClosingSave(): bool {
+		return $this->request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
 	}
 
 	private static function fits(SpooledBody $spooled, Node $node): bool {

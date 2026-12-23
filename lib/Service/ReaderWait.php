@@ -9,15 +9,19 @@ declare(strict_types=1);
 
 namespace OCA\Office\Service;
 
+use OCA\Office\Exception\WopiRequestRefused;
 use OCP\Files\File;
+use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
 use OCP\Files\Storage\ISharedStorage;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
+use OCP\Lock\ManuallyLockedException;
 
 /**
  * Lets a short use of a file finish before a save to it. Core refuses to write a file while anyone
- * is reading it, a download included, and Euro-Office doesn't send a refused save again.
+ * is reading it, a download included, and Euro-Office sends few refused saves again: 9.3.10 none, its
+ * development version only the one on closing (read).
  */
 final class ReaderWait {
 	/** The first try and 20 more, 250 ms apart: 5 s at most, during which the request holds a PHP worker. */
@@ -25,6 +29,7 @@ final class ReaderWait {
 	private const int RETRY_MICROSECONDS = 250_000;
 
 	public function __construct(
+		private ILockingProvider $lockingProvider,
 		private Sleeper $sleeper,
 	) {
 	}
@@ -37,48 +42,86 @@ final class ReaderWait {
 	 * The file and the rights to it can have changed during a wait: $write looks both up again
 	 * (WopiSessionAccess::reread()).
 	 *
+	 * One save waits for a file at a time, so that many saves of one file don't take up the PHP workers.
+	 *
 	 * @template T
 	 * @param \Closure(bool): T $write gets whether it had to wait
+	 * @param bool $closing whether the editor sends nothing after this save. It may wait beside another
+	 *                      one: it holds the newer content, which would be lost if only the other were stored.
 	 * @return T
-	 * @throws LockedException if the file is still in use after the wait
+	 * @throws WopiRequestRefused if the file is still in use after the wait, or another save waits for it
+	 * @throws LockedException if someone locked the file in Files: that doesn't pass within seconds
 	 */
-	public function whenWritable(File $file, \Closure $write): mixed {
-		$tries = $this->untilWritable($file, 1);
+	public function whenWritable(File $file, bool $closing, \Closure $write): mixed {
+		$tries = $this->inUse($file) === null ? 1 : $this->wait($file, 1, $closing);
 		try {
 			return $write($tries > 1);
 		} catch (LockedException $e) {
-			if ($tries >= self::ATTEMPTS) {
+			if (self::isSetInFiles($e)) {
 				throw $e;
 			}
+			if ($tries >= self::ATTEMPTS) {
+				throw WopiRequestRefused::busy('The file is in use', $e);
+			}
 		}
-		$this->sleeper->sleep(self::RETRY_MICROSECONDS);
-		$this->untilWritable($file, $tries + 1);
-		return $write(true);
+		$this->wait($file, $tries, $closing);
+		try {
+			return $write(true);
+		} catch (LockedException $e) {
+			throw self::isSetInFiles($e) ? $e : WopiRequestRefused::busy('The file is in use', $e);
+		}
 	}
 
 	/**
-	 * Returns once $file could be written. It asks for the lock a write takes and gives it straight
-	 * back, rather than trying the write itself: core lets the versions app store a version before it
-	 * finds the file locked, on every try.
+	 * Returns once $file could be written. The place is given back before the write: a save that meets
+	 * this one being written may wait for it.
 	 *
-	 * @param int $attempt the number of the first try
+	 * @param int $tries how many there were before
 	 * @return int the number of the try that succeeded
-	 * @throws LockedException if the file is still in use after the last try
+	 * @throws WopiRequestRefused
 	 */
-	private function untilWritable(File $file, int $attempt): int {
-		$file = $this->lockedAsAWhole($file);
-		for (; ; $attempt++) {
-			try {
-				$file->lock(ILockingProvider::LOCK_EXCLUSIVE);
-				$file->unlock(ILockingProvider::LOCK_EXCLUSIVE);
-				return $attempt;
-			} catch (LockedException $e) {
-				if ($attempt >= self::ATTEMPTS) {
-					throw $e;
-				}
-				$this->sleeper->sleep(self::RETRY_MICROSECONDS);
-			}
+	private function wait(File $file, int $tries, bool $closing): int {
+		$place = 'office/waiting-save/' . $file->getId() . ($closing ? '/closing' : '');
+		try {
+			$this->lockingProvider->acquireLock($place, ILockingProvider::LOCK_EXCLUSIVE);
+		} catch (LockedException $e) {
+			throw WopiRequestRefused::busy('The file is in use, and another save is waiting for it', $e);
 		}
+		try {
+			for (; ;) {
+				$this->sleeper->sleep(self::RETRY_MICROSECONDS);
+				$tries++;
+				$inUse = $this->inUse($file);
+				if ($inUse === null) {
+					return $tries;
+				}
+				if ($tries >= self::ATTEMPTS) {
+					throw WopiRequestRefused::busy('The file is in use', $inUse);
+				}
+			}
+		} finally {
+			$this->lockingProvider->releaseLock($place, ILockingProvider::LOCK_EXCLUSIVE);
+		}
+	}
+
+	/**
+	 * Asks for the lock a write takes and gives it straight back, rather than trying the write itself:
+	 * core lets the versions app store a version before it finds the file locked, on every try.
+	 */
+	private function inUse(File $file): ?LockedException {
+		$file = $this->lockedAsAWhole($file);
+		try {
+			$file->lock(ILockingProvider::LOCK_EXCLUSIVE);
+		} catch (LockedException $e) {
+			return $e;
+		}
+		$file->unlock(ILockingProvider::LOCK_EXCLUSIVE);
+		return null;
+	}
+
+	/** Set by a person or an app, as files_lock does, rather than held by a request that is using the file. */
+	private static function isSetInFiles(LockedException $e): bool {
+		return $e instanceof ManuallyLockedException || $e instanceof OwnerLockedException || $e->getPrevious() instanceof OwnerLockedException;
 	}
 
 	/**

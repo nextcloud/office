@@ -9,16 +9,21 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\Sleeper;
 use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\Lock\ILock;
+use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
 use OCP\Files\Storage\ISharedStorage;
 use OCP\Files\Storage\IStorage;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
+use OCP\Lock\ManuallyLockedException;
 use OCP\Share\IShare;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -26,12 +31,30 @@ final class ReaderWaitTest extends TestCase {
 	/** @var list<string> what the wait did, in order */
 	private array $events = [];
 
+	/** @var list<string> places another save of the file has taken */
+	private array $taken = [];
+
 	private function waitFor(): ReaderWait {
+		$locks = $this->createStub(ILockingProvider::class);
+		$locks->method('acquireLock')->willReturnCallback(function (string $key, int $type): void {
+			$this->assertSame(ILockingProvider::LOCK_EXCLUSIVE, $type);
+			if (in_array($key, $this->taken, true)) {
+				throw new LockedException($key);
+			}
+			$this->taken[] = $key;
+			$this->events[] = 'take ' . $key;
+		});
+		$locks->method('releaseLock')->willReturnCallback(function (string $key, int $type): void {
+			$this->assertSame(ILockingProvider::LOCK_EXCLUSIVE, $type);
+			$this->assertContains($key, $this->taken, 'gives back only what it took');
+			$this->taken = array_values(array_diff($this->taken, [$key]));
+			$this->events[] = 'give back ' . $key;
+		});
 		$sleeper = $this->createStub(Sleeper::class);
 		$sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->events[] = 'sleep ' . $microseconds;
 		});
-		return new ReaderWait($sleeper);
+		return new ReaderWait($locks, $sleeper);
 	}
 
 	/** A file that can't be locked for writing for the first $busyFor tries. */
@@ -39,6 +62,7 @@ final class ReaderWaitTest extends TestCase {
 		$file = $this->createMock(File::class);
 		$file->method('getStorage')->willReturn($storage ?? $this->createStub(IStorage::class));
 		$file->method('getInternalPath')->willReturn($internalPath);
+		$file->method('getId')->willReturn(7);
 		$file->method('lock')->willReturnCallback(function (int $type) use (&$busyFor, $name): void {
 			$this->assertSame(ILockingProvider::LOCK_EXCLUSIVE, $type);
 			if ($busyFor-- > 0) {
@@ -71,15 +95,16 @@ final class ReaderWaitTest extends TestCase {
 	public function testAFileInUseIsTriedAgainUntilItIsFree(): void {
 		$this->assertTrue($this->waited($this->file(busyFor: 2)));
 
-		$this->assertSame(['sleep 250000', 'sleep 250000', 'lock file', 'unlock file'], $this->events);
+		$this->assertSame(['take office/waiting-save/7', 'sleep 250000', 'sleep 250000', 'lock file', 'unlock file', 'give back office/waiting-save/7'], $this->events);
 	}
 
-	public function testAFileInUseForTooLongIsReportedAsLocked(): void {
+	public function testAFileInUseForTooLongIsReportedAsBusy(): void {
 		try {
 			$this->waited($this->file(busyFor: PHP_INT_MAX));
-			$this->fail('no LockedException');
-		} catch (LockedException) {
-			$this->assertSame(array_fill(0, 20, 'sleep 250000'), $this->events);
+			$this->fail('not refused');
+		} catch (WopiRequestRefused $e) {
+			$this->assertSame(503, $e->status);
+			$this->assertSame(['take office/waiting-save/7', ...array_fill(0, 20, 'sleep 250000'), 'give back office/waiting-save/7'], $this->events);
 		}
 	}
 
@@ -115,20 +140,21 @@ final class ReaderWaitTest extends TestCase {
 			return count($tries) < 2 ? throw new LockedException('files/report.docx') : 'written';
 		};
 
-		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), $write));
+		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), false, $write));
 		$this->assertSame([false, true], $tries, 'the second try knows that it waited');
-		$this->assertSame(['lock file', 'unlock file', 'sleep 250000', 'lock file', 'unlock file'], $this->events);
+		$this->assertSame(['lock file', 'unlock file', 'take office/waiting-save/7', 'sleep 250000', 'lock file', 'unlock file', 'give back office/waiting-save/7'], $this->events);
 	}
 
-	public function testAWriteLockedOutTwiceIsReportedAsLocked(): void {
+	public function testAWriteLockedOutTwiceIsReportedAsBusy(): void {
 		$tries = 0;
 		try {
-			$this->waitFor()->whenWritable($this->file(), function () use (&$tries): never {
+			$this->waitFor()->whenWritable($this->file(), false, function () use (&$tries): never {
 				$tries++;
 				throw new LockedException('files/report.docx');
 			});
-			$this->fail('no LockedException');
-		} catch (LockedException) {
+			$this->fail('not refused');
+		} catch (WopiRequestRefused $e) {
+			$this->assertSame(503, $e->status);
 			$this->assertSame(2, $tries);
 		}
 	}
@@ -138,23 +164,100 @@ final class ReaderWaitTest extends TestCase {
 		return ['one try left' => [19, 2], 'none left' => [20, 1]];
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider('firstWaits')]
+	#[DataProvider('firstWaits')]
 	public function testBothRoundsShareTheFiveSeconds(int $busyFor, int $writes): void {
 		$tries = 0;
 		try {
-			$this->waitFor()->whenWritable($this->file($busyFor), function () use (&$tries): never {
+			$this->waitFor()->whenWritable($this->file($busyFor), false, function () use (&$tries): never {
 				$tries++;
 				throw new LockedException('files/report.docx');
 			});
-			$this->fail('no LockedException');
-		} catch (LockedException) {
+			$this->fail('not refused');
+		} catch (WopiRequestRefused $e) {
+			$this->assertSame(503, $e->status);
 			$this->assertSame($writes, $tries);
 			$this->assertCount(20, array_keys($this->events, 'sleep 250000', true));
 		}
 	}
 
+	/** @return array<string, array{bool, string, bool}> whether it is the closing save, the place that is taken, and whether it may wait */
+	public static function takenPlaces(): array {
+		return [
+			'a save, while another waits' => [false, 'office/waiting-save/7', false],
+			'the closing save, while another waits' => [true, 'office/waiting-save/7', true],
+			'the closing save, while a closing save waits' => [true, 'office/waiting-save/7/closing', false],
+			'a save, while another file is waited for' => [false, 'office/waiting-save/70', true],
+		];
+	}
+
+	#[DataProvider('takenPlaces')]
+	public function testOneSaveWaitsForAFileAtATimeAndAClosingSaveBesideIt(bool $closing, string $taken, bool $waits): void {
+		$this->taken = [$taken];
+		try {
+			$this->waited($this->file(busyFor: 1), $closing);
+			$this->assertTrue($waits, 'it did not wait');
+		} catch (WopiRequestRefused $e) {
+			$this->assertFalse($waits, 'it was refused');
+			$this->assertSame(503, $e->status);
+			$this->assertSame([], $this->events, 'refused at once');
+		}
+		$this->assertSame([$taken], $this->taken, 'the place of the other save is left alone, its own given back');
+	}
+
+	/** A closing save that arrives during a long write must be able to wait for it. */
+	public function testThePlaceIsFreeWhileTheSaveIsWritten(): void {
+		$this->waitFor()->whenWritable($this->file(busyFor: 1), false, function (): void {
+			$this->assertSame([], $this->taken);
+		});
+	}
+
+	public function testThePlaceIsGivenBackWhenTheWaitFails(): void {
+		$file = $this->createStub(File::class);
+		$file->method('getStorage')->willReturn($this->createStub(IStorage::class));
+		$file->method('getInternalPath')->willReturn('files/report.docx');
+		$file->method('getId')->willReturn(7);
+		$tries = 0;
+		$file->method('lock')->willReturnCallback(static function () use (&$tries): never {
+			throw ++$tries === 1 ? new LockedException('files/report.docx') : new \RuntimeException('storage gone');
+		});
+		try {
+			$this->waited($file);
+			$this->fail('no exception');
+		} catch (\RuntimeException $e) {
+			$this->assertSame('storage gone', $e->getMessage());
+		}
+		$this->assertSame([], $this->taken);
+	}
+
+	/** @return array<string, array{LockedException}> */
+	public static function locksSetInFiles(): array {
+		$owned = new OwnerLockedException(self::createStub(ILock::class));
+		return [
+			'files_lock, on the storage' => [new ManuallyLockedException('files/report.docx', null, 'token', 'bob', 60)],
+			'the lock manager' => [$owned],
+			'the lock manager, by way of the controller' => [new LockedException('files/report.docx', $owned)],
+		];
+	}
+
+	/** It can last for days. */
+	#[DataProvider('locksSetInFiles')]
+	public function testALockSetInFilesIsPassedOnAtOnce(LockedException $locked): void {
+		$tries = 0;
+		try {
+			$this->waitFor()->whenWritable($this->file(), false, static function () use (&$tries, $locked): never {
+				$tries++;
+				throw $locked;
+			});
+			$this->fail('no exception');
+		} catch (LockedException $e) {
+			$this->assertSame($locked, $e);
+		}
+		$this->assertSame(1, $tries);
+		$this->assertSame(['lock file', 'unlock file'], $this->events);
+	}
+
 	/** Whether the write was told that it had to wait. */
-	private function waited(File $file): bool {
-		return $this->waitFor()->whenWritable($file, static fn (bool $waited): bool => $waited);
+	private function waited(File $file, bool $closing = false): bool {
+		return $this->waitFor()->whenWritable($file, $closing, static fn (bool $waited): bool => $waited);
 	}
 }

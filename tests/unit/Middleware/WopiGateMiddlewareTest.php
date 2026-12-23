@@ -55,6 +55,7 @@ use OCA\Office\Wopi\WopiRight;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\Cache\IFileAccess;
@@ -78,6 +79,7 @@ use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
 use OCP\Lock\ILockingProvider;
+use OCP\Lock\LockedException;
 use OCP\Share\IManager as IShareManager;
 use OCP\User\Exceptions\UserNotFoundException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -189,7 +191,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	}
 
 	private function controller(): WopiController {
-		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), $this->idleFilesLock(), new FileVersion($this->createMock(WriteCounts::class)), new SaveLock($this->createMock(WopiLockMapper::class), $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait(new Sleeper()));
+		return new WopiController('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), $this->idleFilesLock(), new FileVersion($this->createMock(WriteCounts::class)), new SaveLock($this->createMock(WopiLockMapper::class), $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->createMock(ILockingProvider::class), new Sleeper()));
 	}
 
 	/**
@@ -542,6 +544,18 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame([LogLevel::WARNING, LogLevel::WARNING, LogLevel::WARNING, LogLevel::WARNING], $levels);
 	}
 
+	public function testOnlyAFileInUseTellsTheEditorWhenToTryAgain(): void {
+		$busy = $this->gate->afterException($this->controller(), 'putFile', WopiRequestRefused::busy('The file is in use', new LockedException('files/report.docx')));
+		$offline = $this->gate->afterException($this->controller(), 'putFile', WopiRequestRefused::unavailable('Storage not available', new \RuntimeException('offline')));
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $busy->getStatus());
+		// Response::getHeaders() needs a running server.
+		$headers = new \ReflectionProperty(Response::class, 'headers');
+		$this->assertSame('5', $headers->getValue($busy)['Retry-After'] ?? null);
+		$this->assertArrayNotHasKey('X-WOPI-Lock', $headers->getValue($busy), 'it is no lock conflict');
+		$this->assertArrayNotHasKey('Retry-After', $headers->getValue($offline));
+	}
+
 	/** The file a caller names is theirs to choose: one token tried on file after file is one warning, not one each. */
 	public function testATokenTriedOnFileAfterFileIsOneWarning(): void {
 		$levels = [];
@@ -687,7 +701,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('downloadByToken')]
 	public function testDownloadIsNeverMoreThanTheTokenWasIssuedWith(bool $hideDownload, array $rights): void {
 		$this->token(['hideDownload' => $hideDownload]);
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), $this->idleFilesLock(), new FileVersion($this->createMock(WriteCounts::class)), new SaveLock($this->createMock(WopiLockMapper::class), $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait(new Sleeper())) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), $this->idleFilesLock(), new FileVersion($this->createMock(WriteCounts::class)), new SaveLock($this->createMock(WopiLockMapper::class), $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->createMock(ILockingProvider::class), new Sleeper())) extends WopiController {
 			#[WopiEndpoint(requires: WopiRight::Read, reports: [WopiRight::Download])]
 			public function reportsDownload(int $fileId): JSONResponse {
 				return new JSONResponse([]);
@@ -825,7 +839,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 
 	public function testAMethodWithoutAnEndpointAttributeIsRefused(): void {
 		$this->token();
-		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), $this->idleFilesLock(), new FileVersion($this->createMock(WriteCounts::class)), new SaveLock($this->createMock(WopiLockMapper::class), $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait(new Sleeper())) extends WopiController {
+		$controller = new class('office', $this->request, $this->createMock(WopiLockMapper::class), $this->createMock(ILockManager::class), $this->logger, $this->createMock(IFilenameValidator::class), $this->idleSessionAccess(), $this->createMock(ITempManager::class), $this->logThrottle, $this->fileLocation(), $this->relativeFiles(), $this->keyLoader(), $this->folderLock(), $this->idleFilesLock(), new FileVersion($this->createMock(WriteCounts::class)), new SaveLock($this->createMock(WopiLockMapper::class), $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->createMock(ILockingProvider::class), new Sleeper())) extends WopiController {
 			public function unguarded(int $fileId): JSONResponse {
 				return new JSONResponse(['reached' => $fileId]);
 			}
@@ -895,9 +909,10 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$statuses[] = WopiRequestRefused::$factory('reason')->status;
 		}
 		$statuses[] = WopiRequestRefused::unavailable('reason', new \RuntimeException())->status;
+		$statuses[] = WopiRequestRefused::busy('reason', new LockedException('path'))->status;
 		$statuses[] = WopiRequestRefused::failed(new \RuntimeException())->status;
 
-		$this->assertSame([401, 404, 404, 403, 501, 503, 500], $statuses);
+		$this->assertSame([401, 404, 404, 403, 501, 503, 503, 500], $statuses);
 	}
 
 	/** A file location service that finds no folder, so CheckFileInfo sends no location. */
