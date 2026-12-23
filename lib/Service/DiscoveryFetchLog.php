@@ -71,7 +71,7 @@ final class DiscoveryFetchLog {
 	 */
 	public function forEditor(string $editorUrl): ?DiscoveryFetchState {
 		$record = $this->appConfig->getValueArray(Application::APP_ID, self::CONFIG, lazy: true);
-		if (($record['url'] ?? null) !== $editorUrl) {
+		if (!self::isRecordOf($record, $editorUrl)) {
 			return null;
 		}
 		return new DiscoveryFetchState(
@@ -82,13 +82,21 @@ final class DiscoveryFetchLog {
 		);
 	}
 
+	/** Whatever slashes or white space the address is set or was recorded with. */
+	private static function isRecordOf(array $record, string $editorUrl): bool {
+		/** @var mixed $url */
+		$url = $record['url'] ?? null;
+
+		return is_string($url) && EditorSettingsWriter::normalise($url) === EditorSettingsWriter::normalise($editorUrl);
+	}
+
 	/**
 	 * @param \Closure(array): array $update the record for $editorUrl, changed
 	 */
 	private function write(string $editorUrl, \Closure $update): void {
 		try {
 			$record = $this->appConfig->getValueArray(Application::APP_ID, self::CONFIG, lazy: true);
-			if (($record['url'] ?? null) !== $editorUrl) {
+			if (!self::isRecordOf($record, $editorUrl)) {
 				$record = [];
 			}
 			$this->appConfig->setValueArray(Application::APP_ID, self::CONFIG, ['url' => $editorUrl] + $update($record), lazy: true);

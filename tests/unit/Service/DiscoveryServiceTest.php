@@ -406,6 +406,34 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNull($this->service->getProofKeys());
 	}
 
+	public function testRefreshReadsFromTheAddressWithoutTheWhiteSpaceAroundIt(): void {
+		$this->mockAppConfig(['wopi_url' => " http://eo/ \n"]);
+		$asked = [];
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnCallback(function (string $url) use (&$asked): IResponse {
+			$asked[] = $url;
+			$response = $this->createMock(IResponse::class);
+			$response->method('getBody')->willReturn(self::stream('<wopi-discovery><net-zone/></wopi-discovery>'));
+			return $response;
+		});
+		$this->clientService->method('newClient')->willReturn($client);
+
+		$this->assertTrue($this->service->refresh(force: true));
+
+		$this->assertSame(['http://eo/hosting/discovery'], $asked);
+	}
+
+	/** The setup checks look the record of a fetch up by the address as it is set. */
+	public function testTheFetchRecordIsFoundByTheAddressAsItIsSet(): void {
+		$this->mockAppConfig(['wopi_url' => ' http://eo ']);
+		$this->mockFetchReturns('<wopi-discovery><net-zone/></wopi-discovery>');
+
+		$this->service->refresh(force: true);
+
+		$log = new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class));
+		$this->assertNotNull($log->forEditor(' http://eo ')?->succeededAt);
+	}
+
 	public function testRefreshDoesNotStoreAnAnswerLargerThanOneMebibyte(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo']);
 		$this->withDiscoveryXml('<stored/>');

@@ -482,8 +482,7 @@ class DiscoveryService {
 		// Rewrite the internal wopi_url origin to the public_wopi_url origin so browsers can reach the editor.
 		// NC server fetches discovery via the internal Docker hostname (wopi_url); the browser must use the
 		// public hostname (public_wopi_url).  Mirrors the eurooffice DocumentServerInternalUrl/DocumentServerUrl split.
-		// Without white space a hand-set value may carry, as the stored discovery is found.
-		$internalUrl = EditorSettingsWriter::normalise($this->getEditorUrl());
+		$internalUrl = $this->getEditorUrl();
 		$publicUrl = rtrim($this->appConfig->getValueString('office', 'public_wopi_url', ''), '/');
 		if ($publicUrl !== '' && $internalUrl !== '' && str_starts_with($urlsrc, $internalUrl)) {
 			$urlsrc = $publicUrl . substr($urlsrc, strlen($internalUrl));
@@ -544,10 +543,11 @@ class DiscoveryService {
 	}
 
 	private function isCurrentEditorUrl(string $url): bool {
-		return EditorSettingsWriter::normalise($url) === EditorSettingsWriter::normalise($this->getEditorUrl());
+		return EditorSettingsWriter::normalise($url) === $this->getEditorUrl();
 	}
 
+	/** As the settings page saves it: a value set by hand may have slashes or white space around it. */
 	private function getEditorUrl(): string {
-		return rtrim($this->appConfig->getValueString('office', 'wopi_url', ''), '/');
+		return EditorSettingsWriter::normalise($this->appConfig->getValueString('office', 'wopi_url', ''));
 	}
 }
