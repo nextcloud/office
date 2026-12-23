@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Unit\Middleware;
 
 use OCA\Office\Controller\SettingsController;
 use OCA\Office\Controller\WopiController;
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\ExpiredTokenException;
@@ -39,23 +40,31 @@ final class SaveFailureMiddlewareTest extends TestCase {
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiTokenLookup $tokenLookup;
 	private SaveFailureLog $log;
+	private ITimeFactory $time;
+	private PostponedSaves&MockObject $postponedSaves;
 	private WopiRequestProof $requestProof;
 	private SaveFailureMiddleware $middleware;
 	private WopiController $controller;
 
 	protected function setUp(): void {
 		$request = $this->createMock(IRequest::class);
-		$request->method('getParam')->willReturnCallback(static fn (string $name, mixed $default = null): mixed => $name === 'access_token' ? 'tok123' : $default);
+		$request->method('getParam')->willReturnCallback(static fn (string $name, mixed $default = null): mixed => match ($name) {
+			'access_token' => 'tok123',
+			'fileId' => '82',
+			default => $default,
+		});
 		$request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->tokenLookup = new WopiTokenLookup(new AccessTokenReader($request), $this->wopiMapper);
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturn(self::NOW);
-		$this->log = new SaveFailureLog($this->fakeAppConfig(), $time);
+		$this->time = $time;
+		$this->postponedSaves = $this->createMock(PostponedSaves::class);
+		$this->log = new SaveFailureLog($this->fakeAppConfig(), $time, $this->postponedSaves);
 		$this->requestProof = new WopiRequestProof();
 		// The editor signed, as Euro-Office and Collabora do; the proof cases below change it.
 		$this->requestProof->record(WopiProofOutcome::Verified);
-		$this->middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log, $this->requestProof);
+		$this->middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log, $this->requestProof, $time);
 		$this->controller = $this->createMock(WopiController::class);
 	}
 
@@ -201,11 +210,48 @@ final class SaveFailureMiddlewareTest extends TestCase {
 		$requestProof = new WopiRequestProof();
 		$request = $this->createMock(IRequest::class);
 		$request->method('getParam')->willReturnCallback(static fn (string $name, mixed $default = null): mixed => $name === 'access_token' ? 'tok123' : $default);
-		$middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log, $requestProof);
+		$middleware = new SaveFailureMiddleware($request, $this->tokenLookup, $this->log, $requestProof, $this->time);
 		$this->tokenLookedUpAs(new Wopi());
 
 		$middleware->afterController($this->controller, 'putFile', new JSONResponse([], 403));
 
 		$this->assertNull($this->log->last());
+	}
+
+	/** The editor may send it again, so it counts only until a later save of the file is stored. */
+	public function testNotesAPostponedSaveByItsFileInsteadOfRecordingIt(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$this->postponedSaves->expects($this->once())->method('add')->with(82, self::NOW);
+
+		$this->answer('putFile', 503);
+
+		$this->assertSame([], $this->appConfigValues);
+	}
+
+	public function testDoesNotNoteAPostponedSaveThatIsNotFromTheEditor(): void {
+		$this->requestProof->record(WopiProofOutcome::Refused);
+		$this->tokenLookedUpAs(new Wopi());
+		$this->postponedSaves->expects($this->never())->method('add');
+
+		$this->answer('putFile', 503);
+	}
+
+	public function testAStoredSaveSettlesTheOnesBeforeItArrived(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$this->postponedSaves->expects($this->once())->method('settle')->with(82, self::NOW);
+		$this->middleware->beforeController($this->controller, 'putFile');
+
+		$this->answer('putFile', 200);
+	}
+
+	public function testOnlyAStoredSaveSettles(): void {
+		$this->tokenLookedUpAs(new Wopi());
+		$this->headers['X-WOPI-Override'] = 'PUT_RELATIVE';
+		$this->postponedSaves->expects($this->never())->method('settle');
+		$this->middleware->beforeController($this->controller, 'putFile');
+
+		$this->answer('putFile', 409);
+		$this->answer('executeOperation', 200);
+		$this->answer('getFile', 200);
 	}
 }

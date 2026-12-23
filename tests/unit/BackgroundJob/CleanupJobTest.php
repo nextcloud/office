@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Tests\Unit\BackgroundJob;
 
 use OCA\Office\BackgroundJob\CleanupJob;
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\WopiMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -17,10 +18,12 @@ use PHPUnit\Framework\TestCase;
 
 final class CleanupJobTest extends TestCase {
 	private WopiMapper&MockObject $wopiMapper;
+	private PostponedSaves&MockObject $postponedSaves;
 	private ITimeFactory&MockObject $time;
 
 	protected function setUp(): void {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
+		$this->postponedSaves = $this->createMock(PostponedSaves::class);
 		// A clock that stands still: only the amount of expired rows ends a run.
 		$this->time = $this->createMock(ITimeFactory::class);
 		$this->time->method('getTime')->willReturn(1_000_000);
@@ -31,7 +34,7 @@ final class CleanupJobTest extends TestCase {
 	}
 
 	private function job(): CleanupJob {
-		return new CleanupJob($this->time, $this->wopiMapper);
+		return new CleanupJob($this->time, $this->wopiMapper, $this->postponedSaves);
 	}
 
 	public function testRunsInTheQuietHours(): void {
@@ -59,13 +62,19 @@ final class CleanupJobTest extends TestCase {
 		$this->wopiMapper->method('getExpiredTokenIds')->willReturn(range(1, 500));
 		$this->wopiMapper->expects($this->once())->method('deleteByIds');
 
-		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, timeBudget: 0));
+		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, $this->postponedSaves, timeBudget: 0));
 	}
 
 	public function testAsksForBatchesOfTheConfiguredSize(): void {
 		$this->wopiMapper->expects($this->exactly(2))->method('getExpiredTokenIds')->with(2)
 			->willReturnOnConsecutiveCalls([1, 2], []);
 
-		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, batchSize: 2));
+		$this->runJob(new CleanupJob($this->time, $this->wopiMapper, $this->postponedSaves, batchSize: 2));
+	}
+
+	public function testForgetsTheSavesThatNeverCameAgain(): void {
+		$this->postponedSaves->expects($this->once())->method('forgetExpired')->with(1_000_000);
+
+		$this->runJob($this->job());
 	}
 }

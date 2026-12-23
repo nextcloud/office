@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Listener;
 
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Listener\NodeDeletedListener;
@@ -39,6 +40,7 @@ final class NodeDeletedListenerTest extends TestCase {
 
 	private WopiMapper&MockObject $wopiMapper;
 	private WopiLockMapper&MockObject $wopiLockMapper;
+	private PostponedSaves&MockObject $postponedSaves;
 	private SessionFilesInFolder&MockObject $sessionFilesInFolder;
 	private LoggerInterface&MockObject $logger;
 	private NodeDeletedListener $listener;
@@ -51,6 +53,7 @@ final class NodeDeletedListenerTest extends TestCase {
 	protected function setUp(): void {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		$this->wopiLockMapper = $this->createMock(WopiLockMapper::class);
+		$this->postponedSaves = $this->createMock(PostponedSaves::class);
 		$this->sessionFilesInFolder = $this->createMock(SessionFilesInFolder::class);
 		$this->logger = $this->createMock(LoggerInterface::class);
 		$this->wopiMapper->method('deleteByFileIds')->willReturnCallback(function (array $ids): void {
@@ -62,7 +65,7 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->lockManager = $this->createMock(ILockManager::class);
 		$this->rootFolder = $this->createMock(IRootFolder::class);
 		$this->fileAccess = $this->createMock(IFileAccess::class);
-		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class), $this->fileAccess, new LogThrottle($this->createMock(ICacheFactory::class))), $this->logger);
+		$this->listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->lockManager, $this->rootFolder, $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class), $this->fileAccess, new LogThrottle($this->createMock(ICacheFactory::class))), $this->logger, $this->postponedSaves);
 	}
 
 	private function node(int $id, string $type = FileInfo::TYPE_FILE): Node&MockObject {
@@ -172,6 +175,7 @@ final class NodeDeletedListenerTest extends TestCase {
 
 	public function testADeletedFolderTakesTheSessionsFoundUnderItBeforehand(): void {
 		$this->sessionFilesInFolder->expects($this->once())->method('find')->with(7)->willReturn([71, 72]);
+		$this->postponedSaves->expects($this->once())->method('deleteByFileIds')->with([7, 71, 72]);
 
 		$this->listener->handle(new BeforeNodeDeletedEvent($this->node(7, FileInfo::TYPE_FOLDER)));
 		$this->assertSame([], $this->deleted, 'nothing is dropped before the delete has happened');
@@ -215,7 +219,7 @@ final class NodeDeletedListenerTest extends TestCase {
 		$this->wopiMapper = $this->createMock(WopiMapper::class);
 		// An \Error, not an \Exception: the delete has happened and nothing may fail it now.
 		$this->wopiMapper->method('deleteByFileIds')->willThrowException(new \TypeError('bad row'));
-		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class))), $this->logger);
+		$listener = new NodeDeletedListener($this->wopiMapper, $this->wopiLockMapper, $this->sessionFilesInFolder, new FilesLockMirror($this->createMock(ILockManager::class), $this->createMock(IRootFolder::class), $this->wopiLockMapper, $this->logger, $this->createMock(IUserSession::class), $this->createMock(IFileAccess::class), new LogThrottle($this->createMock(ICacheFactory::class))), $this->logger, $this->postponedSaves);
 		$this->logger->expects($this->once())->method('error')
 			->with($this->anything(), $this->callback(static fn (array $context): bool => $context['rows'] === 'tokens' && $context['fileId'] === 42 && $context['exception'] instanceof \TypeError));
 

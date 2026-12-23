@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Listener;
 
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\SessionFilesInFolder;
@@ -22,7 +23,7 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Ends a deleted user's editing sessions: drops the tokens where they are the editor or the
- * file's owner, and the tokens and locks on the files in their home.
+ * file's owner, and the tokens, locks and notes of postponed saves on the files in their home.
  *
  * Their home goes without a delete event for each file, so its files are found here, before the
  * user is deleted: afterwards the home can't be reliably looked up. Registered for both events,
@@ -41,6 +42,7 @@ final class UserDeletedListener implements IEventListener {
 		private SessionFilesInFolder $sessionFilesInFolder,
 		private IMountProviderCollection $mountProviderCollection,
 		private LoggerInterface $logger,
+		private PostponedSaves $postponedSaves,
 	) {
 	}
 
@@ -76,12 +78,13 @@ final class UserDeletedListener implements IEventListener {
 		unset($this->inHome[$uid]);
 
 		// The user is already gone: a failure here must not fail the request that deleted them,
-		// and one table failing must not keep the other's rows.
+		// and one table failing must not keep the others' rows.
 		$this->dropOrLog('tokens', $uid, function () use ($uid, $fileIds): void {
 			$this->wopiMapper->deleteByUser($uid);
 			$this->wopiMapper->deleteByFileIds($fileIds);
 		});
 		$this->dropOrLog('locks', $uid, fn () => $this->wopiLockMapper->deleteByFileIds($fileIds));
+		$this->dropOrLog('postponed saves', $uid, fn () => $this->postponedSaves->deleteByFileIds($fileIds));
 	}
 
 	/** @param callable(): void $drop */

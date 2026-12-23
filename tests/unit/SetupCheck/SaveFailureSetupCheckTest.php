@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\SetupCheck;
 
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Service\SaveFailure;
 use OCA\Office\Service\SaveFailureLog;
 use OCA\Office\SetupCheck\SaveFailureSetupCheck;
@@ -25,7 +26,7 @@ final class SaveFailureSetupCheckTest extends TestCase {
 	private SaveFailureSetupCheck $check;
 
 	protected function setUp(): void {
-		$this->log = new SaveFailureLog($this->fakeAppConfig(), $this->fakeClock());
+		$this->log = new SaveFailureLog($this->fakeAppConfig(), $this->fakeClock(), $this->createMock(PostponedSaves::class));
 		$this->check = new SaveFailureSetupCheck($this->log, $this->fakeClock(), $this->fakeDateTimeFormatter(), $this->fakeL10n());
 	}
 

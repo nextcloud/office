@@ -13,6 +13,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Handler\CurlMultiHandler;
 use GuzzleHttp\Promise\PromiseInterface;
 use OC\Lock\DBLockingProvider;
+use OCA\Office\Db\PostponedSaves;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Constants;
 use OCP\Files\File;
@@ -36,6 +37,12 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 
 	/** What the last save sent. */
 	private string $body = '';
+
+	/** Some of these saves never come again; the setup check would go on showing them. */
+	protected function tearDown(): void {
+		Server::get(PostponedSaves::class)->forgetExpired(time() + 2 * PostponedSaves::KEPT);
+		parent::tearDown();
+	}
 
 	public function testASaveDuringAShortDownloadIsWrittenOnceItEnds(): void {
 		$this->userFolder($this->u1)->newFolder('/reports');

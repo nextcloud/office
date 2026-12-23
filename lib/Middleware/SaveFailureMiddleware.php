@@ -18,6 +18,7 @@ use OCA\Office\Service\WopiTokenLookup;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Middleware;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IRequest;
 
 /**
@@ -29,15 +30,24 @@ use OCP\IRequest;
  * fill the overview. When the editor signs its requests, the request must also be signed: a
  * token alone, as a share guest can copy it out of the browser, doesn't write the record, so it
  * can't fill the overview or hold off a real failure. The proof check logs what it refuses. 501
- * is not a refused save but an operation office doesn't offer.
+ * is not a refused save but an operation office doesn't offer. 503 asks the editor to try again, so
+ * a save that is stored afterwards takes it out of the overview.
  */
 final class SaveFailureMiddleware extends Middleware {
+	private ?int $arrived = null;
+
 	public function __construct(
 		private IRequest $request,
 		private WopiTokenLookup $tokenLookup,
 		private SaveFailureLog $log,
 		private WopiRequestProof $requestProof,
+		private ITimeFactory $timeFactory,
 	) {
+	}
+
+	#[\Override]
+	public function beforeController($controller, $methodName): void {
+		$this->arrived = $this->timeFactory->getTime();
 	}
 
 	#[\Override]
@@ -46,14 +56,27 @@ final class SaveFailureMiddleware extends Middleware {
 			return $response;
 		}
 		$status = $response->getStatus();
+		if ($status === Http::STATUS_OK && $methodName === 'putFile' && $this->arrived !== null) {
+			$this->log->stored($this->fileId(), $this->arrived);
+			return $response;
+		}
 		if ($status < 400 || $status === Http::STATUS_NOT_IMPLEMENTED) {
 			return $response;
 		}
 		$operation = $this->saveOperation($methodName);
 		if ($operation !== null && $this->fromTheEditor() && $this->tokenLookup->foundIssuedToken()) {
-			$this->log->record($operation, $status);
+			if ($status === Http::STATUS_SERVICE_UNAVAILABLE && $operation === SaveFailure::PUT_FILE) {
+				$this->log->postponed($this->fileId());
+			} else {
+				$this->log->record($operation, $status);
+			}
 		}
 		return $response;
+	}
+
+	/** The gate has compared it with the token's by the time a save is stored or answered with 503. */
+	private function fileId(): int {
+		return (int)$this->request->getParam('fileId');
 	}
 
 	private function fromTheEditor(): bool {

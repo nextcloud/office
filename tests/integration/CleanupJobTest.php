@@ -17,6 +17,7 @@ namespace OCA\Office\Tests\Integration;
 use OCA\Office\BackgroundJob\CleanupJob;
 use OCA\Office\BackgroundJob\ReleaseExpiredLocksJob;
 use OCA\Office\BackgroundJob\RetryStuckLocksJob;
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\UnknownTokenException;
@@ -142,6 +143,7 @@ class CleanupJobTest extends IntegrationTestCase {
 		return new CleanupJob(
 			Server::get(ITimeFactory::class),
 			Server::get(WopiMapper::class),
+			Server::get(PostponedSaves::class),
 			batchSize: 2,
 			timeBudget: $timeBudget,
 		);

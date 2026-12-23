@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
+use OCA\Office\Db\PostponedSaves;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
 
@@ -17,6 +19,9 @@ use OCP\IAppConfig;
  * The last save from the editor that office refused, kept in app config for the setup check.
  * Editors such as Euro-Office tell nobody when a save is refused, so this is where an admin
  * learns of it. Only the operation, the status and the time are kept: no file, path or user.
+ *
+ * A PutFile answered with 503 is kept apart, by file ID, because the editor may send it again: it
+ * counts as refused only until a later save of that file is stored (PostponedSaves).
  */
 final class SaveFailureLog {
 	// Not lazy: a few dozen bytes, and the WOPI request that records a failure then reads and
@@ -31,6 +36,7 @@ final class SaveFailureLog {
 	public function __construct(
 		private IAppConfig $appConfig,
 		private ITimeFactory $timeFactory,
+		private PostponedSaves $postponed,
 	) {
 	}
 
@@ -43,7 +49,7 @@ final class SaveFailureLog {
 	public function record(string $operation, int $status): void {
 		try {
 			$now = $this->timeFactory->getTime();
-			$last = $this->last();
+			$last = $this->lastRecorded();
 			if ($last !== null && $last->at > $now - self::REWRITE_AFTER && $last->at <= $now) {
 				return;
 			}
@@ -54,7 +60,37 @@ final class SaveFailureLog {
 		}
 	}
 
+	/** Remember a PutFile answered with 503. Never throws, as record(). */
+	public function postponed(int $fileId): void {
+		try {
+			$this->postponed->add($fileId, $this->timeFactory->getTime());
+		} catch (\Throwable) {
+			// As in record().
+		}
+	}
+
+	/**
+	 * A PutFile was stored. Never throws, as record().
+	 *
+	 * @param int $arrived when it reached the server
+	 */
+	public function stored(int $fileId, int $arrived): void {
+		try {
+			$this->postponed->settle($fileId, $arrived);
+		} catch (\Throwable) {
+			// As in record(). The overview then goes on showing a save that was stored after all.
+		}
+	}
+
 	public function last(): ?SaveFailure {
+		$recorded = $this->lastRecorded();
+		$postponedAt = $this->postponed->lastAt();
+		return $postponedAt !== null && $postponedAt > ($recorded->at ?? 0)
+			? new SaveFailure(SaveFailure::PUT_FILE, Http::STATUS_SERVICE_UNAVAILABLE, $postponedAt)
+			: $recorded;
+	}
+
+	private function lastRecorded(): ?SaveFailure {
 		return SaveFailure::fromArray($this->appConfig->getValueArray(Application::APP_ID, self::CONFIG));
 	}
 }
