@@ -14,6 +14,7 @@ use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Exception\FreeNameNotAllowedException;
 use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\WopiRequestRefused;
+use OCA\Office\Http\ClosingSave;
 use OCA\Office\Http\SpooledBody;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
@@ -264,7 +265,6 @@ class WopiController extends Controller {
 		int $fileId,
 	): JSONResponse {
 		$file = $this->context()->file;
-		$mtimeOnArrival = $file->getMTime();
 
 		// A save without the lock is refused before its body is copied, and the lock is checked
 		// again before the write. PHP usually has the whole body before the script starts, so
@@ -275,6 +275,8 @@ class WopiController extends Controller {
 		}
 
 		try {
+			$versionOnArrival = $this->versionOrNull($file);
+			$timeOnArrival = $file->getMTime();
 			$spooled = $this->receiveBody('PutFile', $fileId, self::freeSpaceAt($file));
 			if ($spooled instanceof JSONResponse) {
 				return $spooled;
@@ -282,7 +284,7 @@ class WopiController extends Controller {
 
 			try {
 				// The wait comes before the checks: they must see the file as it is afterwards.
-				$saved = $this->readerWait->whenWritable($file, $this->isClosingSave(), fn (bool $waited): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $waited ? $mtimeOnArrival : null));
+				$saved = $this->readerWait->whenWritable($file, ClosingSave::is($this->request), fn (): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $versionOnArrival, $timeOnArrival));
 				if ($saved instanceof JSONResponse) {
 					return $saved;
 				}
@@ -305,19 +307,11 @@ class WopiController extends Controller {
 		}
 
 		$response = new JSONResponse(['LastModifiedTime' => $this->toISO8601($file->getMTime())]);
-		try {
-			// Read once the write has let go of the file: a write by someone else just after it can be counted
-			// in here, unless the lock provider keeps the file locked until the request ends (the database one does).
-			$response->addHeader('X-WOPI-ItemVersion', $this->fileVersion->of($file));
-		} catch (\Throwable $e) {
-			// The document is saved: an error here must not tell the editor otherwise.
-			$context = ['fileId' => $fileId, 'exception' => $e];
-			// One key for all files: a table that can't be read fails for each of them.
-			if ($this->logThrottle->allows('version-after-save-failed', 3600)) {
-				$this->logger->error('Could not work out the version of file {fileId} after a save (repeats within an hour, for any file, are logged at debug level)', $context);
-			} else {
-				$this->logger->debug('Could not work out the version of file {fileId} after a save', $context);
-			}
+		// Read once the write has let go of the file: a write by someone else just after it can be counted
+		// in here, unless the lock provider keeps the file locked until the request ends (the database one does).
+		$version = $this->versionOrNull($file);
+		if ($version !== null) {
+			$response->addHeader('X-WOPI-ItemVersion', $version);
 		}
 		return $response;
 	}
@@ -325,12 +319,13 @@ class WopiController extends Controller {
 	/**
 	 * The last checks of a PutFile and its write.
 	 *
-	 * @param ?int $unchangedSince the mtime $file must still have, if the save had to wait
+	 * @param ?string $versionOnArrival what versionOrNull() gave when the save arrived
+	 * @param int $timeOnArrival the file's modification time then
 	 * @return File|JSONResponse the file as written, or the answer refusing the save
 	 * @throws WopiRequestRefused
 	 * @throws LockedException
 	 */
-	private function checkAndWrite(int $fileId, File $file, SpooledBody $spooled, ?int $unchangedSince): File|JSONResponse {
+	private function checkAndWrite(int $fileId, File $file, SpooledBody $spooled, ?string $versionOnArrival, int $timeOnArrival): File|JSONResponse {
 		$saveLock = null;
 		try {
 			// Before the file is looked up again, so that what is found can't change until the write.
@@ -365,10 +360,13 @@ class WopiController extends Controller {
 				$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
 				return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
 			}
-			// What changed the file during a wait can be a newer save of the same session: refused, as
-			// it was when a save didn't wait. Not the save Euro-Office sends on closing: it contains all
-			// the earlier ones, and no other save comes after it.
-			if ($unchangedSince !== null && !$this->isClosingSave() && $coolTimestamp === '' && $file->getMTime() !== $unchangedSince) {
+			// What changed the file since this save arrived can be a newer save of the same session, which
+			// must stay: Euro-Office sends the save on closing without waiting for the answer to an
+			// earlier one (read). That one is written in any case: it contains all the earlier ones of its
+			// session, and none comes after it there. A session opened since then has the same lock ID, so
+			// a newer save of that one can't be told apart here. Compared by Version, as times are in whole
+			// seconds.
+			if ($coolTimestamp === '' && !ClosingSave::is($this->request) && $this->changedSince($versionOnArrival, $timeOnArrival, $file)) {
 				$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
 				return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
 			}
@@ -406,9 +404,26 @@ class WopiController extends Controller {
 		return $freeSpace !== false && $freeSpace >= 0 && $freeSpace < PHP_INT_MAX ? (int)$freeSpace : null;
 	}
 
-	/** The save Euro-Office sends once the last person has left. */
-	private function isClosingSave(): bool {
-		return $this->request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
+	/** A save isn't refused because writes couldn't be counted, now or when it arrived: the time then has to do. */
+	private function changedSince(?string $version, int $time, File $file): bool {
+		$now = $version === null ? null : $this->versionOrNull($file);
+		return $now === null ? $file->getMTime() !== $time : $now !== $version;
+	}
+
+	/** null if it can't be worked out, which is logged and must not fail the save. */
+	private function versionOrNull(File $file): ?string {
+		try {
+			return $this->fileVersion->of($file);
+		} catch (\Throwable $e) {
+			$context = ['fileId' => $file->getId(), 'exception' => $e];
+			// One key for all files: a table that can't be read fails for each of them.
+			if ($this->logThrottle->allows('version-during-save-failed', 3600)) {
+				$this->logger->error('Could not work out the version of file {fileId} during a save (repeats within an hour, for any file, are logged at debug level)', $context);
+			} else {
+				$this->logger->debug('Could not work out the version of file {fileId} during a save', $context);
+			}
+			return null;
+		}
 	}
 
 	private static function fits(SpooledBody $spooled, Node $node): bool {

@@ -40,40 +40,40 @@ final class ReaderWait {
 	 * versions app store a version before it finds the file locked.
 	 *
 	 * The file and the rights to it can have changed during a wait: $write looks both up again
-	 * (WopiSessionAccess::reread()).
+	 * (WopiSessionAccess::reread()). No other save of the file runs meanwhile, so that what $write finds
+	 * about earlier ones still holds when it writes.
 	 *
 	 * One save waits for a file at a time, so that many saves of one file don't take up the PHP workers.
 	 *
 	 * @template T
-	 * @param \Closure(bool): T $write gets whether it had to wait
 	 * @param bool $closing whether the editor sends nothing after this save. It may wait beside another
 	 *                      one: it holds the newer content, which would be lost if only the other were stored.
+	 * @param \Closure(): T $write
 	 * @return T
 	 * @throws WopiRequestRefused if the file is still in use after the wait, or another save waits for it
 	 * @throws LockedException if someone locked the file in Files: that doesn't pass within seconds
 	 */
 	public function whenWritable(File $file, bool $closing, \Closure $write): mixed {
-		$tries = $this->inUse($file) === null ? 1 : $this->wait($file, 1, $closing);
-		try {
-			return $write($tries > 1);
-		} catch (LockedException $e) {
-			if (self::isSetInFiles($e)) {
-				throw $e;
+		$tries = $this->hold($file) === null ? 1 : $this->wait($file, 1, $closing);
+		for ($writes = 1; ; $writes++) {
+			try {
+				return $write();
+			} catch (LockedException $e) {
+				if (self::isSetInFiles($e)) {
+					throw $e;
+				}
+				if ($writes === 2 || $tries >= self::ATTEMPTS) {
+					throw WopiRequestRefused::busy('The file is in use', $e);
+				}
+			} finally {
+				$this->letGo($file);
 			}
-			if ($tries >= self::ATTEMPTS) {
-				throw WopiRequestRefused::busy('The file is in use', $e);
-			}
-		}
-		$this->wait($file, $tries, $closing);
-		try {
-			return $write(true);
-		} catch (LockedException $e) {
-			throw self::isSetInFiles($e) ? $e : WopiRequestRefused::busy('The file is in use', $e);
+			$tries = $this->wait($file, $tries, $closing);
 		}
 	}
 
 	/**
-	 * Returns once $file could be written. The place is given back before the write: a save that meets
+	 * Returns once this save holds $file. The place is given back before the write: a save that meets
 	 * this one being written may wait for it.
 	 *
 	 * @param int $tries how many there were before
@@ -91,7 +91,7 @@ final class ReaderWait {
 			for (; ;) {
 				$this->sleeper->sleep(self::RETRY_MICROSECONDS);
 				$tries++;
-				$inUse = $this->inUse($file);
+				$inUse = $this->hold($file);
 				if ($inUse === null) {
 					return $tries;
 				}
@@ -102,6 +102,38 @@ final class ReaderWait {
 		} finally {
 			$this->lockingProvider->releaseLock($place, ILockingProvider::LOCK_EXCLUSIVE);
 		}
+	}
+
+	/**
+	 * Keeps other saves out, if nobody uses the file. Core's own lock can't do that: the write takes
+	 * it itself and would find it taken.
+	 *
+	 * @return ?LockedException null if this save now holds the file
+	 */
+	private function hold(File $file): ?LockedException {
+		try {
+			$this->lockingProvider->acquireLock(self::savingKey($file), ILockingProvider::LOCK_EXCLUSIVE);
+		} catch (LockedException $e) {
+			return $e;
+		}
+		$held = false;
+		try {
+			$inUse = $this->inUse($file);
+			$held = $inUse === null;
+			return $inUse;
+		} finally {
+			if (!$held) {
+				$this->letGo($file);
+			}
+		}
+	}
+
+	private function letGo(File $file): void {
+		$this->lockingProvider->releaseLock(self::savingKey($file), ILockingProvider::LOCK_EXCLUSIVE);
+	}
+
+	private static function savingKey(File $file): string {
+		return 'office/saving/' . $file->getId();
 	}
 
 	/**

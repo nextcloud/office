@@ -157,6 +157,7 @@ final class WopiControllerLockTest extends TestCase {
 	private array $lockBalance = ['taken' => 0, 'released' => 0];
 	private int $mtime = self::MTIME;
 	private WriteCounts&MockObject $writeCounts;
+	private int $countedWrites = 7;
 	/** Whether a body from watchedBody() has been read to its end. */
 	private bool $bodyRead = false;
 	/** @var list<string> Names the admin has forbidden, on top of the server's always-forbidden characters. */
@@ -166,7 +167,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	protected function setUp(): void {
 		$this->writeCounts = $this->createMock(WriteCounts::class);
-		$this->writeCounts->method('of')->willReturn(7);
+		$this->writeCounts->method('of')->willReturnCallback(fn (): int => $this->countedWrites);
 		$throttleCaches = $this->createMock(ICacheFactory::class);
 		$throttleCaches->method('createLocal')->willReturn($this->throttleCache = new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
@@ -644,7 +645,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->writeCounts = $this->createMock(WriteCounts::class);
 		$this->writeCounts->method('of')->willThrowException(new \RuntimeException('no database'));
 		$this->logger->expects($this->once())->method('error');
-		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('version of file'));
+		$this->logger->expects($this->exactly(3))->method('debug')->with($this->stringContains('version of file'));
 
 		$this->putFile([]);
 		$this->putFile([]);
@@ -868,6 +869,31 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile($headers)->getStatus());
 	}
 
+	/** @return array<string, array{int, int, int}> which read of the count fails, the file's time after the wait, and the answer */
+	public static function readsOfTheCount(): array {
+		return [
+			'when the save arrives' => [1, self::MTIME, Http::STATUS_OK],
+			'when the save arrives, and the file changed' => [1, self::SAVED_MTIME, Http::STATUS_CONFLICT],
+			'before the write' => [2, self::MTIME, Http::STATUS_OK],
+			'before the write, and the file changed' => [2, self::SAVED_MTIME, Http::STATUS_CONFLICT],
+		];
+	}
+
+	/** One failed read must not look like a change; a real one still shows in the time. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('readsOfTheCount')]
+	public function testASaveIsJudgedByTheTimeWhenTheCountCannotBeReadOnce(int $failing, int $mtime, int $status): void {
+		$reads = 0;
+		$this->writeCounts = $this->createMock(WriteCounts::class);
+		$this->writeCounts->method('of')->willReturnCallback(static function () use (&$reads, $failing): int {
+			return ++$reads === $failing ? throw new \RuntimeException('no database') : 7;
+		});
+		$this->readBy($this->lockedFileForPut(expectWrite: null), tries: 1, meanwhile: function () use ($mtime): void {
+			$this->mtime = $mtime;
+		});
+
+		$this->assertSame($status, $this->putFile([])->getStatus());
+	}
+
 	/** As core: the file can't be locked for writing for the first $tries tries. */
 	private function readBy(File&MockObject $file, int $tries, ?\Closure $meanwhile = null): void {
 		$file->method('lock')->willReturnCallback(function (int $type) use (&$tries, $meanwhile): void {
@@ -944,15 +970,31 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['COOLStatusCode' => 1010], $response->getData());
 	}
 
-	/** Only a save that had to wait for the file is refused for that. */
-	public function testAFileChangedWhileTheBodyIsCopiedIsOverwrittenForEuroOffice(): void {
-		$this->lockedFileForPut(expectWrite: true);
+	/** @return array<string, array{\Closure(self): void}> */
+	public static function changesWhileTheBodyIsCopied(): array {
+		return [
+			'in another second' => [static function (self $test): void {
+				$test->mtime++;
+			}],
+			'in the same second' => [static function (self $test): void {
+				$test->countedWrites++;
+			}],
+		];
+	}
 
-		$response = $this->putFileWhile(['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO], function (): void {
-			$this->mtime++;
-		});
+	/** What changed it can be the closing save, which Euro-Office sends without waiting for an earlier one. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('changesWhileTheBodyIsCopied')]
+	public function testAFileChangedWhileTheBodyIsCopiedIsOverwrittenByTheClosingSaveOnly(\Closure $change): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$headers = ['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO];
 
-		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$earlier = $this->putFileWhile($headers + ['X-LOOL-WOPI-IsExitSave' => 'false'], fn () => $change($this));
+		$this->assertSame(Http::STATUS_CONFLICT, $earlier->getStatus());
+		$this->assertSame(0, $this->writes);
+
+		$closing = $this->putFileWhile($headers + ['X-LOOL-WOPI-IsExitSave' => 'true'], fn () => $change($this));
+		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
+		$this->assertSame(1, $this->writes);
 	}
 
 	public function testTheBodyThatArrivedIsWhatIsWritten(): void {

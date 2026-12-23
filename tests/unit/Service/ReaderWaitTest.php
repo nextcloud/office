@@ -28,6 +28,9 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 final class ReaderWaitTest extends TestCase {
+	/** What a try leaves behind when the file is in use. */
+	private const array FAILED_TRY = ['take office/saving/7', 'give back office/saving/7'];
+
 	/** @var list<string> what the wait did, in order */
 	private array $events = [];
 
@@ -89,13 +92,13 @@ final class ReaderWaitTest extends TestCase {
 	public function testAFileNobodyUsesIsNotWaitedFor(): void {
 		$this->assertFalse($this->waited($this->file()));
 
-		$this->assertSame(['lock file', 'unlock file'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAFileInUseIsTriedAgainUntilItIsFree(): void {
 		$this->assertTrue($this->waited($this->file(busyFor: 2)));
 
-		$this->assertSame(['take office/waiting-save/7', 'sleep 250000', 'sleep 250000', 'lock file', 'unlock file', 'give back office/waiting-save/7'], $this->events);
+		$this->assertSame([...self::FAILED_TRY, 'take office/waiting-save/7', 'sleep 250000', ...self::FAILED_TRY, 'sleep 250000', 'take office/saving/7', 'lock file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAFileInUseForTooLongIsReportedAsBusy(): void {
@@ -104,7 +107,7 @@ final class ReaderWaitTest extends TestCase {
 			$this->fail('not refused');
 		} catch (WopiRequestRefused $e) {
 			$this->assertSame(503, $e->status);
-			$this->assertSame(['take office/waiting-save/7', ...array_fill(0, 20, 'sleep 250000'), 'give back office/waiting-save/7'], $this->events);
+			$this->assertSame([...self::FAILED_TRY, 'take office/waiting-save/7', ...array_merge(...array_fill(0, 20, ['sleep 250000', ...self::FAILED_TRY])), 'give back office/waiting-save/7'], $this->events);
 		}
 	}
 
@@ -113,7 +116,7 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->waited($this->file(storage: $storage, internalPath: ''));
 
-		$this->assertSame(['lock owner', 'unlock owner'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock owner', 'unlock owner', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAFileInASharedFolderIsLockedAsItIs(): void {
@@ -121,7 +124,7 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->waited($this->file(storage: $storage, internalPath: 'report.docx'));
 
-		$this->assertSame(['lock file', 'unlock file'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAShareWhoseOwnerHasNoFileIsLockedAsItIs(): void {
@@ -129,20 +132,19 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->waited($this->file(storage: $storage, internalPath: ''));
 
-		$this->assertSame(['lock file', 'unlock file'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
 	/** Core stores a version on each write it refuses, so there is one second try and no third. */
 	public function testAWriteThatIsLockedOutIsTriedOnceMore(): void {
-		$tries = [];
-		$write = function (bool $waited) use (&$tries): string {
-			$tries[] = $waited;
-			return count($tries) < 2 ? throw new LockedException('files/report.docx') : 'written';
+		$tries = 0;
+		$write = static function () use (&$tries): string {
+			return ++$tries < 2 ? throw new LockedException('files/report.docx') : 'written';
 		};
 
 		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), false, $write));
-		$this->assertSame([false, true], $tries, 'the second try knows that it waited');
-		$this->assertSame(['lock file', 'unlock file', 'take office/waiting-save/7', 'sleep 250000', 'lock file', 'unlock file', 'give back office/waiting-save/7'], $this->events);
+		$this->assertSame(2, $tries);
+		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7', 'take office/waiting-save/7', 'sleep 250000', 'take office/saving/7', 'lock file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAWriteLockedOutTwiceIsReportedAsBusy(): void {
@@ -199,16 +201,38 @@ final class ReaderWaitTest extends TestCase {
 		} catch (WopiRequestRefused $e) {
 			$this->assertFalse($waits, 'it was refused');
 			$this->assertSame(503, $e->status);
-			$this->assertSame([], $this->events, 'refused at once');
+			$this->assertSame(self::FAILED_TRY, $this->events, 'refused at once');
 		}
 		$this->assertSame([$taken], $this->taken, 'the place of the other save is left alone, its own given back');
 	}
 
-	/** A closing save that arrives during a long write must be able to wait for it. */
-	public function testThePlaceIsFreeWhileTheSaveIsWritten(): void {
+	/** A closing save that arrives during a long write must be able to wait for it, but not write meanwhile. */
+	public function testWhileASaveIsWrittenAnotherCanWaitButNotWrite(): void {
 		$this->waitFor()->whenWritable($this->file(busyFor: 1), false, function (): void {
-			$this->assertSame([], $this->taken);
+			$this->assertSame(['office/saving/7'], $this->taken);
 		});
+		$this->assertSame([], $this->taken);
+	}
+
+	public function testASaveWaitsWhileAnotherIsWritten(): void {
+		$this->taken = ['office/saving/7'];
+		try {
+			$this->waited($this->file());
+			$this->fail('not refused');
+		} catch (WopiRequestRefused $e) {
+			$this->assertSame(503, $e->status);
+			$this->assertCount(20, array_keys($this->events, 'sleep 250000', true));
+			$this->assertNotContains('lock file', $this->events);
+		}
+	}
+
+	public function testTheFileIsLetGoWhenTheWriteFails(): void {
+		try {
+			$this->waitFor()->whenWritable($this->file(), false, static fn (): never => throw new \RuntimeException('storage gone'));
+			$this->fail('no exception');
+		} catch (\RuntimeException) {
+			$this->assertSame([], $this->taken);
+		}
 	}
 
 	public function testThePlaceIsGivenBackWhenTheWaitFails(): void {
@@ -253,11 +277,12 @@ final class ReaderWaitTest extends TestCase {
 			$this->assertSame($locked, $e);
 		}
 		$this->assertSame(1, $tries);
-		$this->assertSame(['lock file', 'unlock file'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
-	/** Whether the write was told that it had to wait. */
+	/** Whether the write had to wait. */
 	private function waited(File $file, bool $closing = false): bool {
-		return $this->waitFor()->whenWritable($file, $closing, static fn (bool $waited): bool => $waited);
+		$this->waitFor()->whenWritable($file, $closing, static fn (): string => 'written');
+		return in_array('sleep 250000', $this->events, true);
 	}
 }

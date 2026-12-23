@@ -134,6 +134,59 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
 	}
 
+	/** @return array<string, array{float}> how many seconds into the earlier save's wait the closing one arrives */
+	public static function arrivals(): array {
+		return ['at its start' => [0.0], 'in the middle' => [2.0], 'near its end' => [3.5]];
+	}
+
+	/** Euro-Office doesn't wait for the answer to an earlier save, and either can get to the file first. */
+	#[DataProvider('arrivals')]
+	public function testOfTwoWaitingSavesTheClosingOneIsWhatStays(float $after): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
+		$closing = $save;
+		$closing[1]['X-LOOL-WOPI-IsExitSave'] = 'true';
+		$closed = null;
+
+		$earlier = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, function () use (&$closed, $closing, $after): void {
+			usleep((int)($after * 1_000_000));
+			$closed = $this->sendUntilItWaits($closing);
+		});
+
+		$this->assertStatus(200, $closed?->wait(), 'the closing PutFile');
+		$this->assertContains($earlier->getStatusCode(), [200, 409, 503], 'written before the closing one, or not at all');
+		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	public function testASecondSaveIsToldToComeAgainWhileOneWaits(): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
+		$first = '';
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, function () use ($save, &$first): void {
+			$first = $this->body;
+			$started = microtime(true);
+			$second = static::$http->post($save[0], ['headers' => $save[1], 'body' => 'second']);
+			$this->assertStatus(503, $second, 'the second PutFile');
+			$this->assertSame('5', $second->getHeaderLine('Retry-After'));
+			$this->assertFalse($second->hasHeader('X-WOPI-Lock'), 'it is no lock conflict');
+			$this->assertLessThan(3, microtime(true) - $started, 'it did not wait');
+		});
+
+		$this->assertStatus(200, $response, 'the first PutFile');
+		$this->assertSame($first, $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	public function testASaveIsToldToComeAgainWhenTheDownloadTakesTooLong(): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, static fn () => sleep(6));
+
+		$this->assertStatus(503, $response, 'PutFile');
+		$this->assertSame('5', $response->getHeaderLine('Retry-After'));
+		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/reports/owner-name.odt'));
+		$again = static::$http->post($save[0], ['headers' => $save[1], 'body' => 'sent again']);
+		$this->assertStatus(200, $again, 'the same PutFile, sent again');
+	}
+
 	/** Past the lock this test holds and office's own in Files, as a writer does between two of the save's tries. */
 	private function change(File $file, int $seconds = 60): void {
 		$path = $file->getStorage()->getLocalFile($file->getInternalPath());
