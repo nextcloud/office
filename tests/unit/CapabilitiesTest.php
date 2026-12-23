@@ -48,7 +48,7 @@ final class CapabilitiesTest extends TestCase {
 		// The capability is built into every page load: it never asks the editor.
 		$discovery->expects($this->never())->method('refresh');
 		$discovery->expects($this->never())->method('ensureAvailable');
-		$discovery->expects($this->never())->method('refreshProofKeys');
+		$discovery->expects($this->never())->method('refreshKnownEditor');
 
 		return $this->capabilityObject($appManager, $userSession, $discovery)->getCapabilities();
 	}

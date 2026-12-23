@@ -59,6 +59,12 @@ final class DiscoveryServiceTest extends TestCase {
 	private int $fetches = 0;
 	/** @var list<string> The app config keys read, in order. */
 	private array $readKeys = [];
+	/** @var array<string, string> What another process wrote, unseen until the cache is dropped. */
+	private array $writtenElsewhere = [];
+	/** @var list<string> The app config keys written or deleted, in order. */
+	private array $writtenKeys = [];
+	/** The key whose write stops the run, as a killed process or a lost database connection would. */
+	private ?string $stopBeforeWriting = null;
 
 	protected function setUp(): void {
 		$this->clientService = $this->createMock(IClientService::class);
@@ -79,7 +85,11 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->appConfig->method('setValueString')->willReturnCallback($write);
 		$this->appConfig->method('setValueInt')->willReturnCallback($write);
 		$this->appConfig->method('setValueArray')->willReturnCallback($write);
+		$this->appConfig->method('clearCache')->willReturnCallback(function (): void {
+			$this->config = array_replace($this->config, $this->writtenElsewhere);
+		});
 		$this->appConfig->method('deleteKey')->willReturnCallback(function (string $app, string $key): void {
+			$this->writtenKeys[] = $key;
 			unset($this->config[$key], $this->lazyKeys[$key]);
 		});
 		$this->logger = $this->createMock(LoggerInterface::class);
@@ -111,7 +121,6 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->cacheFactory,
 			$this->appConfig,
 			$this->logger,
-			$time,
 			$this->windowClaims,
 			new DiscoveryFetchLog($this->appConfig, $time, $this->createMock(LoggerInterface::class)),
 		);
@@ -126,7 +135,11 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	private function write(string $key, mixed $value, bool $lazy): bool {
+		if ($key === $this->stopBeforeWriting) {
+			throw new \RuntimeException('stopped');
+		}
 		$changed = ($this->config[$key] ?? null) !== $value;
+		$this->writtenKeys[] = $key;
 		$this->config[$key] = $value;
 		$this->lazyKeys[$key] = $lazy;
 		return $changed;
@@ -200,6 +213,14 @@ final class DiscoveryServiceTest extends TestCase {
 	public function testGetReturnsTheStoredDocumentWithoutFetching(): void {
 		$this->withDiscoveryXml('<stored/>');
 		$this->clientService->expects($this->never())->method('newClient');
+
+		$this->assertSame('<stored/>', $this->service->get());
+	}
+
+	/** A URL set by hand may carry white space or slashes; saving it clean is the same editor. */
+	public function testGetFindsADocumentStoredUnderAnotherSpellingOfTheSameAddress(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->write('discovery', " http://eo/ \n<stored/>", lazy: true);
 
 		$this->assertSame('<stored/>', $this->service->get());
 	}
@@ -367,22 +388,6 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertFalse($this->service->refresh(force: true));
 		$this->assertSame(self::SIGNING, $this->service->get());
-		$this->now += 3600;
-		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
-	}
-
-	public function testKeysKnownWithoutAStoredDocumentAreNotDroppedByOneWithout(): void {
-		// After the upgrade, before the first fetch: keys learned from the old memcache copy.
-		$this->mockAppConfig([
-			'wopi_url' => 'http://eo',
-			'proof_keys' => 'Q3Vy|AQAB|T2xk|AQAB',
-			'proof_keys_checked_at' => $this->now,
-		]);
-		$this->mockFetchReturns('<wopi-discovery/>');
-
-		$this->assertFalse($this->service->refresh(force: true));
-		$this->assertNull($this->service->get());
-		$this->now += 3600;
 		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
 	}
 
@@ -399,6 +404,34 @@ final class DiscoveryServiceTest extends TestCase {
 
 		$this->assertSame('<wopi-discovery/>', $this->service->get());
 		$this->assertNull($this->service->getProofKeys());
+	}
+
+	public function testRefreshReadsFromTheAddressWithoutTheWhiteSpaceAroundIt(): void {
+		$this->mockAppConfig(['wopi_url' => " http://eo/ \n"]);
+		$asked = [];
+		$client = $this->createMock(IClient::class);
+		$client->method('get')->willReturnCallback(function (string $url) use (&$asked): IResponse {
+			$asked[] = $url;
+			$response = $this->createMock(IResponse::class);
+			$response->method('getBody')->willReturn(self::stream('<wopi-discovery><net-zone/></wopi-discovery>'));
+			return $response;
+		});
+		$this->clientService->method('newClient')->willReturn($client);
+
+		$this->assertTrue($this->service->refresh(force: true));
+
+		$this->assertSame(['http://eo/hosting/discovery'], $asked);
+	}
+
+	/** The setup checks look the record of a fetch up by the address as it is set. */
+	public function testTheFetchRecordIsFoundByTheAddressAsItIsSet(): void {
+		$this->mockAppConfig(['wopi_url' => ' http://eo ']);
+		$this->mockFetchReturns('<wopi-discovery><net-zone/></wopi-discovery>');
+
+		$this->service->refresh(force: true);
+
+		$log = new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class));
+		$this->assertNotNull($log->forEditor(' http://eo ')?->succeededAt);
 	}
 
 	public function testRefreshDoesNotStoreAnAnswerLargerThanOneMebibyte(): void {
@@ -908,7 +941,6 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->cacheFactory,
 			$appConfig,
 			$this->logger,
-			$this->createMock(ITimeFactory::class),
 			$this->windowClaims,
 			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
@@ -936,7 +968,6 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->cacheFactory,
 			$appConfig,
 			$this->logger,
-			$this->createMock(ITimeFactory::class),
 			$this->windowClaims,
 			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
 		);
@@ -1186,6 +1217,22 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertStringStartsWith('https://eo.public.example.com/hosting/wopi/word/edit?wopisrc=', $url);
 	}
 
+	/** Set by hand, the address may have white space around it, and its discovery is still used. */
+	public function testBuildEditorUrlSwapsToPublicWopiUrlWithWhiteSpaceAroundTheAddress(): void {
+		$this->mockAppConfig([
+			'wopi_url' => ' http://eo/ ',
+			'public_wopi_url' => 'https://eo.public.example.com',
+		]);
+
+		$url = $this->service->buildEditorUrl(
+			'http://eo/hosting/wopi/word/edit?<wopisrc=WOPI_SOURCE&>&',
+			'http://nc.local/wopi',
+			'tok',
+		);
+
+		$this->assertStringStartsWith('https://eo.public.example.com/hosting/wopi/word/edit?wopisrc=', $url);
+	}
+
 	public function testBuildEditorUrlLeavesUrlsrcUnchangedWhenNotMatchingInternalPrefix(): void {
 		$this->mockAppConfig([
 			'wopi_url' => 'http://eo',
@@ -1300,7 +1347,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame('https://cloud.example.com/x', $this->service->editorReachableUrl('https://cloud.example.com/x'));
 	}
 
-	// --- getProofKeys() / refreshProofKeys() ---
+	// --- knownEditor() / getProofKeys() / refreshKnownEditor() ---
 
 	public function testGetProofKeysReadsCurrentAndOldKey(): void {
 		$this->withDiscoveryXml('<wopi-discovery><net-zone/><proof-key oldvalue="x" oldmodulus="T2xk" oldexponent="AQAB" value="y" modulus="Q3Vy" exponent="AQAB"/></wopi-discovery>');
@@ -1327,37 +1374,215 @@ final class DiscoveryServiceTest extends TestCase {
 
 	private const string SIGNING = '<wopi-discovery><proof-key modulus="Q3Vy" exponent="AQAB" oldmodulus="T2xk" oldexponent="AQAB"/></wopi-discovery>';
 	private const string ROTATED = '<wopi-discovery><proof-key modulus="TmV3" exponent="AQAB" oldmodulus="Q3Vy" oldexponent="AQAB"/></wopi-discovery>';
+	private const string KEYLESS = '<wopi-discovery><net-zone/></wopi-discovery>';
+	// SIGNING's keys as stored, for the configured editor, for another one and by an earlier version.
+	private const string STORED = "http://eo\nQ3Vy|AQAB|T2xk|AQAB";
+	private const string STORED_FOR_ANOTHER = "http://other\nQ3Vy|AQAB|T2xk|AQAB";
+	private const string STORED_WITHOUT_ADDRESS = 'Q3Vy|AQAB|T2xk|AQAB';
 
-	public function testKnownKeysAreReusedWithoutRereadingDiscoveryForAnHour(): void {
-		$this->withDiscoveryXml(self::SIGNING);
-		$this->service->getProofKeys();
-		$this->withDiscoveryXml(self::ROTATED);
-
-		$this->now += 3599;
-		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
-
-		$this->now += 1;
-		$this->assertSame('TmV3', $this->service->getProofKeys()?->modulus);
+	/** @return array<string, array{string}> */
+	public static function spellingsOfTheStoredAddress(): array {
+		return ['as it is set' => ['http://eo'], 'with slashes and spaces' => [' http://eo/ ']];
 	}
 
-	public function testLastKnownKeysStayInForceWhileNoDocumentIsStored(): void {
-		$this->withDiscoveryXml(self::SIGNING);
-		$this->service->getProofKeys();
-		unset($this->config['discovery']);
+	#[\PHPUnit\Framework\Attributes\DataProvider('spellingsOfTheStoredAddress')]
+	public function testKeysStoredForTheAddressAreUsedWhileNoDocumentIsStored(string $stored): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => str_replace('http://eo', $stored, self::STORED)]);
 
-		$this->now += 7200;
-
-		$this->assertSame('Q3Vy', $this->service->getProofKeys()?->modulus);
+		$this->assertSame('Q3Vy', $this->service->knownEditor()?->proofKeys?->modulus);
 	}
 
-	public function testAnEditorThatStopsSigningIsSeenAfterTheNextCheck(): void {
+	public function testKeysOfAnotherAddressAreNotUsed(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => self::STORED_FOR_ANOTHER]);
+
+		$this->assertNull($this->service->knownEditor());
+
+		$this->withDiscoveryXml(self::KEYLESS);
+		$editor = $this->service->knownEditor();
+		$this->assertNotNull($editor);
+		$this->assertNull($editor->proofKeys);
+	}
+
+	public function testAStoredAbsenceOfKeysWinsOverAnOlderDocument(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => "http://eo\nnone"]);
 		$this->withDiscoveryXml(self::SIGNING);
-		$this->service->getProofKeys();
-		$this->withDiscoveryXml('<wopi-discovery/>');
 
-		$this->now += 3600;
+		$editor = $this->service->knownEditor();
 
-		$this->assertNull($this->service->getProofKeys());
+		$this->assertNotNull($editor);
+		$this->assertNull($editor->proofKeys);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function unreadableKeyValues(): array {
+		return [
+			'emptied' => [''],
+			'no address' => ['none'],
+			'nothing after the address' => ["http://eo\n"],
+			'cut off' => ["http://eo\nnon"],
+			'two of four values' => ["http://eo\nQ3Vy|AQAB"],
+			'an empty value' => ["http://eo\nQ3Vy|AQAB||AQAB"],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('unreadableKeyValues')]
+	public function testAnUnreadableValueMeansUnknown(string $value): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => $value]);
+
+		$this->assertNull($this->service->knownEditor());
+	}
+
+	/** @return array<string, array{string, string, ?string}> */
+	public static function valuesOfAnEarlierVersion(): array {
+		return [
+			'keys' => [self::STORED_WITHOUT_ADDRESS, self::SIGNING, 'Q3Vy'],
+			'no keys' => ['', self::KEYLESS, null],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('valuesOfAnEarlierVersion')]
+	public function testAValueOfAnEarlierVersionLeavesItToTheDocument(string $value, string $document, ?string $modulus): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => $value]);
+		$this->withDiscoveryXml($document);
+
+		$editor = $this->service->knownEditor();
+
+		$this->assertNotNull($editor);
+		$this->assertSame($modulus, $editor->proofKeys?->modulus);
+	}
+
+	public function testKeysOfAnEarlierVersionWithoutADocumentStillNeedAcceptanceToBeDropped(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => self::STORED_WITHOUT_ADDRESS]);
+		$this->mockFetchReturns(self::KEYLESS);
+
+		$this->assertNull($this->service->knownEditor());
+		$this->assertFalse($this->service->refresh(force: true));
+		$this->assertNull($this->service->get());
+	}
+
+	/** As after `occ config:app:set`: the keys still stored are another editor's. */
+	public function testAnUnsignedEditorAtANewAddressNeedsNoAcceptance(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => self::STORED_FOR_ANOTHER]);
+		$this->write('discovery', "http://other\n" . self::SIGNING, lazy: true);
+		$this->mockFetchReturns(self::KEYLESS);
+
+		$this->assertTrue($this->service->refresh(force: true));
+		$this->assertSame("http://eo\nnone", $this->config['proof_keys']);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function keysLeftBesideAnUnsignedDocument(): array {
+		return [
+			'of an earlier version' => [self::STORED_WITHOUT_ADDRESS],
+			'of another address' => [self::STORED_FOR_ANOTHER],
+		];
+	}
+
+	/** The stored discovery already says this editor doesn't sign, so there is nothing to accept. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('keysLeftBesideAnUnsignedDocument')]
+	public function testLeftoverKeysDontKeepAKnownUnsignedEditorFromBeingRead(string $value): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => $value]);
+		$this->withDiscoveryXml(self::KEYLESS);
+		$this->mockFetchReturns(self::KEYLESS);
+
+		$this->assertTrue($this->service->refresh(force: true));
+		$this->assertSame("http://eo\nnone", $this->config['proof_keys']);
+	}
+
+	public function testEveryFetchStoresTheKeysWithTheirAddress(): void {
+		$this->fetchesReturn([self::SIGNING]);
+		$this->withDiscoveryXml(self::SIGNING);
+
+		$this->request()->refresh(force: true);
+
+		$this->assertSame(self::STORED, $this->config['proof_keys']);
+	}
+
+	/** Stored keys are what lets the editor's requests in, and an accepted absence of them. */
+	public function testRefreshStoresTheKeysBeforeTheDocument(): void {
+		$this->fetchesReturn([self::SIGNING]);
+
+		$this->request()->refresh(force: true);
+
+		$written = array_values(array_intersect($this->writtenKeys, ['proof_keys', 'supported_mimes', 'discovery']));
+		$this->assertSame(['proof_keys', 'supported_mimes', 'discovery'], $written);
+	}
+
+	/** @return array<string, array{string, bool}> the write not reached, and whether the save counts */
+	public static function stoppedSaves(): array {
+		return [
+			'before the keys' => ['proof_keys', false],
+			'before the types' => ['supported_mimes', true],
+			'before the document' => ['discovery', true],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('stoppedSaves')]
+	public function testAStoppedSaveAcceptingAnUnsignedEditorIsNotReportedAsSuccess(string $stoppedAt, bool $accepted): void {
+		$this->fetchesReturn([self::KEYLESS]);
+		$this->config['proof_keys'] = self::STORED;
+		$this->withDiscoveryXml(self::SIGNING);
+		$this->stopBeforeWriting = $stoppedAt;
+
+		try {
+			$this->request()->refresh(force: true, acceptUnsigned: true);
+			$this->fail('expected the save to stop');
+		} catch (\RuntimeException $e) {
+			$this->assertSame('stopped', $e->getMessage());
+		}
+
+		$this->stopBeforeWriting = null;
+		$this->assertSame($accepted ? null : 'Q3Vy', $this->request()->knownEditor()?->proofKeys?->modulus);
+		// The background job, which accepts nothing by itself.
+		$this->assertSame($accepted, $this->request()->refresh(force: true));
+	}
+
+	/** @return array<string, array{string, ?string}> the write not reached, and the keys then used */
+	public static function stoppedFirstFetches(): array {
+		return [
+			'before the keys' => ['proof_keys', null],
+			'before the types' => ['supported_mimes', 'TmV3'],
+			'before the document' => ['discovery', 'TmV3'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('stoppedFirstFetches')]
+	public function testAStoppedFetchFromANewAddressLeavesItUnknownOrRight(string $stoppedAt, ?string $modulus): void {
+		$this->fetchesReturn([self::ROTATED]);
+		$this->config['proof_keys'] = self::STORED_FOR_ANOTHER;
+		$this->stopBeforeWriting = $stoppedAt;
+
+		try {
+			$this->request()->refresh(force: true);
+			$this->fail('expected the fetch to stop');
+		} catch (\RuntimeException $e) {
+			$this->assertSame('stopped', $e->getMessage());
+		}
+
+		$this->stopBeforeWriting = null;
+		$editor = $this->request()->knownEditor();
+		$this->assertSame($modulus, $editor?->proofKeys?->modulus);
+		$this->assertSame($modulus !== null, $editor !== null, 'never known without keys');
+		$this->assertTrue($this->request()->refresh(force: true));
+		$this->assertSame('TmV3', $this->request()->knownEditor()?->proofKeys?->modulus);
+	}
+
+	public function testResetCacheEmptiesTheKeysRatherThanDeletingThem(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => self::STORED]);
+
+		$this->service->resetCache();
+
+		$this->assertSame('', $this->config['proof_keys'] ?? null);
+		$this->assertNull($this->service->knownEditor());
+	}
+
+	public function testAnUnsignedEditorSavedWhileItWasDownIsAcceptedOnceItAnswers(): void {
+		$this->fetchesReturn([self::KEYLESS]);
+		$this->config['proof_keys'] = self::STORED_WITHOUT_ADDRESS;
+		// The save of the new address forgets the previous editor, then fails to reach it.
+		$this->request()->resetCache();
+
+		$this->assertTrue($this->request()->refresh(force: true));
 	}
 
 	/**
@@ -1387,31 +1612,57 @@ final class DiscoveryServiceTest extends TestCase {
 
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->time, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)));
+		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)));
 	}
 
-	/** The background job's fetch, then a WOPI request reading the keys from it. */
+	/** A save in another process while the old address was being read. */
+	private function saveElsewhereDuringTheFetch(string $url): void {
+		$this->fetchesReturn([self::SIGNING], function () use ($url): void {
+			$this->writtenElsewhere = ['wopi_url' => $url];
+		});
+	}
+
+	public function testRefreshDiscardsAnAnswerWhenTheAddressChangedWhileFetching(): void {
+		$this->saveElsewhereDuringTheFetch('http://new-eo');
+
+		$this->assertFalse($this->request()->refresh(force: true));
+
+		$this->assertSame([], array_values(array_intersect($this->writtenKeys, ['discovery', 'supported_mimes', 'proof_keys'])));
+	}
+
+	public function testRefreshKeepsAnAnswerWhenOnlyTheSpellingOfTheAddressChanged(): void {
+		$this->saveElsewhereDuringTheFetch(' http://eo/ ');
+
+		$this->assertTrue($this->request()->refresh(force: true));
+
+		$this->assertSame(self::SIGNING, $this->request()->get());
+	}
+
+	/** The background job's fetch. */
 	private function learnKeys(): void {
 		$this->request()->refresh(force: true);
-		$this->request()->getProofKeys();
+	}
+
+	private function rereadModulus(): ?string {
+		return $this->request()->refreshKnownEditor()?->proofKeys?->modulus;
 	}
 
 	public function testRefreshPicksUpRotatedKeysAtOncePerPeriod(): void {
 		$this->fetchesReturn([self::SIGNING, self::ROTATED]);
 		$this->learnKeys();
 
-		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('TmV3', $this->rereadModulus());
 		$this->now += 59;
-		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('TmV3', $this->rereadModulus());
 		$this->assertSame(2, $this->fetches, 'one fetch to learn the keys, one for the refresh');
 	}
 
 	public function testRefreshIsAllowedAgainAfterThePeriod(): void {
 		$this->fetchesReturn([self::SIGNING]);
 
-		$this->request()->refreshProofKeys();
+		$this->request()->refreshKnownEditor();
 		$this->now += 60;
-		$this->request()->refreshProofKeys();
+		$this->request()->refreshKnownEditor();
 
 		$this->assertSame(2, $this->fetches);
 	}
@@ -1421,25 +1672,22 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->learnKeys();
 		$this->claimTakenElsewhere = true;
 
-		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('Q3Vy', $this->rereadModulus());
 		$this->assertSame(1, $this->fetches);
 	}
 
 	public function testRefreshStoresTheNewKeysOnlyOnceFetched(): void {
 		$seen = [];
 		$this->fetchesReturn([self::SIGNING, self::ROTATED], function () use (&$seen): void {
-			$seen[] = [$this->config['proof_keys_checked_at'] ?? null, $this->config['proof_keys'] ?? null];
+			$seen[] = $this->config['proof_keys'] ?? null;
 		});
 		$this->learnKeys();
-		$known = [$this->config['proof_keys_checked_at'], $this->config['proof_keys']];
-		$this->now += 10;
 
-		$this->assertSame('TmV3', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('TmV3', $this->rereadModulus());
 
 		$this->assertSame(2, $this->fetches);
-		$this->assertSame($known, $seen[1], 'the known keys and their check time are untouched while the fetch runs');
-		$this->assertSame($this->now, $this->config['proof_keys_checked_at']);
-		$this->assertStringStartsWith('TmV3|', (string)$this->config['proof_keys']);
+		$this->assertSame(self::STORED, $seen[1], 'the known keys are untouched while the fetch runs');
+		$this->assertStringStartsWith("http://eo\nTmV3|", (string)$this->config['proof_keys']);
 	}
 
 	public function testARequestDuringTheRefreshKeepsTheKnownKeysWithoutFetching(): void {
@@ -1450,9 +1698,8 @@ final class DiscoveryServiceTest extends TestCase {
 			}
 		});
 		$this->learnKeys();
-		$this->now += 10;
 
-		$this->request()->refreshProofKeys();
+		$this->request()->refreshKnownEditor();
 
 		$this->assertSame('Q3Vy', $other, 'the other request keeps the known keys');
 		$this->assertSame(2, $this->fetches, 'and does not fetch discovery itself');
@@ -1462,14 +1709,13 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->fetchesReturn([self::SIGNING, new \Exception('connection refused')]);
 		$this->learnKeys();
 		$stored = $this->config;
-		$this->now += 10;
 		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
-		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('Q3Vy', $this->rereadModulus());
 
 		// Only the record of fetches for the setup checks changes.
 		unset($stored['discovery_fetch'], $this->config['discovery_fetch']);
-		$this->assertSame($stored, $this->config, 'the keys and their check time are unchanged');
+		$this->assertSame($stored, $this->config, 'the keys are unchanged');
 		$this->assertTrue($this->localCache->hasKey('discovery_failed'), 'this server remembers the failure');
 	}
 
@@ -1477,10 +1723,9 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->fetchesReturn([self::SIGNING, '<wopi-discovery']);
 		$this->learnKeys();
 		$stored = $this->config;
-		$this->now += 10;
 		$this->logger->expects($this->once())->method('log')->with(LogLevel::WARNING);
 
-		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('Q3Vy', $this->rereadModulus());
 		// Only the record of fetches for the setup checks changes.
 		unset($stored['discovery_fetch'], $this->config['discovery_fetch']);
 		$this->assertSame($stored, $this->config);
@@ -1491,7 +1736,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->learnKeys();
 		$this->localCache->set('discovery_failed', true);
 
-		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
+		$this->assertSame('Q3Vy', $this->rereadModulus());
 		$this->assertSame(1, $this->fetches);
 	}
 
@@ -1499,15 +1744,14 @@ final class DiscoveryServiceTest extends TestCase {
 		// Only the admin settings save accepts discovery without keys once they are known.
 		$this->fetchesReturn([self::SIGNING, '<wopi-discovery/>']);
 		$this->learnKeys();
-		$this->now += 10;
 
-		$this->assertSame('Q3Vy', $this->request()->refreshProofKeys()?->modulus);
-		$this->assertStringStartsWith('Q3Vy|', (string)$this->config['proof_keys']);
+		$this->assertSame('Q3Vy', $this->rereadModulus());
+		$this->assertSame(self::STORED, $this->config['proof_keys']);
 	}
 
 	public function testResetCacheForgetsTheKeysOfThePreviousEditor(): void {
 		$this->withDiscoveryXml(self::SIGNING);
-		$this->service->getProofKeys();
+		$this->assertNotNull($this->service->getProofKeys());
 
 		$this->service->resetCache();
 

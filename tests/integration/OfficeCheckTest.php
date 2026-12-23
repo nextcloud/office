@@ -87,7 +87,7 @@ final class OfficeCheckTest extends IntegrationTestCase {
 		$display = $this->tester->getDisplay();
 		$this->assertStringContainsString('✗ Nextcloud Office editor server: Nextcloud could not read the editor server\'s discovery from ' . self::UNREACHABLE_EDITOR . '/hosting/discovery at ', $display);
 		$this->assertStringContainsString('there was no usable answer (', $display);
-		$this->assertStringContainsString('Documents can\'t be opened until it is read.', $display);
+		$this->assertStringContainsString('Documents can\'t be opened or saved until it is read.', $display);
 	}
 
 	public function testPassesAgainOnceTheEditorServerAnswers(): void {

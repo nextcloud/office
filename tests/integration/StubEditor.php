@@ -161,6 +161,19 @@ final class StubEditor {
 	}
 
 	/**
+	 * Answer discovery with it, or with a page that isn't discovery, as a broken editor or proxy would.
+	 */
+	public function serveDiscovery(bool $serve): void {
+		$document = $this->root . '/hosting/discovery';
+		if (!$serve) {
+			rename($document, $document . '.aside');
+			file_put_contents($document, '<html>Bad gateway</html>');
+		} elseif (file_exists($document . '.aside')) {
+			rename($document . '.aside', $document);
+		}
+	}
+
+	/**
 	 * Serve discovery with or without the proof key, as an editor that stopped signing would.
 	 */
 	public function signDiscovery(bool $sign): void {

@@ -228,20 +228,27 @@ is in the page of whoever opened the document, the app also checks the caller:
   request must carry a valid `X-WOPI-Proof` / `X-WOPI-ProofOld` signature and an
   `X-WOPI-TimeStamp` no older than 20 minutes, or it gets 500. Collabora always signs;
   Euro-Office signs when its WOPI keys are configured (its images generate them with
-  `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor has
-  published keys, a discovery without them is only accepted when an admin saves the
-  Nextcloud Office settings, so a fetch that reached something else can't switch the
-  check off.
+  `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor at an
+  address has published keys, a discovery without them from that address is only
+  accepted when an admin saves the Nextcloud Office settings, so a fetch that reached
+  something else can't switch the check off. At a new address, also one set with
+  `occ config:app:set`, an editor without keys is accepted, with the warning below.
+  Only one editor's keys are remembered: an address used before counts as new once
+  another has been read or saved in between.
   The integration tests run against a stub editor that publishes a proof key and signs
   their requests.
 - **Allowlist.** `occ config:app:set office wopi_allowlist --value="10.0.0.0/24 192.0.2.7"`
   restricts the WOPI endpoints to those addresses (IPs or CIDR ranges); empty leaves
   them open.
 
-With neither, the admin page shows a warning. The keys are remembered in app config and
-rechecked hourly; a proof that doesn't verify triggers one reread (at most every 5
-minutes) to pick up regenerated keys. Verification uses the phpseclib 3 that Nextcloud
-ships.
+With neither, the admin page shows a warning. The keys are remembered in app config with
+the address of the editor they came from, and stored again each time its discovery is
+read; a proof that doesn't verify triggers one reread (at most once a minute) to pick up
+regenerated keys. Verification uses the phpseclib 3 that Nextcloud ships.
+
+A request is also only answered once keys, or their absence, are stored for the
+configured editor server's address. With no address, or with a new address whose
+discovery hasn't been read yet, a request with a valid token gets 503.
 
 ---
 

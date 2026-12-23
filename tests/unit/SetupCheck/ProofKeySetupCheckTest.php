@@ -34,7 +34,7 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->appConfigValues['wopi_url'] = 'http://eo';
 		$this->discovery = $this->createMock(DiscoveryService::class);
 		$this->discovery->expects($this->never())->method('refresh');
-		$this->discovery->expects($this->never())->method('refreshProofKeys');
+		$this->discovery->expects($this->never())->method('refreshKnownEditor');
 		$this->fetchLog = new DiscoveryFetchLog($appConfig, $this->fakeClock(), $this->createMock(LoggerInterface::class));
 		$this->check = new ProofKeySetupCheck($appConfig, $this->discovery, $this->fetchLog, $this->fakeDateTimeFormatter(), $this->fakeL10n());
 	}
@@ -92,18 +92,20 @@ final class ProofKeySetupCheckTest extends TestCase {
 		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
 	}
 
+	public function testFailsWhileNoDiscoveryIsStoredForTheAddress(): void {
+		$this->discovery->method('isAvailable')->willReturn(false);
+
+		$result = $this->check->run();
+
+		$this->assertSame(SetupResult::ERROR, $result->getSeverity());
+		$this->assertStringContainsString('refuses every request from the editor server', (string)$result->getDescription());
+	}
+
 	public function testAnUnreachableEditorIsLeftToTheConnectionCheck(): void {
 		$this->discoveryWithKeys(true);
 		$this->fetchLog->recordFailure('http://eo', DiscoveryFetchProblem::Unreachable, new \Exception('refused'));
 
 		$this->assertSame(SetupResult::SUCCESS, $this->check->run()->getSeverity());
-	}
-
-	public function testDoesNotGuessBeforeDiscoveryIsRead(): void {
-		$this->discovery->method('isAvailable')->willReturn(false);
-		$this->discovery->expects($this->never())->method('getProofKeys');
-
-		$this->assertSame(SetupResult::INFO, $this->check->run()->getSeverity());
 	}
 
 	public function testHasNothingToCheckWithoutAnEditorServer(): void {
