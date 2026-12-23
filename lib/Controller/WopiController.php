@@ -47,6 +47,8 @@ use OCP\Files\Lock\ILockManager;
 use OCP\Files\Lock\LockContext;
 use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Lock\OwnerLockedException;
+use OCP\Files\Node;
+use OCP\Files\NotEnoughSpaceException;
 use OCP\Files\NotPermittedException;
 use OCP\Files\StorageNotAvailableException;
 use OCP\IRequest;
@@ -270,7 +272,7 @@ class WopiController extends Controller {
 		}
 
 		try {
-			$spooled = $this->receiveBody('PutFile', $fileId, $file->getStorage()->free_space($file->getInternalPath()));
+			$spooled = $this->receiveBody('PutFile', $fileId, self::freeSpaceAt($file));
 			if ($spooled instanceof JSONResponse) {
 				return $spooled;
 			}
@@ -289,6 +291,12 @@ class WopiController extends Controller {
 				$refusal = $this->writeRefusal($fileId, $file, $saveLock !== null);
 				if ($refusal !== null) {
 					return $refusal;
+				}
+
+				// Other files can have taken the room since the body arrived. The write would then stop at the
+				// quota and leave a document cut short.
+				if (!self::fits($spooled, $file)) {
+					return self::notEnoughStorage();
 				}
 
 				// Editors echo back the LastModifiedTime from CheckFileInfo or the previous PutFile; a mismatch means
@@ -354,14 +362,34 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * The request body, copied to a temporary file once it has arrived whole and fits $freeSpace, or the
+	 * The bytes that can still be written at $node, or null where that is unknown or unlimited.
+	 *
+	 * free_space() answers a negative number for those, and false on error. A float beyond the largest
+	 * integer would cast to garbage: treated as unlimited.
+	 */
+	private static function freeSpaceAt(Node $node): ?int {
+		$freeSpace = $node->getStorage()->free_space($node->getInternalPath());
+		return $freeSpace !== false && $freeSpace >= 0 && $freeSpace < PHP_INT_MAX ? (int)$freeSpace : null;
+	}
+
+	private static function fits(SpooledBody $spooled, Node $node): bool {
+		$room = self::freeSpaceAt($node);
+		return $room === null || $spooled->size <= $room;
+	}
+
+	private static function notEnoughStorage(): JSONResponse {
+		return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+	}
+
+	/**
+	 * The request body, copied to a temporary file once it has arrived whole and fits $room, or the
 	 * answer refusing it. The caller discards the copy.
 	 *
 	 * @param string $operation the WOPI operation, for messages
-	 * @param int|float|false $freeSpace what free_space() answered for where the body will be written
+	 * @param ?int $room freeSpaceAt() where the body will be written
 	 * @throws \RuntimeException if the temporary copy can't be made
 	 */
-	private function receiveBody(string $operation, int $fileId, int|float|false $freeSpace): SpooledBody|JSONResponse {
+	private function receiveBody(string $operation, int $fileId, ?int $room): SpooledBody|JSONResponse {
 		$content = $this->openRequestBody();
 		if ($content === false) {
 			// putContent(false) would store an empty file in place of the document.
@@ -377,11 +405,8 @@ class WopiController extends Controller {
 				return new JSONResponse(['message' => 'Invalid Content-Length'], Http::STATUS_BAD_REQUEST);
 			}
 			$declared = $header === '' ? null : (int)$header;
-			// free_space() answers a negative number when the space is unknown or unlimited, false on error.
-			// A float beyond the largest integer would cast to garbage: treat it as unlimited.
-			$room = $freeSpace !== false && $freeSpace >= 0 && $freeSpace < PHP_INT_MAX ? (int)$freeSpace : null;
 			if ($declared !== null && $room !== null && $declared > $room) {
-				return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+				return self::notEnoughStorage();
 			}
 
 			// The body is copied to a temporary file and written only once it is complete, as DAV
@@ -398,7 +423,7 @@ class WopiController extends Controller {
 		} finally {
 			fclose($content);
 		}
-		$spooled = new SpooledBody($body, $spoolPath);
+		$spooled = new SpooledBody($body, $received, $spoolPath);
 
 		// A body cut short (the editor gave up, the connection dropped) would replace the
 		// document with a broken one.
@@ -411,7 +436,7 @@ class WopiController extends Controller {
 		}
 		if ($declared === null && $room !== null && $received > $room) {
 			$spooled->discard();
-			return new JSONResponse(['message' => 'Not enough storage'], Http::STATUS_INSUFFICIENT_STORAGE);
+			return self::notEnoughStorage();
 		}
 		// Without a Content-Length, PHP-FPM and php-cgi give the script an empty body whatever the
 		// editor sent, so an empty body can't be told from a lost one, even for a document that is still
@@ -491,7 +516,7 @@ class WopiController extends Controller {
 	 * @throws WopiRequestRefused
 	 */
 	private function fileStillWritable(): File {
-		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::Write));
+		$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::Write));
 		if (!$access->rights->has(WopiRight::Write)) {
 			throw WopiRequestRefused::forbidden('The session lost the Write right while the file was uploaded');
 		}
@@ -499,15 +524,16 @@ class WopiController extends Controller {
 	}
 
 	/**
-	 * As fileStillWritable, for a Save As: the right can be lost while the body arrives.
+	 * As fileStillWritable, for a Save As: the session's file, if the session may still save a copy.
 	 *
 	 * @throws WopiRequestRefused
 	 */
-	private function stillMaySaveACopy(): void {
-		$access = $this->sessionAccess->now($this->context()->token, Rights::of(WopiRight::WriteRelative));
+	private function fileStillCopyable(): File {
+		$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::WriteRelative));
 		if (!$access->rights->has(WopiRight::WriteRelative)) {
 			throw WopiRequestRefused::notImplemented('The session lost the right to save a copy while it was uploaded');
 		}
+		return $access->file;
 	}
 
 	/**
@@ -562,13 +588,20 @@ class WopiController extends Controller {
 		$creator = $this->context()->token;
 		try {
 			$folder = $this->relativeFiles->folderFor($source, (string)$creator->getEditorUid());
-			$spooled = $this->receiveBody('PutRelativeFile', $fileId, $folder->getStorage()->free_space($folder->getInternalPath()));
+			$spooled = $this->receiveBody('PutRelativeFile', $fileId, self::freeSpaceAt($folder));
 			if ($spooled instanceof JSONResponse) {
 				return $spooled;
 			}
 			try {
-				$this->stillMaySaveACopy();
-				$copy = $this->relativeFiles->create($folder, $name, $exact !== '', $spooled->stream);
+				$copy = $this->relativeFiles->create($folder, function () use ($creator, $spooled): Folder {
+					// Chosen again: the folder can have become read-only since the request came. The user's
+					// own folder takes the copy then, and can have less room.
+					$folder = $this->relativeFiles->folderFor($this->fileStillCopyable(), (string)$creator->getEditorUid());
+					if (!self::fits($spooled, $folder)) {
+						throw new NotEnoughSpaceException();
+					}
+					return $folder;
+				}, $name, $exact !== '', $spooled->stream);
 			} finally {
 				$spooled->discard();
 			}
@@ -586,6 +619,8 @@ class WopiController extends Controller {
 			return $response;
 		} catch (FreeNameNotAllowedException) {
 			return new JSONResponse(['message' => 'The target file name is not allowed'], Http::STATUS_BAD_REQUEST);
+		} catch (NotEnoughSpaceException) {
+			return self::notEnoughStorage();
 		} catch (NotPermittedException) {
 			return new JSONResponse(['message' => 'The new file can\'t be created here'], Http::STATUS_FORBIDDEN);
 		} catch (LockedException|StorageNotAvailableException $e) {
@@ -628,7 +663,7 @@ class WopiController extends Controller {
 			return $this->lockOkResponse();
 		}
 		$holder = $this->saveLock->lockAfterSave($fileId, $lockId, function () use (&$file): void {
-			$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Write));
+			$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::Write));
 			if (!$access->rights->has(WopiRight::Write)) {
 				throw WopiRequestRefused::forbidden('The session lost the Write right while its LOCK waited for a save');
 			}
@@ -744,7 +779,7 @@ class WopiController extends Controller {
 	 * @throws WopiRequestRefused
 	 */
 	private function renameIn(Folder $folder, int $fileId, string $requestedName): Http\Response {
-		$access = $this->sessionAccess->afterAWait($this->context()->token, Rights::of(WopiRight::Rename));
+		$access = $this->sessionAccess->reread($this->context()->token, Rights::of(WopiRight::Rename));
 		if (!$access->rights->has(WopiRight::Rename)) {
 			throw WopiRequestRefused::forbidden('The session lost the right to rename while it waited for the folder');
 		}

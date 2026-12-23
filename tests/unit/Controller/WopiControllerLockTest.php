@@ -333,9 +333,7 @@ final class WopiControllerLockTest extends TestCase {
 	}
 
 	private function creatableFolder(): Folder&MockObject {
-		$folder = $this->createMock(Folder::class);
-		$folder->method('isCreatable')->willReturn(true);
-		$folder->method('getPath')->willReturn('/admin/files');
+		$folder = $this->folderIn($this->createMock(IStorage::class));
 		$folder->method('get')->willThrowException(new NotFoundException());
 
 		return $folder;
@@ -973,6 +971,17 @@ final class WopiControllerLockTest extends TestCase {
 		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '50'], fn () => $this->watchedBody(str_repeat('x', 50)))->putFile(82)->getStatus();
 
 		$this->assertFalse($this->bodyRead, 'the whole body was read');
+		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
+	}
+
+	public function testABodyThatNoLongerFitsOnceItHasArrivedIsNotWritten(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->freeSpace = 50;
+
+		$status = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '50'], fn () => ArrivingBody::open(str_repeat('x', 50), function (): void {
+			$this->freeSpace = 49;
+		}))->putFile(82)->getStatus();
+
 		$this->assertSame(Http::STATUS_INSUFFICIENT_STORAGE, $status);
 	}
 

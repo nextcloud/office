@@ -35,12 +35,15 @@ final class WopiSessionAccess {
 	}
 
 	/**
-	 * now(), for a request that has waited: core keeps the shares and paths it read for the whole
-	 * request, and this makes it read them again. It still remembers who is in which group.
+	 * now(), for a request that has waited or is about to write: core keeps the shares and paths it
+	 * read for the whole request, and this makes it read them again. The rest is still as the request
+	 * first saw it: whether an account is enabled, who is in the group of a team folder and what its
+	 * advanced permissions allow, a user's quota, server settings such as share links or editing being
+	 * off, and the session's own token.
 	 *
 	 * @throws WopiRequestRefused as now()
 	 */
-	public function afterAWait(Wopi $wopi, Rights $asked): WopiAccess {
+	public function reread(Wopi $wopi, Rights $asked): WopiAccess {
 		$this->setupManager->tearDown();
 		return $this->now($wopi, $asked);
 	}
