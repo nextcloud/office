@@ -176,79 +176,20 @@ recompiled assets as a `chore(assets): Recompile assets` commit.
 
 ## How it works
 
-### WOPI flow
+Nextcloud is the WOPI host and the editor server, Euro-Office or Collabora, the WOPI client. Opening a file creates a session with an access token, which the page posts to the editor's frame together with the file's WOPI address. The editor server then calls `/apps/office/wopi/files/{id}` on Nextcloud: CheckFileInfo for what the session may do, GetFile for the content, the lock operations, and PutFile to save.
 
-```
-Browser                  NC (WOPI host)                  Euro-Office (WOPI client)
-   |                          |                                   |
-   |  GET /apps/office/open   |                                   |
-   |------------------------->|                                   |
-   |                          | mint WOPI token (WopiTokenIssuer) |
-   |                          | build editor URL with wopisrc     |
-   |   editor iframe / page   |                                   |
-   |<-------------------------|                                   |
-   |                          |  GET /wopi/files/{id}?token=...  |
-   |                          |<----------------------------------|
-   |                          |  CheckFileInfo response           |
-   |                          |---------------------------------->|
-   |                          |  GET /wopi/files/{id}/contents   |
-   |                          |<----------------------------------|
-   |                          |  file bytes                       |
-   |                          |---------------------------------->|
-   |   ← editing session →    |                                   |
-   |                          |  POST /wopi/files/{id}/contents  |
-   |                          |<----------------------------------|
-   |                          |  204 No Content                   |
-   |                          |---------------------------------->|
-```
-
-### Key classes
-
-| Class | Responsibility |
-|---|---|
-| `EditorController` | Renders editor page; mints WOPI token; builds editor URL from discovery XML |
-| `WopiController` | WOPI protocol endpoint — handles all `/wopi/files/` requests |
-| `WopiAccessResolver` | Resolves a token to its file and current rights; share-link tokens through the live share |
-| `WopiProofMiddleware` / `WopiProofVerifier` | Require the editor's proof signature when discovery publishes keys |
-| `WopiAllowlistMiddleware` | Optional `wopi_allowlist` of editor addresses for the WOPI endpoints |
-| `WopiTokenIssuer` | Opens WOPI sessions for users and share links: stores the session and hands out its access token once |
-| `DiscoveryService` | Stores the editor's discovery XML (fetched in the background by `RefreshDiscoveryJob`; Files pages never fetch, opening a file fetches once if nothing is stored); resolves MIME → action URL |
-| `ShareController` | Issues guest tokens for public share links |
-| `WopiMapper` / `WopiLockMapper` | Persistence for WOPI tokens and file locks |
-| `CleanupJob` | Background job — expires stale locks and tokens |
+[docs/how-it-works.md](docs/how-it-works.md) follows one document through the code, and [docs/design.md](docs/design.md) has the rules and decisions behind it. Read both before changing WOPI code.
 
 ---
 
 ## Who may call the WOPI endpoints
 
-The WOPI routes are public: the access token authorises the request. Because the token
-is in the page of whoever opened the document, the app also checks the caller:
+The WOPI routes are public: the access token authorises the request. Because the token is in the page of whoever opened the document, the app also checks the caller:
 
-- **Proof keys.** When the editor's discovery publishes a `<proof-key>`, every WOPI
-  request must carry a valid `X-WOPI-Proof` / `X-WOPI-ProofOld` signature and an
-  `X-WOPI-TimeStamp` no older than 20 minutes, or it gets 500. Collabora always signs;
-  Euro-Office signs when its WOPI keys are configured (its images generate them with
-  `WOPI_ENABLED=true`, the same switch that turns WOPI on). Once the editor at an
-  address has published keys, a discovery without them from that address is only
-  accepted when an admin saves the Nextcloud Office settings, so a fetch that reached
-  something else can't switch the check off. At a new address, also one set with
-  `occ config:app:set`, an editor without keys is accepted, with the warning below.
-  Only one editor's keys are remembered: an address used before counts as new once
-  another has been read or saved in between.
-  The integration tests run against a stub editor that publishes a proof key and signs
-  their requests.
-- **Allowlist.** `occ config:app:set office wopi_allowlist --value="10.0.0.0/24 192.0.2.7"`
-  restricts the WOPI endpoints to those addresses (IPs or CIDR ranges); empty leaves
-  them open.
+- **Proof keys.** When the editor's discovery publishes a `<proof-key>`, every WOPI request must carry a valid signature, or it gets 500. A signature older than 20 minutes is refused too, so keep the clocks of both servers in step. Collabora always signs; Euro-Office signs when its WOPI keys are configured (its images generate them with `WOPI_ENABLED=true`, the same switch that turns WOPI on). If the editor server stops publishing keys, the app keeps requiring them until an admin saves the Nextcloud Office settings or runs `occ office:setup --accept-unsigned-discovery`. At a new editor address, a server without keys is accepted, with the warning below.
+- **Allowlist.** `occ config:app:set office wopi_allowlist --value="10.0.0.0/24 192.0.2.7"` restricts the WOPI endpoints to those addresses (IPs or CIDR ranges); empty leaves them open.
 
-With neither, the admin page shows a warning. The keys are remembered in app config with
-the address of the editor they came from, and stored again each time its discovery is
-read; a proof that doesn't verify triggers one reread (at most once a minute) to pick up
-regenerated keys. Verification uses the phpseclib 3 that Nextcloud ships.
-
-A request is also only answered once keys, or their absence, are stored for the
-configured editor server's address. With no address, or with a new address whose
-discovery hasn't been read yet, a request with a valid token gets 503.
+With neither, the admin page shows a warning. Until discovery has been read from the configured editor address, editor requests get 503. [docs/how-it-works.md](docs/how-it-works.md) has the order of the checks.
 
 ---
 
@@ -305,7 +246,7 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 
 ## Locks in Files
 
-With [files_lock](https://github.com/nextcloud/files_lock) enabled, a document being edited is also locked in Files, by office, so other apps and sync clients can't write to it. The lock goes when the editor closes the document, or within a few minutes of the editor's own lock running out (30 minutes after its last renewal).
+With [files_lock](https://github.com/nextcloud/files_lock) enabled, a document being edited is also locked in Files, by office, so other apps and sync clients can't write to it. The lock goes when the editor closes the document, or within a few minutes of the editor's own lock running out (30 minutes after its last renewal). [docs/how-it-works.md](docs/how-it-works.md) says where this doesn't hold yet.
 
 - **`lock_timeout` of files_lock:** leave it at the default (locks don't expire) or set at least 30 minutes. With a shorter time the lock in Files can run out between two renewals, and others can write to the open document until the next one.
 - **Disabling office:** `occ app:disable office` releases its locks in Files, but not in maintenance mode, where no app is loaded. Those locks stay until office is enabled again and its background job has run, or until `occ files:lock --unlock <fileId>` removes them one by one.
@@ -314,20 +255,7 @@ With [files_lock](https://github.com/nextcloud/files_lock) enabled, a document b
 
 ## Public share support
 
-Share link visitors (`/s/{token}`) receive a share-link WOPI token via `ShareController`,
-bound to the share. File access, locking, and `CheckFileInfo` flags (`HideExportOption`,
-`DisablePrint`, `UserCanWrite`, etc.) follow the share's current permissions and
-`hide_download` flag on every request.
-
-**Known gaps:**
-
-- **KG1** — Password-protected shares: users must authenticate at `/s/{token}` before
-  navigating to the editor.
-- **KG2** — Authenticated users arriving through share links get a user token when the
-  file is in their own folder, and otherwise a share-link token that names them (after the
-  link password, if the share has one). Versions and activity don't record them as the
-  author yet: WOPI requests set no user scope.
-- **KG3** — Federated/remote shares not tested.
+Documents also open from public link shares, with what the link allows. A link with a password asks for it first; a logged-in user who already has the file among their own skips it. [docs/how-it-works.md](docs/how-it-works.md) lists the limits, for example that versions don't name link visitors.
 
 ---
 
@@ -355,13 +283,3 @@ Code under `src/` is split by the kind of unit, each with its spec next to it
 
 "Separate concerns by default" in `AGENTS.md` says how to split a component
 that grows.
----
-
-## Backend architecture notes
-
-The WOPI token row (`oc_office_wopi`) stamps `canwrite` and `hideDownload` when the
-token is issued. `WopiAccessResolver` resolves each request's file and effective
-rights: user tokens through the editor's own folder; share-link tokens (with a
-`share_token`) through the live share, as richdocuments does, so deleting, expiring
-or narrowing a share takes effect on the next WOPI request rather than when the
-token expires (10 h).
