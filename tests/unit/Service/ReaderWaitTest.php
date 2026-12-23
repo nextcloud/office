@@ -26,6 +26,7 @@ use OCP\Share\IShare;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class ReaderWaitTest extends TestCase {
 	/** What a try leaves behind when the file is in use. */
@@ -36,6 +37,10 @@ final class ReaderWaitTest extends TestCase {
 
 	/** @var list<string> places another save of the file has taken */
 	private array $taken = [];
+
+	private bool $releaseFails = false;
+
+	private ?LoggerInterface $logger = null;
 
 	private function waitFor(): ReaderWait {
 		$locks = $this->createStub(ILockingProvider::class);
@@ -50,6 +55,9 @@ final class ReaderWaitTest extends TestCase {
 		$locks->method('releaseLock')->willReturnCallback(function (string $key, int $type): void {
 			$this->assertSame(ILockingProvider::LOCK_EXCLUSIVE, $type);
 			$this->assertContains($key, $this->taken, 'gives back only what it took');
+			if ($this->releaseFails) {
+				throw new \RuntimeException('database has gone away');
+			}
 			$this->taken = array_values(array_diff($this->taken, [$key]));
 			$this->events[] = 'give back ' . $key;
 		});
@@ -57,7 +65,7 @@ final class ReaderWaitTest extends TestCase {
 		$sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->events[] = 'sleep ' . $microseconds;
 		});
-		return new ReaderWait($locks, $sleeper);
+		return new ReaderWait($locks, $sleeper, $this->logger ?? $this->createStub(LoggerInterface::class));
 	}
 
 	/** A file that can't be locked for writing for the first $busyFor tries. */
@@ -253,6 +261,15 @@ final class ReaderWaitTest extends TestCase {
 		} catch (\RuntimeException) {
 			$this->assertSame([], $this->taken);
 		}
+	}
+
+	/** An error would have the editor take a stored save for a failed one. */
+	public function testAStoredSaveStaysOneWhenTheFileCannotBeLetGo(): void {
+		$this->releaseFails = true;
+		$this->logger = $this->createMock(LoggerInterface::class);
+		$this->logger->expects($this->once())->method('error')->with($this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 7));
+
+		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), false, static fn (): string => 'written'));
 	}
 
 	public function testThePlaceIsGivenBackWhenTheWaitFails(): void {

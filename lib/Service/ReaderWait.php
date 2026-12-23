@@ -17,6 +17,7 @@ use OCP\Files\Storage\ISharedStorage;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
 use OCP\Lock\ManuallyLockedException;
+use Psr\Log\LoggerInterface;
 
 /**
  * Lets a short use of a file finish before a save to it. Core refuses to write a file while anyone
@@ -31,6 +32,7 @@ final class ReaderWait {
 	public function __construct(
 		private ILockingProvider $lockingProvider,
 		private Sleeper $sleeper,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -100,7 +102,7 @@ final class ReaderWait {
 				}
 			}
 		} finally {
-			$this->lockingProvider->releaseLock($place, ILockingProvider::LOCK_EXCLUSIVE);
+			$this->release($place, $file);
 		}
 	}
 
@@ -129,7 +131,16 @@ final class ReaderWait {
 	}
 
 	private function letGo(File $file): void {
-		$this->lockingProvider->releaseLock(self::savingKey($file), ILockingProvider::LOCK_EXCLUSIVE);
+		$this->release(self::savingKey($file), $file);
+	}
+
+	/** The save may be stored by now: that this failed must not tell the editor otherwise. */
+	private function release(string $key, File $file): void {
+		try {
+			$this->lockingProvider->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		} catch (\Throwable $e) {
+			$this->logger->error('Could not release a lock office held while saving file {fileId}: other saves of it can be refused until the server clears old file locks', ['fileId' => $file->getId(), 'exception' => $e]);
+		}
 	}
 
 	private static function savingKey(File $file): string {

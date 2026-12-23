@@ -23,6 +23,7 @@ use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\LoggerInterface;
 
 /**
  * Saves with the file locks a web request has where they are kept in the database: core then holds on
@@ -89,7 +90,7 @@ final class CachedLocksTest extends ScenarioTestCase {
 		$sleeper = $this->createStub(Sleeper::class);
 		$sleeper->method('sleep')->willReturnCallback(static fn () => $download->releaseAll());
 		$writes = 0;
-		(new ReaderWait($this->ours, $sleeper))->whenWritable($file, false, static function () use ($file, $download, &$writes): void {
+		(new ReaderWait($this->ours, $sleeper, Server::get(LoggerInterface::class)))->whenWritable($file, false, static function () use ($file, $download, &$writes): void {
 			if (++$writes === 1) {
 				$file->getStorage()->acquireLock($file->getInternalPath(), ILockingProvider::LOCK_SHARED, $download);
 			}
