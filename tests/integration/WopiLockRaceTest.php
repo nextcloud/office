@@ -23,9 +23,11 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
 use OCA\Office\Service\Sleeper;
+use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
+use OCA\Office\Tests\Unit\Support\RoutedRequest;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -37,7 +39,6 @@ use OCP\Files\Lock\ILock;
 use OCP\Files\Lock\ILockManager;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
-use OCP\IRequest;
 use OCP\ITempManager;
 use OCP\IUserSession;
 use OCP\Server;
@@ -377,10 +378,12 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 
 	/** @param array<string, string> $headers */
 	private function send(IDBConnection $connection, int $fileId, string $token, array $headers, ?Sleeper $sleeper = null): Response {
-		$request = $this->createMock(IRequest::class);
+		$request = $this->createMock(RoutedRequest::class);
+		$address = $this->wopiFileId($fileId);
+		$request->method('__get')->willReturnCallback(static fn (string $name): ?array => $name === 'urlParams' ? ['fileId' => $address] : null);
 		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => match ($name) {
 			'access_token' => $token,
-			'fileId' => (string)$fileId,
+			'fileId' => $address,
 			default => null,
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
@@ -400,6 +403,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			$accessToken,
 			new WopiTokenLookup($accessToken, Server::get(WopiMapper::class)),
 			Server::get(WopiSessionAccess::class),
+			Server::get(WopiAddress::class),
 			Server::get(LoggerInterface::class),
 			Server::get(LogThrottle::class),
 		);

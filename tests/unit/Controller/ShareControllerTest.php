@@ -18,6 +18,7 @@ use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Tests\Unit\Support\EditingState;
+use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
@@ -45,6 +46,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class ShareControllerTest extends TestCase {
+	use WopiAddresses;
+
 	/** @var array<string, mixed> What the controller provided as initial state, by key. */
 	private array $initialState = [];
 	private IShare&MockObject $share;
@@ -60,6 +63,8 @@ final class ShareControllerTest extends TestCase {
 	private WopiTokenIssuer&MockObject $tokenIssuer;
 	private DiscoveryService&MockObject $discoveryService;
 	private ShareController $controller;
+	/** @var ?array{string, array<string, mixed>} The route the WOPI address was built from. */
+	private ?array $addressed = null;
 	private EditingState $editing;
 	private IShareManager&MockObject $shareManager;
 
@@ -91,7 +96,10 @@ final class ShareControllerTest extends TestCase {
 		$this->tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
-		$urlGenerator->method('linkToRouteAbsolute')->willReturn('http://nc.local/index.php/apps/office/wopi/files/82');
+		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(function (string $route, array $params): string {
+			$this->addressed = [$route, $params];
+			return 'http://nc.local/index.php/apps/office/wopi/files/82_ocinst';
+		});
 		$urlGenerator->method('linkToRoute')->willReturn('/index.php/s/shareTok');
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
@@ -116,6 +124,7 @@ final class ShareControllerTest extends TestCase {
 			$this->discoveryService,
 			new EditorLaunchSettingsResolver($this->createMock(IFactory::class), $this->createMock(IUserSession::class), $this->createMock(IUserConfig::class), $this->createMock(IConfig::class), $this->createMock(IAppManager::class)),
 			$urlGenerator,
+			$this->wopiAddress($urlGenerator),
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			new EditorActionChooser($this->request()),
@@ -196,6 +205,15 @@ final class ShareControllerTest extends TestCase {
 		$this->assertSame('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123', $this->initialState['editor']['editorUrl']);
 		$this->assertSame([], $response->getParams(), 'the page data comes from the initial state');
 		$this->assertSame(AccessTokenReader::HEADER, $this->initialState['editor']['accessTokenHeader']);
+	}
+
+	public function testTheEditorIsGivenTheSharedFilesAddressOnThisServer(): void {
+		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->controller->openShare('shareTok');
+
+		$this->assertSame(['office.wopi.checkFileInfo', ['fileId' => '82_ocinst']], $this->addressed);
 	}
 
 	public function testSharedEditorPageNamesNoTokenHeaderWhenTheEditorDoesNotAnnounceIt(): void {

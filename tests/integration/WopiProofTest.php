@@ -135,7 +135,7 @@ class WopiProofTest extends IntegrationTestCase {
 	#[DataProvider('badProofs')]
 	public function testARequestWithoutATokenIs401WhateverItsProof(string $proof): void {
 		$file = $this->createTestFile('proof-no-token.docx');
-		$path = '/index.php/apps/office/wopi/files/' . $file->getId();
+		$path = '/index.php/apps/office/wopi/files/' . $this->wopiFileId($file->getId());
 
 		$this->assertSame(401, $this->unsigned->get($path, ['headers' => $this->badProofHeaders($proof, '', $path)])->getStatusCode());
 	}

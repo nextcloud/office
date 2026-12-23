@@ -74,6 +74,7 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		// An unauthenticated guest on a passwordless share is not redirected (it was 303
 		// before the fix): it gets the editor, under the name it gave.
 		$this->assertSame(200, $response->getStatusCode());
+		$this->assertEditorUrlAddresses($file->getId(), $this->editorUrlFrom($response));
 		$checkFileInfo = $this->checkFileInfoFromEditorUrl($this->editorUrlFrom($response));
 		$this->assertSame(200, $checkFileInfo->getStatusCode());
 		$body = json_decode((string)$checkFileInfo->getBody(), true);

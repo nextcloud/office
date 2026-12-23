@@ -41,7 +41,7 @@ class EditorControllerTest extends IntegrationTestCase {
 		$editorUrl = $this->editorUrlFrom($response);
 		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?', $editorUrl);
 		parse_str((string)parse_url($editorUrl, PHP_URL_QUERY), $query);
-		$this->assertArrayHasKey('wopisrc', $query);
+		$this->assertEditorUrlAddresses($file->getId(), $editorUrl);
 		$this->assertStringContainsString(static::$editor->url, $response->getHeaderLine('Content-Security-Policy'));
 
 		$checkFileInfo = $this->checkFileInfoFromEditorUrl($editorUrl);

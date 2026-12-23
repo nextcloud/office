@@ -45,7 +45,9 @@ use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RightsList;
+use OCA\Office\Tests\Unit\Support\RoutedRequest;
 use OCA\Office\Tests\Unit\Support\StoredSession;
+use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -84,10 +86,14 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
 
 final class WopiGateMiddlewareTest extends TestCase {
+	use WopiAddresses;
+
 	/** @var array<string, string> */
 	private array $headers = [];
 	/** @var array<string, mixed> */
-	private array $params = ['access_token' => 'tok123', 'fileId' => '82'];
+	private array $params = ['access_token' => 'tok123', 'fileId' => '82_ocinst'];
+	/** @var ?array<string, string> The route's parameters, when they differ from the merged ones. */
+	private ?array $routeParams = null;
 	private IRequest&MockObject $request;
 	private WopiMapper&MockObject $wopiMapper;
 	private IRootFolder&MockObject $rootFolder;
@@ -106,7 +112,10 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$throttleCaches = $this->createMock(ICacheFactory::class);
 		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
-		$this->request = $this->createMock(IRequest::class);
+		$this->routeParams = null;
+		$this->request = $this->createMock(RoutedRequest::class);
+		// What the route matched, and the request's parameters: the same unless a test says so.
+		$this->request->method('__get')->willReturnCallback(fn (string $name): ?array => $name === 'urlParams' ? $this->routeParams ?? $this->params : null);
 		$this->request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
 		$this->request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
 
@@ -135,6 +144,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$accessToken,
 			$this->tokenLookup,
 			new WopiSessionAccess($this->editing->availability(), $userScope, new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users), $this->createMock(ISetupManager::class)),
+			$this->wopiAddress(),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -228,7 +238,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('endpoints')]
 	public function testNoTokenIs401(string $method, array $headers): void {
 		$this->headers = $headers;
-		$this->params = ['fileId' => '82'];
+		$this->params = ['fileId' => '82_ocinst'];
 		$this->wopiMapper->expects($this->never())->method('getWopiForToken');
 
 		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus($method));
@@ -258,11 +268,11 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->headers = $headers;
 		$this->fileWithId(83);
 		$this->token(['fileid' => 83]);
-		$this->params['fileId'] = '83';
+		$this->params['fileId'] = '83_ocinst';
 		$this->assertSame(0, $this->gateStatus($method), 'the token is good for its own file');
 
 		// The token's file still resolves, so only the gate's file id check can refuse this.
-		$this->params['fileId'] = '82';
+		$this->params['fileId'] = '82_ocinst';
 		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method));
 	}
 
@@ -270,10 +280,81 @@ final class WopiGateMiddlewareTest extends TestCase {
 	#[DataProvider('endpoints')]
 	public function testARouteIdThatOnlyCastsToTheTokensIs404(string $method, array $headers): void {
 		$this->headers = $headers;
-		$this->params['fileId'] = '082';
+		$this->params['fileId'] = '082_ocinst';
 		$this->token();
 
 		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function otherAddresses(): array {
+		return [
+			'the bare file id' => ['82'],
+			'no instance id' => ['82_'],
+			'another server' => ['82_ocother'],
+			'more after the instance id' => ['82_ocinstx'],
+			'a third part' => ['82_ocinst_1'],
+			'no separator' => ['82ocinst'],
+			'another spelling of the number' => ['082_ocinst'],
+			'another file' => ['83_ocinst'],
+			'another letter case' => ['82_OCINST'],
+		];
+	}
+
+	#[DataProvider('otherAddresses')]
+	public function testOnlyTheFilesOwnAddressIsLetThrough(string $routeId): void {
+		$this->token();
+		$this->params['fileId'] = $routeId;
+
+		foreach (self::endpoints() as $name => [$method, $headers]) {
+			$this->headers = $headers;
+			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method), $name);
+		}
+	}
+
+	/** The controller is given the parameter; the address names the route. Each has to be exact on its own. */
+	#[DataProvider('otherAddresses')]
+	public function testNeitherTheRouteNorTheParameterMayDiffer(string $other): void {
+		$this->token();
+
+		foreach ([[$other, '82_ocinst'], ['82_ocinst', $other]] as [$route, $parameter]) {
+			$this->routeParams = ['fileId' => $route];
+			$this->params['fileId'] = $parameter;
+			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'), "route $route, parameter $parameter");
+		}
+	}
+
+	public function testARequestWithoutARouteParameterIs404(): void {
+		$this->token();
+		$this->routeParams = [];
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+	}
+
+	public function testAParameterThatIsNotTextIs404WithoutAWarning(): void {
+		$this->token();
+		$this->routeParams = ['fileId' => '82_ocinst'];
+		$this->params['fileId'] = ['82_ocinst'];
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+	}
+
+	public function testAnUnknownTokenIs401WhateverAddressItNames(): void {
+		$this->params['fileId'] = '82';
+		$this->wopiMapper->method('getWopiForToken')->willThrowException(new UnknownTokenException('unknown'));
+
+		$this->assertSame(Http::STATUS_UNAUTHORIZED, $this->gateStatus('checkFileInfo'));
+	}
+
+	public function testAServerWithoutAnInstanceIdIs500AndSaysSoInTheLog(): void {
+		$this->token();
+		$this->setUpGateWith($this->rootFolder, instanceId: '');
+		$this->logger->expects($this->once())->method('log')
+			->with(LogLevel::ERROR, $this->anything(), $this->callback(
+				static fn (array $context): bool => str_contains((string)$context['exception']?->getMessage(), 'instanceid'),
+			));
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->gateStatus('checkFileInfo'));
 	}
 
 	/** @return array<string, array{\Throwable}> */
@@ -330,6 +411,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
 			new WopiSessionAccess($this->editing->availability(), new WopiUserScope($userSession, new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($this->rootFolder, $this->createMock(IShareManager::class), $users), $this->createMock(ISetupManager::class)),
+			$this->wopiAddress(),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -485,7 +567,17 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
 	}
 
-	private function setUpGateWith(IRootFolder $rootFolder): void {
+	/** The number stays readable in the log whatever follows it in the route. */
+	public function testARefusedAddressIsLoggedByItsFileNumber(): void {
+		$this->token();
+		$this->params['fileId'] = '82_ocother';
+		$this->logger->expects($this->once())->method('log')
+			->with(LogLevel::WARNING, $this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 82));
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+	}
+
+	private function setUpGateWith(IRootFolder $rootFolder, string $instanceId = 'ocinst'): void {
 		$users = $this->createMock(IUserManager::class);
 		$users->method('get')->willReturnCallback(function (string $uid): IUser {
 			$user = $this->createMock(IUser::class);
@@ -498,6 +590,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			new AccessTokenReader($this->request),
 			$this->tokenLookup,
 			new WopiSessionAccess($this->editing->availability(), new WopiUserScope($this->createMock(IUserSession::class), new EncryptionMode($this->createMock(IEncryptionManager::class), $this->createMock(IAppConfig::class))), new WopiAccessResolver($rootFolder, $this->createMock(IShareManager::class), $users), $this->createMock(ISetupManager::class)),
+			$this->wopiAddress(instanceId: $instanceId),
 			$this->logger,
 			$this->logThrottle,
 		);
@@ -835,6 +928,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),
+			$this->wopiAddress(),
 		);
 	}
 }

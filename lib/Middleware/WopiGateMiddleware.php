@@ -17,6 +17,7 @@ use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Wopi\Rights;
@@ -44,6 +45,7 @@ final class WopiGateMiddleware extends Middleware {
 		private AccessTokenReader $accessToken,
 		private WopiTokenLookup $tokenLookup,
 		private WopiSessionAccess $sessionAccess,
+		private WopiAddress $address,
 		private LoggerInterface $logger,
 		private LogThrottle $logThrottle,
 	) {
@@ -80,9 +82,17 @@ final class WopiGateMiddleware extends Middleware {
 			throw WopiRequestRefused::unauthorized($e->getMessage());
 		}
 
-		// As strings, so a route id the framework would cast to the token's (082, 82abc) doesn't match.
-		if ((string)$wopi->getFileid() !== (string)$this->request->getParam('fileId')) {
-			throw WopiRequestRefused::anotherFilesToken('Token issued for another file', $wopi->getFileid());
+		// Whole strings, and two of them: the route's own segment, and the parameter of that name the
+		// controller is given, which is not always the route's. The controller's int parameters are a
+		// cast, which would take 82_anything for 82, so this is the only check of which file is named.
+		$address = $this->address->id($wopi->getFileid());
+		/**
+		 * @psalm-suppress NoInterfaceProperties IRequest documents $urlParams
+		 * @var array<string, string> $route
+		 */
+		$route = $this->request->urlParams;
+		if (($route['fileId'] ?? null) !== $address || $this->request->getParam('fileId') !== $address) {
+			throw WopiRequestRefused::anotherFilesToken('Not the WOPI address of the token\'s file', $wopi->getFileid());
 		}
 
 		$override = null;

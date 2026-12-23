@@ -77,10 +77,13 @@ on_server php "$server_root/occ" app:enable --force "$stand_in" >/dev/null
 
 file_and_keys="$(app_php tests/validator/setup.php)"
 read -r file_id token proof_key old_proof_key <<<"$file_and_keys"
+# The end of the file's WOPI address, as the editor is given it.
+instance_id="$(on_server php "$server_root/occ" config:system:get instanceid)"
+wopi_url="$base_url/index.php/apps/office/wopi/files/${file_id}_$instance_id"
 
 # A server still on its old app config lets every request through unchecked, and the run would
 # pass. One unsigned request shows that the test proof keys are in force.
-status="$(on_server curl -s -o /dev/null -w '%{http_code}' "$base_url/index.php/apps/office/wopi/files/$file_id?access_token=$token" || true)"
+status="$(on_server curl -s -o /dev/null -w '%{http_code}' "$wopi_url?access_token=$token" || true)"
 if [ "$status" != 500 ]; then
 	echo "An unsigned WOPI request got $status instead of 500: the test proof keys aren't checked. See the Nextcloud log." >&2
 	exit 1
@@ -97,7 +100,7 @@ fi
 output="$(VALIDATOR_PROOF_KEY="$proof_key" VALIDATOR_OLD_PROOF_KEY="$old_proof_key" \
 	docker run --rm --memory 512m --network "$network" \
 	-e VALIDATOR_PROOF_KEY -e VALIDATOR_OLD_PROOF_KEY "$image" \
-	-w "$base_url/index.php/apps/office/wopi/files/$file_id" -t "$token" -l 0 "$@" || true)"
+	-w "$wopi_url" -t "$token" -l 0 "$@" || true)"
 echo "$output"
 echo
 

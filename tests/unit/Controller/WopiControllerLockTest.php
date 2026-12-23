@@ -42,7 +42,9 @@ use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
+use OCA\Office\Tests\Unit\Support\RoutedRequest;
 use OCA\Office\Tests\Unit\Support\StoredSession;
+use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCP\AppFramework\Http;
 use OCP\Constants;
 use OCP\Encryption\IManager as IEncryptionManager;
@@ -84,6 +86,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class WopiControllerLockTest extends TestCase {
+	use WopiAddresses;
+
 	private IUserSession&MockObject $userSession;
 	/** Who the request acts as: files_lock checks saves against them. */
 	private ?IUser $actingUser = null;
@@ -235,7 +239,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->sleeps[] = $microseconds;
 		});
-		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->filenameValidator, $this->tokenIssuer, $urlGenerator, $discovery);
+		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->filenameValidator, $this->tokenIssuer, $urlGenerator, $discovery, $this->wopiAddress($urlGenerator));
 
 		// Default: simulate a lock provider that just runs the callback (as if
 		// the app-level advisory lock was acquired without contention).
@@ -253,7 +257,12 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param array<string, mixed> $params
 	 */
 	private function controller(array $headers, array $params = ['access_token' => 'tok123'], ?\Closure $build = null): GatedWopiController {
-		$request = $this->createMock(IRequest::class);
+		$request = $this->createMock(RoutedRequest::class);
+		$request->method('__get')->willReturnCallback(
+			static function (string $name) use (&$params): ?array {
+				return $name === 'urlParams' ? $params : null;
+			}
+		);
 		$request->method('getHeader')->willReturnCallback(
 			static fn (string $name): string => $headers[$name] ?? ''
 		);
@@ -270,12 +279,13 @@ final class WopiControllerLockTest extends TestCase {
 			$accessToken,
 			new WopiTokenLookup($accessToken, $this->wopiMapper),
 			$this->sessionAccess(),
+			$this->wopiAddress(),
 			$this->logger,
 			$this->logThrottle,
 		);
 
 		return new GatedWopiController($gate, $build($request), static function (string $fileId) use (&$params): void {
-			$params['fileId'] = $fileId;
+			$params['fileId'] = $fileId . '_ocinst';
 		});
 	}
 
@@ -2250,7 +2260,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_OK, $first->getStatus());
 		$this->assertSame([
 			'Name' => 'Copy.docx',
-			'Url' => 'http://nc.local/office.wopi.checkFileInfo/701?access_token=copy-token-701',
+			'Url' => 'http://nc.local/office.wopi.checkFileInfo/701_ocinst?access_token=copy-token-701',
 			'HostEditUrl' => 'https://cloud.example/nc/index.php/office.editor.open/701',
 			'HostViewUrl' => 'https://cloud.example/nc/index.php/office.editor.open/701',
 		], $first->getData());

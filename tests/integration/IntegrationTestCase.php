@@ -171,11 +171,22 @@ abstract class IntegrationTestCase extends TestCase {
 		return static::$http->get($query['wopisrc'] . '?access_token=' . urlencode($query['access_token']));
 	}
 
+	/** The end of $fileId's WOPI address, worked out apart from the code that builds it. */
+	protected function wopiFileId(int $fileId): string {
+		return $fileId . '_' . Server::get(IConfig::class)->getSystemValueString('instanceid');
+	}
+
+	/** That the editor was told $fileId's address. */
+	protected function assertEditorUrlAddresses(int $fileId, string $editorUrl): void {
+		parse_str((string)parse_url($editorUrl, PHP_URL_QUERY), $query);
+		$this->assertStringEndsWith('/apps/office/wopi/files/' . $this->wopiFileId($fileId), (string)($query['wopisrc'] ?? ''));
+	}
+
 	protected function wopiFilesUrl(int $fileId, string $token): string {
-		return '/index.php/apps/office/wopi/files/' . $fileId . '?access_token=' . urlencode($token);
+		return '/index.php/apps/office/wopi/files/' . $this->wopiFileId($fileId) . '?access_token=' . urlencode($token);
 	}
 
 	protected function wopiContentsUrl(int $fileId, string $token): string {
-		return '/index.php/apps/office/wopi/files/' . $fileId . '/contents?access_token=' . urlencode($token);
+		return '/index.php/apps/office/wopi/files/' . $this->wopiFileId($fileId) . '/contents?access_token=' . urlencode($token);
 	}
 }

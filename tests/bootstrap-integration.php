@@ -63,6 +63,8 @@ require_once __DIR__ . '/integration/WopiSession.php';
 require_once __DIR__ . '/integration/ScenarioTestCase.php';
 require_once __DIR__ . '/integration/ConnectionInterleaving.php';
 require_once __DIR__ . '/integration/LegacyAppStandIns.php';
+// The one test double the integration tests share with the unit tests.
+require_once __DIR__ . '/unit/Support/RoutedRequest.php';
 
 \OC_App::loadApp(OCA\Office\AppInfo\Application::APP_ID);
 // Extends a class of the app, so only once the app is loaded.

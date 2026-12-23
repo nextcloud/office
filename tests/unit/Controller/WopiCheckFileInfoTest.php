@@ -30,6 +30,7 @@ use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\StoredSession;
+use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
@@ -61,6 +62,8 @@ use Psr\Log\LoggerInterface;
  * Each right-shaped CheckFileInfo key follows its own right, and nothing else.
  */
 final class WopiCheckFileInfoTest extends TestCase {
+	use WopiAddresses;
+
 	/** @var list<ILock> the file's locks in Files */
 	private array $filesLocks = [];
 	private ?string $actingUid = 'alice';
@@ -369,6 +372,7 @@ final class WopiCheckFileInfoTest extends TestCase {
 			$this->createMock(WopiTokenIssuer::class),
 			$this->createMock(IURLGenerator::class),
 			$this->createMock(DiscoveryService::class),
+			$this->wopiAddress(),
 		);
 	}
 }

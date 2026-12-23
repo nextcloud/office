@@ -18,6 +18,7 @@ use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Tests\Unit\Support\EditingState;
+use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
@@ -37,6 +38,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 final class EditorControllerTest extends TestCase {
+	use WopiAddresses;
+
 	/** @var array<string, mixed> What the controller provided as initial state, by key. */
 	private array $initialState = [];
 	private DiscoveryService&MockObject $discoveryService;
@@ -52,6 +55,8 @@ final class EditorControllerTest extends TestCase {
 		'mobileView' => 'http://eo-internal/hosting/wopi/word/view?mobile=1&<rs=DC_LLCC&>',
 	];
 	private EditorController $controller;
+	/** @var ?array{string, array<string, mixed>} The route the WOPI address was built from. */
+	private ?array $addressed = null;
 	private Wopi $session;
 	private EditingState $editing;
 	private WopiTokenIssuer&MockObject $tokenIssuer;
@@ -76,7 +81,10 @@ final class EditorControllerTest extends TestCase {
 		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
-		$urlGenerator->method('linkToRouteAbsolute')->willReturn('http://nc.local/index.php/apps/office/wopi/files/82');
+		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(function (string $route, array $params): string {
+			$this->addressed = [$route, $params];
+			return 'http://nc.local/index.php/apps/office/wopi/files/82_ocinst';
+		});
 
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
@@ -90,7 +98,7 @@ final class EditorControllerTest extends TestCase {
 			$tokenIssuer,
 			$this->discoveryService,
 			new EditorLaunchSettingsResolver($this->createMock(IFactory::class), $this->createMock(IUserSession::class), $this->createMock(IUserConfig::class), $this->createMock(IConfig::class), $this->createMock(IAppManager::class)),
-			$urlGenerator,
+			$this->wopiAddress($urlGenerator),
 			$this->createMock(LoggerInterface::class),
 			$this->initialStateRecorder(),
 			$this->editing->availability(),
@@ -161,6 +169,16 @@ final class EditorControllerTest extends TestCase {
 
 		$this->assertTrue($this->initialState['editor']['loggedIn']);
 		$this->assertSame('true', $this->initialState['editor']['autoLogout']);
+	}
+
+	public function testTheEditorIsGivenTheFilesAddressOnThisServer(): void {
+		$this->discoveryService->expects($this->once())->method('buildEditorUrl')
+			->with($this->anything(), 'http://nc.local/index.php/apps/office/wopi/files/82_ocinst', 'tok123', $this->anything())
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
+
+		$this->controller->open(82);
+
+		$this->assertSame(['office.wopi.checkFileInfo', ['fileId' => '82_ocinst']], $this->addressed);
 	}
 
 	public function testTellsThePageAutoLogoutIsOffWhenItIsUnset(): void {

@@ -36,6 +36,7 @@ final class RelativeFileCreator {
 		private WopiTokenIssuer $tokenIssuer,
 		private IURLGenerator $urlGenerator,
 		private DiscoveryService $discoveryService,
+		private WopiAddress $address,
 	) {
 	}
 
@@ -107,9 +108,7 @@ final class RelativeFileCreator {
 	 */
 	public function describe(File $copy, Wopi $creator): array {
 		$issued = $this->tokenIssuer->forCopy($creator, $copy);
-		$wopiSrc = $this->discoveryService->editorReachableUrl(
-			$this->urlGenerator->linkToRouteAbsolute('office.wopi.checkFileInfo', ['fileId' => $copy->getId()]),
-		);
+		$wopiSrc = $this->discoveryService->editorReachableUrl($this->address->url($copy->getId()));
 		// The user's browser opens the page; the request at hand is the editor server's.
 		$page = BrowserFacingUrl::build(
 			$creator->getServerHost(),

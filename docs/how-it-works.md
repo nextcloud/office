@@ -20,6 +20,10 @@ This document was checked against commit `fff339a0782eabcc31f603243639aa4e570fe6
 
 `WopiTokenIssuer` creates the session, a row in `office_wopi`, which lasts 10 hours. The session also has a field for the editor connection, which nothing reads yet.
 
+The file's WOPI address ends in `{fileid}_{instanceid}` (Euro-Office 9.3 tells documents apart by that last part, read). Two servers sharing an editor never give a file the same address as long as their instance ids differ; a test server cloned from another is the usual exception. The gate takes only the exact address of the token's file.
+
+The update that adds this ending, and a later change of `instanceid`, change every address: a document that is still open then can't be saved, so close documents first.
+
 `EditorActionChooser` picks the editor's action, `EditorLaunchSettingsResolver` adds language and theme, and `Editor.vue` posts the token to the editor's frame, so it never appears in the page's address.
 
 `PreferredFileNode` picks the first writable path to a file, at opening and on every later request.
@@ -47,7 +51,7 @@ The gate answers through `WopiRequestRefused`:
 |---|---|
 | 401 | The token is unknown or expired |
 | 403 | The session lacks the right |
-| 404 | The token belongs to another file, or the file, share or person is out of reach. A deleted file gives 401 instead, because deleting it ends its sessions |
+| 404 | The token belongs to another file, the address doesn't end in the file's own `{fileid}_{instanceid}`, or the file, share or person is out of reach. A deleted file gives 401 instead, because deleting it ends its sessions |
 | 501 | We don't offer the operation |
 | 503 | The storage is unavailable, or the folder for a rename or a copy stays busy |
 
