@@ -61,7 +61,7 @@ final class SaveFailureSetupCheckTest extends TestCase {
 			'incomplete body' => [400, 'The upload arrived incomplete.'],
 			'missing length' => [411, 'The upload arrived incomplete.'],
 			'storage full' => [507, 'There was not enough storage.'],
-			'storage down' => [503, 'The file\'s storage was not available.'],
+			'in use, or storage down' => [503, 'The file was in use for too long, or its storage was not available.'],
 		];
 	}
 
