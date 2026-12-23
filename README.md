@@ -23,7 +23,7 @@ authority, lock manager); Euro-Office acts as the WOPI client (rendering, editin
 ### Requirements
 
 - [nextcloud-docker-dev](https://github.com/juliushaertl/nextcloud-docker-dev)
-- NC ≥ 31
+- Nextcloud 36
 - Node ≥ 24 / npm ≥ 11
 - Euro-Office server reachable from the NC container
 
@@ -291,15 +291,15 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 | `SupportsLocks` | `true` | Locks are stored by the app (`office_wopi_locks`), independent of any NC lock provider |
 | `SupportsGetLock` | `true` | GetLock is implemented |
 | `SupportsExtendedLockLength` | `true` | `lock_id` column is `VARCHAR(1024)` |
-| `SupportsRename` | per session | `true` for user tokens; `false` for share-link tokens, including logged-in users whose only access is the link |
-| `UserCanRename` | per session | `true` for user tokens; `false` for share-link tokens, including logged-in users whose only access is the link |
+| `SupportsRename` | `true` | RenameFile is implemented; whether a session may use it is `UserCanRename` |
+| `UserCanRename` | per request | `true` while the session's user may rename the file; `false` for share-link tokens, including logged-in users whose only access is the link |
 | `UserCanNotWriteRelative` | per request | `false` for users who may download the file; `true` for share-link tokens |
-| `UserCanWrite` | per request | the token's write right, narrowed to the share's current permissions for share-link sessions |
+| `UserCanWrite` | per request | the session's current right to write, never more than when it was opened; also `false` while a lock in Files held by someone else would stop the save |
 | `IsAnonymousUser` | per session | `true` when no Nextcloud user is behind the session (anonymous share-link visitors) |
 | `HasContentRange` | `true` | partial file reads via HTTP Range are supported |
-| `HideExportOption` | per request | the token's flag or the share's current `hide_download` |
-| `DisablePrint` | per request | the token's flag or the share's current `hide_download` |
-| `DisableExport` | per request | the token's flag or the share's current `hide_download` |
+| `HideExportOption` | per request | `true` when the session may not export: its share forbids downloads or, for a link, hides them |
+| `DisablePrint` | per request | `true` when the session may not print, by the same rule |
+| `DisableExport` | per request | as `HideExportOption` |
 
 ---
 
