@@ -89,8 +89,8 @@ class DiscoveryService {
 	 * Fetch discovery from the editor server and store it.
 	 *
 	 * @param bool $force also fetch while this node remembers a recent failure
-	 * @param bool $acceptUnsigned also replace a document with proof keys by one without; only
-	 *                             for the admin's save or `occ office:setup
+	 * @param bool $acceptUnsigned also take an answer without proof keys from an address that has
+	 *                             had them; only for the admin's save or `occ office:setup
 	 *                             --accept-unsigned-discovery`, a background fetch could have
 	 *                             reached something else than the editor (a misrouted proxy)
 	 * @return bool whether a valid document was fetched and stored
@@ -173,9 +173,9 @@ class DiscoveryService {
 		$this->appConfig->deleteKey(Application::APP_ID, self::MIMES_CONFIG);
 		// Only clears this node; other nodes retry once their marker expires.
 		$this->cacheFactory->createLocal('office')->remove(self::FAILURE_CACHE_KEY);
-		// A different editor server has different keys, and whether the previous one signed says
-		// nothing about it. Emptied, not deleted: app config loses another process's next write to
-		// a deleted row.
+		// Keys stored with another address already count for nothing; this also forgets keys
+		// stored without one, and those of an address the admin goes back to. Emptied, not
+		// deleted: app config loses another process's next write to a deleted row.
 		$this->appConfig->setValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG, '');
 	}
 
@@ -403,8 +403,9 @@ class DiscoveryService {
 
 	/**
 	 * Whether discovery without proof keys needs the admin's acceptance. A known editor says it
-	 * itself. While nothing is known about this address, keys of another one count too, so that
-	 * changing only the `wopi_url` value doesn't switch the checks off.
+	 * itself. While nothing is known about this address, only keys stored without one, by an
+	 * earlier version, count: they may be this editor's. Keys of another address are another
+	 * editor's.
 	 */
 	private function needsAcceptanceWithoutProofKeys(): bool {
 		$editor = $this->knownEditor();
@@ -412,7 +413,8 @@ class DiscoveryService {
 			return $editor->proofKeys !== null;
 		}
 
-		return self::readKeys($this->storedKeys()[1]) !== null;
+		[$address, $keys] = $this->storedKeys();
+		return $address === null && self::readKeys($keys) !== null;
 	}
 
 	private function proofKeysIn(SimpleXMLElement $discovery): ?WopiProofKeys {

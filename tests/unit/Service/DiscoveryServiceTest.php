@@ -1460,12 +1460,13 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNull($this->service->get());
 	}
 
-	public function testKeysOfAnotherAddressStillNeedAcceptanceToBeDropped(): void {
+	/** As after `occ config:app:set`: the keys still stored are another editor's. */
+	public function testAnUnsignedEditorAtANewAddressNeedsNoAcceptance(): void {
 		$this->mockAppConfig(['wopi_url' => 'http://eo', 'proof_keys' => self::STORED_FOR_ANOTHER]);
+		$this->write('discovery', "http://other\n" . self::SIGNING, lazy: true);
 		$this->mockFetchReturns(self::KEYLESS);
 
-		$this->assertFalse($this->service->refresh(force: true));
-		$this->assertTrue($this->service->refresh(force: true, acceptUnsigned: true));
+		$this->assertTrue($this->service->refresh(force: true));
 		$this->assertSame("http://eo\nnone", $this->config['proof_keys']);
 	}
 
@@ -1577,7 +1578,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testAnUnsignedEditorSavedWhileItWasDownIsAcceptedOnceItAnswers(): void {
 		$this->fetchesReturn([self::KEYLESS]);
-		$this->config['proof_keys'] = self::STORED_FOR_ANOTHER;
+		$this->config['proof_keys'] = self::STORED_WITHOUT_ADDRESS;
 		// The save of the new address forgets the previous editor, then fails to reach it.
 		$this->request()->resetCache();
 

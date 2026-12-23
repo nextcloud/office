@@ -136,6 +136,17 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 		$this->assertSame(200, $this->checkFileInfo(null)->getStatusCode());
 	}
 
+	public function testAnswersAnUnsignedEditorSetOnlyByItsAddressValue(): void {
+		$this->other = StubEditor::start();
+		$this->other->signDiscovery(false);
+		Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'wopi_url', $this->other->url);
+
+		$this->assertTrue(Server::get(DiscoveryService::class)->refresh(force: true));
+		self::waitForWebServerConfig();
+
+		$this->assertSame(200, $this->checkFileInfo(null)->getStatusCode());
+	}
+
 	public function testKeepsAnsweringAKnownEditorWhenReadingItsDiscoveryFails(): void {
 		static::$editor->serveDiscovery(false);
 		$this->assertFalse(Server::get(DiscoveryService::class)->refresh(force: true));
