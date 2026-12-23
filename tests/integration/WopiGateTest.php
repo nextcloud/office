@@ -44,15 +44,16 @@ final class WopiGateTest extends ScenarioTestCase {
 	 * @param array<string, string> $query
 	 * @param array<string, string> $headers
 	 */
-	private function call(string $endpoint, int|string $file, array $query, array $headers = []): ResponseInterface {
+	private function call(string $endpoint, int|string $file, array $query, array $headers = [], ?string $body = null): ResponseInterface {
 		// A number is a file, at its own address; a string goes into the route as it is.
 		$path = '/index.php/apps/office/wopi/files/' . (is_int($file) ? $this->wopiFileId($file) : $file);
 		$url = static fn (string $suffix): string => $path . $suffix . ($query === [] ? '' : '?' . http_build_query($query));
+		$sent = $body === null ? [] : ['body' => $body];
 		return match ($endpoint) {
-			'CheckFileInfo' => static::$http->get($url(''), ['headers' => $headers]),
-			'GetFile' => static::$http->get($url('/contents'), ['headers' => $headers]),
-			'PutFile' => static::$http->post($url('/contents'), ['headers' => $headers + ['X-WOPI-Override' => 'PUT'], 'body' => 'saved through the gate']),
-			'LOCK' => static::$http->post($url(''), ['headers' => $headers + ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'gate-lock']]),
+			'CheckFileInfo' => static::$http->get($url(''), ['headers' => $headers] + $sent),
+			'GetFile' => static::$http->get($url('/contents'), ['headers' => $headers] + $sent),
+			'PutFile' => static::$http->post($url('/contents'), ['headers' => $headers + ['X-WOPI-Override' => 'PUT'], 'body' => $body ?? 'saved through the gate']),
+			'LOCK' => static::$http->post($url(''), ['headers' => $headers + ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'gate-lock']] + $sent),
 		};
 	}
 
@@ -118,6 +119,27 @@ final class WopiGateTest extends ScenarioTestCase {
 		}
 		$this->assertSame('', $this->userFolder($this->u1)->get('gate-address.docx')->getContent(), 'nothing was saved');
 		$this->assertNull(Server::get(WopiLockMapper::class)->findByFileId($fileId), 'nothing was locked');
+	}
+
+	/** The address of a request names its file, whatever else the request carries. */
+	#[DataProvider('endpoints')]
+	public function testTheRouteItselfHasToBeTheFilesAddress(string $endpoint): void {
+		[$fileId, $token] = $this->openEmptyFile('gate-route.docx');
+		$theirs = $this->userFolder($this->u2)->newFile('gate-theirs.docx', '');
+		$own = $this->wopiFileId($fileId);
+		$json = ['Content-Type' => 'application/json'];
+
+		foreach (['the bare file id' => (string)$fileId, 'another server' => $fileId . '_ocsomeoneelse', 'another user\'s file' => $this->wopiFileId($theirs->getId())] as $what => $route) {
+			$response = $this->call($endpoint, $route, ['access_token' => $token], $json, (string)json_encode(['fileId' => $own]));
+			$this->assertStatus(404, $response, $endpoint . ', ' . $what);
+		}
+		$named = (string)json_encode(['fileId' => $this->wopiFileId($theirs->getId())]);
+		$this->assertStatus(404, $this->call($endpoint, $own, ['access_token' => $token], $json, $named), $endpoint . ', the parameter names another file');
+
+		foreach ([[$this->u1, 'gate-route.docx', $fileId], [$this->u2, 'gate-theirs.docx', $theirs->getId()]] as [$uid, $name, $id]) {
+			$this->assertSame('', $this->userFolder($uid)->get($name)->getContent(), 'nothing was saved to ' . $name);
+			$this->assertNull(Server::get(WopiLockMapper::class)->findByFileId($id), 'nothing was locked on ' . $name);
+		}
 	}
 
 	// --- one way of reading the token, for every endpoint ---

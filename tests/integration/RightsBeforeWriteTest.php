@@ -19,10 +19,10 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
+use OCA\Office\Tests\Unit\Support\RoutedRequest;
 use OCP\AppFramework\Http\Response;
 use OCP\Files\Folder;
 use OCP\Files\ISetupManager;
-use OCP\IRequest;
 use OCP\IUserManager;
 use OCP\IUserSession;
 use OCP\Server;
@@ -248,8 +248,9 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 		Server::get(ISetupManager::class)->tearDown();
 
 		$fileId = (int)$session->fileId();
-		$request = $this->createMock(IRequest::class);
+		$request = $this->createMock(RoutedRequest::class);
 		$address = $this->wopiFileId($fileId);
+		$request->method('__get')->willReturnCallback(static fn (string $name): ?array => $name === 'urlParams' ? ['fileId' => $address] : null);
 		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => match ($name) {
 			'access_token' => $session->token(),
 			'fileId' => $address,

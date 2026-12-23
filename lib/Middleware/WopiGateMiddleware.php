@@ -82,10 +82,17 @@ final class WopiGateMiddleware extends Middleware {
 			throw WopiRequestRefused::unauthorized($e->getMessage());
 		}
 
-		// The whole route segment, as a string. The controller's int parameters are a cast of it, which
-		// would take 82_anything for 82, so this is the only check of which file a request names.
-		if ($this->address->id($wopi->getFileid()) !== (string)$this->request->getParam('fileId')) {
-			throw WopiRequestRefused::anotherFilesToken('Token issued for another file', $wopi->getFileid());
+		// Whole strings, and two of them: the route's own segment, and the parameter of that name the
+		// controller is given, which is not always the route's. The controller's int parameters are a
+		// cast, which would take 82_anything for 82, so this is the only check of which file is named.
+		$address = $this->address->id($wopi->getFileid());
+		/**
+		 * @psalm-suppress NoInterfaceProperties IRequest documents $urlParams
+		 * @var array<string, string> $route
+		 */
+		$route = $this->request->urlParams;
+		if (($route['fileId'] ?? null) !== $address || $this->request->getParam('fileId') !== $address) {
+			throw WopiRequestRefused::anotherFilesToken('Not the WOPI address of the token\'s file', $wopi->getFileid());
 		}
 
 		$override = null;

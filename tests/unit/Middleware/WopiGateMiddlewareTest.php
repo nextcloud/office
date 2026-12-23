@@ -45,6 +45,7 @@ use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RightsList;
+use OCA\Office\Tests\Unit\Support\RoutedRequest;
 use OCA\Office\Tests\Unit\Support\StoredSession;
 use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCA\Office\Wopi\WopiOverride;
@@ -91,6 +92,8 @@ final class WopiGateMiddlewareTest extends TestCase {
 	private array $headers = [];
 	/** @var array<string, mixed> */
 	private array $params = ['access_token' => 'tok123', 'fileId' => '82_ocinst'];
+	/** @var ?array<string, string> The route's parameters, when they differ from the merged ones. */
+	private ?array $routeParams = null;
 	private IRequest&MockObject $request;
 	private WopiMapper&MockObject $wopiMapper;
 	private IRootFolder&MockObject $rootFolder;
@@ -109,7 +112,10 @@ final class WopiGateMiddlewareTest extends TestCase {
 		$throttleCaches = $this->createMock(ICacheFactory::class);
 		$throttleCaches->method('createLocal')->willReturn(new MemoryCache());
 		$this->logThrottle = new LogThrottle($throttleCaches);
-		$this->request = $this->createMock(IRequest::class);
+		$this->routeParams = null;
+		$this->request = $this->createMock(RoutedRequest::class);
+		// What the route matched, and the request's parameters: the same unless a test says so.
+		$this->request->method('__get')->willReturnCallback(fn (string $name): ?array => $name === 'urlParams' ? $this->routeParams ?? $this->params : null);
 		$this->request->method('getHeader')->willReturnCallback(fn (string $name): string => $this->headers[$name] ?? '');
 		$this->request->method('getParam')->willReturnCallback(fn (string $name, mixed $default = null): mixed => $this->params[$name] ?? $default);
 
@@ -291,6 +297,7 @@ final class WopiGateMiddlewareTest extends TestCase {
 			'no separator' => ['82ocinst'],
 			'another spelling of the number' => ['082_ocinst'],
 			'another file' => ['83_ocinst'],
+			'another letter case' => ['82_OCINST'],
 		];
 	}
 
@@ -303,6 +310,33 @@ final class WopiGateMiddlewareTest extends TestCase {
 			$this->headers = $headers;
 			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus($method), $name);
 		}
+	}
+
+	/** The controller is given the parameter; the address names the route. Each has to be exact on its own. */
+	#[DataProvider('otherAddresses')]
+	public function testNeitherTheRouteNorTheParameterMayDiffer(string $other): void {
+		$this->token();
+
+		foreach ([[$other, '82_ocinst'], ['82_ocinst', $other]] as [$route, $parameter]) {
+			$this->routeParams = ['fileId' => $route];
+			$this->params['fileId'] = $parameter;
+			$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'), "route $route, parameter $parameter");
+		}
+	}
+
+	public function testARequestWithoutARouteParameterIs404(): void {
+		$this->token();
+		$this->routeParams = [];
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
+	}
+
+	public function testAParameterThatIsNotTextIs404WithoutAWarning(): void {
+		$this->token();
+		$this->routeParams = ['fileId' => '82_ocinst'];
+		$this->params['fileId'] = ['82_ocinst'];
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $this->gateStatus('checkFileInfo'));
 	}
 
 	public function testAnUnknownTokenIs401WhateverAddressItNames(): void {
