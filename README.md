@@ -178,6 +178,8 @@ recompiled assets as a `chore(assets): Recompile assets` commit.
 
 Nextcloud is the WOPI host and the editor server, Euro-Office or Collabora, the WOPI client. Opening a file creates a session with an access token, which the page posts to the editor's frame together with the file's WOPI address. The editor server then calls `/apps/office/wopi/files/{id}` on Nextcloud: CheckFileInfo for what the session may do, GetFile for the content, the lock operations, and PutFile to save.
 
+`{id}` is `{fileid}_{instanceid}`, so that two Nextcloud servers sharing one editor server keep their documents apart. Each needs its own `instanceid`: don't set up a second server with a copy of the first one's `config.php`.
+
 [docs/how-it-works.md](docs/how-it-works.md) follows one document through the code, and [docs/design.md](docs/design.md) has the rules and decisions behind it. Read both before changing WOPI code.
 
 ---
