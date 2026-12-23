@@ -214,7 +214,7 @@ present, navigates directly to that URL instead of `/f/{fileid}`.
 |---|---|---|---|
 | CheckFileInfo | — | ✅ | `GET /wopi/files/{id}` |
 | GetFile | — | ✅ | `GET /wopi/files/{id}/contents`; HTTP Range supported |
-| PutFile | — | ✅ | `POST /wopi/files/{id}/contents`; lock-enforced, optimistic version check, quota check |
+| PutFile | — | ✅ | `POST /wopi/files/{id}/contents`; lock-enforced, quota check. A save older than the file is refused for Collabora, and written and logged for Euro-Office |
 | Lock | `LOCK` | ✅ | |
 | Unlock | `UNLOCK` | ✅ | |
 | RefreshLock | `REFRESH_LOCK` | ✅ | |
