@@ -18,6 +18,7 @@ use OCP\Files\File;
 use OCP\Files\Node;
 use OCP\IDBConnection;
 use OCP\ITempManager;
+use OCP\IUserManager;
 use OCP\Lock\ILockingProvider;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -92,6 +93,23 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertSame('changed meanwhile', $this->davContent($this->u1, '/reports/owner-name.odt'));
 	}
 
+	/** The room can be gone by the end of the wait: the document must not be cut off where the quota ends. */
+	#[DataProvider('setups')]
+	public function testASaveThatNoLongerFitsAfterTheWaitLeavesTheDocumentAlone(string $setup): void {
+		$owner = Server::get(IUserManager::class)->get($this->u1);
+		$this->assertNotNull($owner);
+		$owner->setQuota('1 MB');
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), $setup);
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, function (): void {
+			$put = static::$http->put('/remote.php/dav/files/' . $this->u1 . '/upload.bin', ['auth' => [$this->u1, self::PASSWORD], 'body' => random_bytes(850_000)]);
+			$this->assertSame(201, $put->getStatusCode(), 'the owner uploads something else');
+		}, size: 300_000);
+
+		$this->assertStatus(507, $response, 'PutFile');
+		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
 	/** Past the lock this test holds and office's own in Files, as a writer does between two of the save's tries. */
 	private function change(File $file): void {
 		$path = $file->getStorage()->getLocalFile($file->getInternalPath());
@@ -164,12 +182,12 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	 * @param array{string, array<string, string>} $save
 	 * @param \Closure(): void $meanwhile
 	 */
-	private function whileLocked(Node $node, int $lock, array $save, ?\Closure $meanwhile = null): ResponseInterface {
+	private function whileLocked(Node $node, int $lock, array $save, ?\Closure $meanwhile = null, int $size = 0): ResponseInterface {
 		// As the web server keeps its locks: the server's test bootstrap has this process keep them in memory.
 		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
 		$node->getStorage()->acquireLock($node->getInternalPath(), $lock, $locks);
 		try {
-			$response = $this->sendUntilItWaits($save);
+			$response = $this->sendUntilItWaits($save, $size);
 			$meanwhile?->__invoke();
 		} finally {
 			$node->getStorage()->releaseLock($node->getInternalPath(), $lock, $locks);
@@ -183,10 +201,10 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	 *
 	 * @param array{string, array<string, string>} $save
 	 */
-	private function sendUntilItWaits(array $save): PromiseInterface {
+	private function sendUntilItWaits(array $save, int $size = 0): PromiseInterface {
 		$sending = new CurlMultiHandler();
 		$http = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]);
-		$this->body = 'saved ' . bin2hex(random_bytes(8));
+		$this->body = str_pad('saved ' . bin2hex(random_bytes(8)), $size, '.');
 		$copies = Server::get(ITempManager::class)->getTempBaseDir() . '/oc_tmp_*';
 
 		$response = $http->postAsync($save[0], ['headers' => $save[1], 'body' => $this->body]);
