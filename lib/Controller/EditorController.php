@@ -17,6 +17,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -32,7 +33,6 @@ use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IConfig;
 use OCP\IRequest;
-use OCP\IURLGenerator;
 use Psr\Log\LoggerInterface;
 
 final class EditorController extends Controller {
@@ -43,7 +43,7 @@ final class EditorController extends Controller {
 		private WopiTokenIssuer $tokenIssuer,
 		private DiscoveryService $discoveryService,
 		private EditorLaunchSettingsResolver $launchSettings,
-		private IURLGenerator $urlGenerator,
+		private WopiAddress $address,
 		private LoggerInterface $logger,
 		private IInitialState $initialState,
 		private EditingAvailability $availability,
@@ -93,10 +93,7 @@ final class EditorController extends Controller {
 			$issued = $this->tokenIssuer->forUser($fileId);
 			$urlsrc = $this->actionChooser->choose($urlsrcs, $issued->session->ceiling());
 
-			$wopiSrc = $this->urlGenerator->linkToRouteAbsolute(
-				'office.wopi.checkFileInfo',
-				['fileId' => $fileId]
-			);
+			$wopiSrc = $this->address->url($fileId);
 
 			$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token(), $this->launchSettings->forCurrentRequest());
 			$policy = EditorPagePolicy::forEditorUrl($editorUrl);

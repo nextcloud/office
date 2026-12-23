@@ -124,7 +124,7 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 	public function testASaveWithAnUnknownTokenIsNotRecorded(): void {
 		$file = $this->sharedFile('unknown-token.odt', 19);
 
-		$response = static::$http->post('/index.php/apps/office/wopi/files/' . $file->getId() . '/contents?access_token=' . bin2hex(random_bytes(16)), [
+		$response = static::$http->post('/index.php/apps/office/wopi/files/' . $this->wopiFileId($file->getId()) . '/contents?access_token=' . bin2hex(random_bytes(16)), [
 			'headers' => ['X-WOPI-Override' => 'PUT'],
 			'body' => 'x',
 		]);

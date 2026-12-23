@@ -104,7 +104,7 @@ final class PutRelativeFileTest extends ScenarioTestCase {
 		$copy = WopiSession::fromWopiUrl(static::$http, EditorProfile::euroOffice(), (string)$data['Url']);
 		$copyId = $this->davFileId($this->u2, '/Mine.odt');
 
-		$this->assertSame((string)$copyId, $copy->fileId());
+		$this->assertSame($this->wopiFileId((int)$copyId), $copy->fileId());
 		$this->assertCheckFileInfo($copy, ['BaseFileName' => 'Mine.odt', 'UserCanWrite' => '1', 'UserCanNotWriteRelative' => '']);
 		$this->assertStringEndsWith('/apps/office/open?fileId=' . $copyId, (string)$data['HostEditUrl']);
 		$this->assertCheckFileInfo($this->open($this->u2, (int)$copyId, EditorProfile::euroOffice()), ['UserCanWrite' => '1']);

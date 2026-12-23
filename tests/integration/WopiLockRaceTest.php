@@ -23,6 +23,7 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
 use OCA\Office\Service\Sleeper;
+use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
@@ -378,9 +379,10 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** @param array<string, string> $headers */
 	private function send(IDBConnection $connection, int $fileId, string $token, array $headers, ?Sleeper $sleeper = null): Response {
 		$request = $this->createMock(IRequest::class);
+		$address = $this->wopiFileId($fileId);
 		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => match ($name) {
 			'access_token' => $token,
-			'fileId' => (string)$fileId,
+			'fileId' => $address,
 			default => null,
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
@@ -400,6 +402,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			$accessToken,
 			new WopiTokenLookup($accessToken, Server::get(WopiMapper::class)),
 			Server::get(WopiSessionAccess::class),
+			Server::get(WopiAddress::class),
 			Server::get(LoggerInterface::class),
 			Server::get(LogThrottle::class),
 		);

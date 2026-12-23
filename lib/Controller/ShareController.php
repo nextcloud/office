@@ -17,6 +17,7 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -56,6 +57,7 @@ final class ShareController extends Controller {
 		private DiscoveryService $discoveryService,
 		private EditorLaunchSettingsResolver $launchSettings,
 		private IURLGenerator $urlGenerator,
+		private WopiAddress $address,
 		private LoggerInterface $logger,
 		private IInitialState $initialState,
 		private EditorActionChooser $actionChooser,
@@ -182,6 +184,8 @@ final class ShareController extends Controller {
 					sharePassword: $share->getPassword(),
 				);
 			}
+
+			$wopiSrc = $this->address->url($file->getId());
 		} catch (NotPermittedException $e) {
 			$this->logger->warning($e->getMessage(), ['exception' => $e]);
 			return new JSONResponse(['error' => 'File not accessible'], Http::STATUS_FORBIDDEN);
@@ -191,11 +195,6 @@ final class ShareController extends Controller {
 		}
 
 		$urlsrc = $this->actionChooser->choose($urlsrcs, $issued->session->ceiling());
-		$wopiSrc = $this->urlGenerator->linkToRouteAbsolute(
-			'office.wopi.checkFileInfo',
-			['fileId' => $file->getId()],
-		);
-
 		$editorUrl = $this->discoveryService->buildEditorUrl($urlsrc, $wopiSrc, $issued->token(), $this->launchSettings->forCurrentRequest());
 
 		try {

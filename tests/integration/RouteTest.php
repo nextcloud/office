@@ -30,7 +30,7 @@ class RouteTest extends IntegrationTestCase {
 		$issued = $this->generateToken($file);
 		$urlGenerator = Server::get(IURLGenerator::class);
 
-		$path = $urlGenerator->linkToRoute('office.wopi.checkFileInfo', ['fileId' => $file->getId()]);
+		$path = $urlGenerator->linkToRoute('office.wopi.checkFileInfo', ['fileId' => $this->wopiFileId($file->getId())]);
 		$response = static::$http->get($path . '?access_token=' . urlencode($issued->token()));
 
 		$this->assertSame(200, $response->getStatusCode());

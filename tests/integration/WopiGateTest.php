@@ -44,8 +44,9 @@ final class WopiGateTest extends ScenarioTestCase {
 	 * @param array<string, string> $query
 	 * @param array<string, string> $headers
 	 */
-	private function call(string $endpoint, int $fileId, array $query, array $headers = []): ResponseInterface {
-		$path = '/index.php/apps/office/wopi/files/' . $fileId;
+	private function call(string $endpoint, int|string $file, array $query, array $headers = []): ResponseInterface {
+		// A number is a file, at its own address; a string goes into the route as it is.
+		$path = '/index.php/apps/office/wopi/files/' . (is_int($file) ? $this->wopiFileId($file) : $file);
 		$url = static fn (string $suffix): string => $path . $suffix . ($query === [] ? '' : '?' . http_build_query($query));
 		return match ($endpoint) {
 			'CheckFileInfo' => static::$http->get($url(''), ['headers' => $headers]),
@@ -99,6 +100,24 @@ final class WopiGateTest extends ScenarioTestCase {
 		[, $otherToken] = $this->openEmptyFile('gate-other.docx');
 
 		$this->assertStatus(404, $this->call($endpoint, $fileId, ['access_token' => $otherToken]), $endpoint);
+	}
+
+	#[DataProvider('endpoints')]
+	public function testAnyOtherAddressOfTheFileIs404(string $endpoint): void {
+		[$fileId, $token] = $this->openEmptyFile('gate-address.docx');
+		$own = $this->wopiFileId($fileId);
+		$others = [
+			'the bare file id' => (string)$fileId,
+			'another server' => $fileId . '_ocsomeoneelse',
+			'more after the instance id' => $own . 'x',
+			'a third part' => $own . '_1',
+		];
+
+		foreach ($others as $what => $other) {
+			$this->assertStatus(404, $this->call($endpoint, $other, ['access_token' => $token]), $endpoint . ', ' . $what);
+		}
+		$this->assertSame('', $this->userFolder($this->u1)->get('gate-address.docx')->getContent(), 'nothing was saved');
+		$this->assertNull(Server::get(WopiLockMapper::class)->findByFileId($fileId), 'nothing was locked');
 	}
 
 	// --- one way of reading the token, for every endpoint ---

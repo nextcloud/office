@@ -16,6 +16,7 @@ use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\LogThrottle;
+use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Service\WopiTokenLookup;
 use OCP\AppFramework\Http\Response;
@@ -248,9 +249,10 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 
 		$fileId = (int)$session->fileId();
 		$request = $this->createMock(IRequest::class);
+		$address = $this->wopiFileId($fileId);
 		$request->method('getParam')->willReturnCallback(static fn (string $name): ?string => match ($name) {
 			'access_token' => $session->token(),
-			'fileId' => (string)$fileId,
+			'fileId' => $address,
 			default => null,
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
@@ -267,6 +269,7 @@ final class RightsBeforeWriteTest extends ScenarioTestCase {
 			$accessToken,
 			new WopiTokenLookup($accessToken, Server::get(WopiMapper::class)),
 			Server::get(WopiSessionAccess::class),
+			Server::get(WopiAddress::class),
 			Server::get(LoggerInterface::class),
 			Server::get(LogThrottle::class),
 		);
