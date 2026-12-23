@@ -2,6 +2,8 @@
 
 For AI coding agents. Human contributors: see `README.md`.
 
+Before changing WOPI code, read `docs/design.md`; a change in behaviour updates `docs/how-it-works.md` in the same PR.
+
 ## Branch from fresh `main`
 
 ```bash

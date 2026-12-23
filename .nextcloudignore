@@ -25,6 +25,7 @@ composer.json
 composer.lock
 cypress
 cypress.config.ts
+/docs/
 img/screenshots
 issue_template.md
 krankerl.toml
