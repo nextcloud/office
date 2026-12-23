@@ -139,15 +139,21 @@ final class ReaderWait {
 	/**
 	 * Asks for the lock a write takes and gives it straight back, rather than trying the write itself:
 	 * core lets the versions app store a version before it finds the file locked, on every try.
+	 *
+	 * Given back as a shared lock, as a write does. The database lock provider keeps shared locks until
+	 * the request ends, the one of a write that was locked out too, and loses count when an exclusive lock
+	 * on the same file is given back as such: every later write of the request is then locked out, and at
+	 * its end the lock of another request can go.
 	 */
 	private function inUse(File $file): ?LockedException {
 		$file = $this->lockedAsAWhole($file);
 		try {
 			$file->lock(ILockingProvider::LOCK_EXCLUSIVE);
+			$file->changeLock(ILockingProvider::LOCK_SHARED);
 		} catch (LockedException $e) {
 			return $e;
 		}
-		$file->unlock(ILockingProvider::LOCK_EXCLUSIVE);
+		$file->unlock(ILockingProvider::LOCK_SHARED);
 		return null;
 	}
 

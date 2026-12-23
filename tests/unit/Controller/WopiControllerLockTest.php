@@ -905,7 +905,7 @@ final class WopiControllerLockTest extends TestCase {
 			$this->lockBalance['taken']++;
 		});
 		$file->method('unlock')->willReturnCallback(function (int $type): void {
-			$this->assertSame(ILockingProvider::LOCK_EXCLUSIVE, $type);
+			$this->assertSame(ILockingProvider::LOCK_SHARED, $type, 'given back as a write does');
 			$this->lockBalance['released']++;
 		});
 	}

@@ -73,8 +73,12 @@ final class ReaderWaitTest extends TestCase {
 			}
 			$this->events[] = "lock $name";
 		});
+		$file->method('changeLock')->willReturnCallback(function (int $type) use ($name): void {
+			$this->assertSame(ILockingProvider::LOCK_SHARED, $type);
+			$this->events[] = "share $name";
+		});
 		$file->method('unlock')->willReturnCallback(function (int $type) use ($name): void {
-			$this->assertSame(ILockingProvider::LOCK_EXCLUSIVE, $type);
+			$this->assertSame(ILockingProvider::LOCK_SHARED, $type);
 			$this->events[] = "unlock $name";
 		});
 		return $file;
@@ -92,13 +96,13 @@ final class ReaderWaitTest extends TestCase {
 	public function testAFileNobodyUsesIsNotWaitedFor(): void {
 		$this->assertFalse($this->waited($this->file()));
 
-		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAFileInUseIsTriedAgainUntilItIsFree(): void {
 		$this->assertTrue($this->waited($this->file(busyFor: 2)));
 
-		$this->assertSame([...self::FAILED_TRY, 'take office/waiting-save/7', 'sleep 250000', ...self::FAILED_TRY, 'sleep 250000', 'take office/saving/7', 'lock file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
+		$this->assertSame([...self::FAILED_TRY, 'take office/waiting-save/7', 'sleep 250000', ...self::FAILED_TRY, 'sleep 250000', 'take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAFileInUseForTooLongIsReportedAsBusy(): void {
@@ -116,7 +120,7 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->waited($this->file(storage: $storage, internalPath: ''));
 
-		$this->assertSame(['take office/saving/7', 'lock owner', 'unlock owner', 'give back office/saving/7'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock owner', 'share owner', 'unlock owner', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAFileInASharedFolderIsLockedAsItIs(): void {
@@ -124,7 +128,7 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->waited($this->file(storage: $storage, internalPath: 'report.docx'));
 
-		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAShareWhoseOwnerHasNoFileIsLockedAsItIs(): void {
@@ -132,7 +136,23 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->waited($this->file(storage: $storage, internalPath: ''));
 
-		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7'], $this->events);
+	}
+
+	/** The lock can be lost between two steps. That is no lock set in Files, which would be passed on at once. */
+	public function testALockLostDuringTheCheckIsWaitedFor(): void {
+		$file = $this->createMock(File::class);
+		$file->method('getStorage')->willReturn($this->createStub(IStorage::class));
+		$file->method('getInternalPath')->willReturn('files/report.docx');
+		$file->method('getId')->willReturn(7);
+		$changes = 0;
+		$file->method('changeLock')->willReturnCallback(static function () use (&$changes): void {
+			if (++$changes === 1) {
+				throw new LockedException('files/report.docx');
+			}
+		});
+
+		$this->assertTrue($this->waited($file));
 	}
 
 	/** Core stores a version on each write it refuses, so there is one second try and no third. */
@@ -144,7 +164,7 @@ final class ReaderWaitTest extends TestCase {
 
 		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), false, $write));
 		$this->assertSame(2, $tries);
-		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7', 'take office/waiting-save/7', 'sleep 250000', 'take office/saving/7', 'lock file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7', 'take office/waiting-save/7', 'sleep 250000', 'take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
 	}
 
 	public function testAWriteLockedOutTwiceIsReportedAsBusy(): void {
@@ -277,7 +297,7 @@ final class ReaderWaitTest extends TestCase {
 			$this->assertSame($locked, $e);
 		}
 		$this->assertSame(1, $tries);
-		$this->assertSame(['take office/saving/7', 'lock file', 'unlock file', 'give back office/saving/7'], $this->events);
+		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
 	/** Whether the write had to wait. */
