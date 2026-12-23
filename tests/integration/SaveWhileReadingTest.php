@@ -164,6 +164,34 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
 	}
 
+	/** A large file on slow storage. Euro-Office 9.3.10 doesn't send the closing save again (read), and nobody would be told. */
+	public function testTheClosingSaveWaitsLongerThanUsualForAnotherSaveBeingWritten(): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
+		$save[1]['X-LOOL-WOPI-IsExitSave'] = 'true';
+
+		$response = $this->whileAnotherSaveIsWritten($file, $save, seconds: 7);
+
+		$this->assertStatus(200, $response, 'the closing PutFile');
+		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	public function testAnyOtherSaveDoesNotWaitLongerForOneBeingWritten(): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
+
+		$this->assertStatus(503, $this->whileAnotherSaveIsWritten($file, $save, seconds: 7), 'PutFile');
+	}
+
+	/** Refused because the file changed, on a timed save say: the closing save has the same text and an even older time. */
+	public function testTheClosingSaveStoresWhatARefusedOneCouldNot(): void {
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
+		$this->assertStatus(409, $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file)), 'the earlier PutFile');
+
+		$closing = static::$http->post($save[0], ['headers' => ['X-LOOL-WOPI-IsExitSave' => 'true'] + $save[1], 'body' => 'all of the text']);
+
+		$this->assertStatus(200, $closing, 'the closing PutFile');
+		$this->assertSame('all of the text', $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
 	public function testASecondSaveIsToldToComeAgainWhileOneWaits(): void {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
 		$first = '';
@@ -279,6 +307,25 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 			$node->getStorage()->releaseLock($node->getInternalPath(), $lock, $locks);
 		}
 		return $response->wait();
+	}
+
+	/**
+	 * Sends a save while this process holds what a save holds during its write.
+	 *
+	 * @param array{string, array<string, string>} $save
+	 */
+	private function whileAnotherSaveIsWritten(File $file, array $save, int $seconds): ResponseInterface {
+		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
+		$key = 'office/saving/' . $file->getId();
+		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		try {
+			return $this->whileLocked($file, ILockingProvider::LOCK_EXCLUSIVE, $save, static function () use ($locks, $key, $seconds): void {
+				sleep($seconds);
+				$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+			});
+		} finally {
+			$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		}
 	}
 
 	/**

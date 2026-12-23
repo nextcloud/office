@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Service;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\Sleeper;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\Lock\ILock;
@@ -40,6 +41,14 @@ final class ReaderWaitTest extends TestCase {
 
 	private bool $releaseFails = false;
 
+	/** How many sleeps until another save of the file has been written; 0 for never. */
+	private int $freeAfterSleeps = 0;
+
+	private float $now = 1_700_000_000.0;
+
+	/** What a try takes on top of the sleep, on a slow database say. */
+	private float $secondsPerTry = 0.0;
+
 	private ?LoggerInterface $logger = null;
 
 	private function waitFor(): ReaderWait {
@@ -58,14 +67,21 @@ final class ReaderWaitTest extends TestCase {
 			if ($this->releaseFails) {
 				throw new \RuntimeException('database has gone away');
 			}
-			$this->taken = array_values(array_diff($this->taken, [$key]));
+			// One only: a test can have given the same key to another save.
+			array_splice($this->taken, (int)array_search($key, $this->taken, true), 1);
 			$this->events[] = 'give back ' . $key;
 		});
 		$sleeper = $this->createStub(Sleeper::class);
 		$sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->events[] = 'sleep ' . $microseconds;
+			$this->now += $microseconds / 1_000_000 + $this->secondsPerTry;
+			if (--$this->freeAfterSleeps === 0) {
+				$this->taken = array_values(array_diff($this->taken, ['office/saving/7']));
+			}
 		});
-		return new ReaderWait($locks, $sleeper, $this->logger ?? $this->createStub(LoggerInterface::class));
+		$time = $this->createStub(ITimeFactory::class);
+		$time->method('getTime')->willReturnCallback(fn (): int => (int)$this->now);
+		return new ReaderWait($locks, $sleeper, $time, $this->logger ?? $this->createStub(LoggerInterface::class));
 	}
 
 	/** A file that can't be locked for writing for the first $busyFor tries. */
@@ -263,6 +279,91 @@ final class ReaderWaitTest extends TestCase {
 			$this->assertSame(503, $e->status);
 			$this->assertCount(20, array_keys($this->events, 'sleep 250000', true));
 			$this->assertNotContains('lock file', $this->events);
+		}
+	}
+
+	/** A crashed save can leave its lock behind. */
+	public function testTheClosingSaveWaitsLongerForAnotherSaveButAnswersWithinAMinute(): void {
+		$this->taken = ['office/saving/7'];
+		$started = $this->now;
+		try {
+			$this->waited($this->file(), closing: true);
+			$this->fail('not refused');
+		} catch (WopiRequestRefused $e) {
+			$this->assertSame(503, $e->status);
+			$this->assertEqualsWithDelta(45, $this->now - $started, 1);
+			$this->assertSame(['office/saving/7'], $this->taken);
+		}
+	}
+
+	public function testASlowDatabaseDoesNotMakeItsWaitLonger(): void {
+		$this->taken = ['office/saving/7'];
+		$this->secondsPerTry = 1.0;
+		$started = $this->now;
+		try {
+			$this->waited($this->file(), closing: true);
+			$this->fail('not refused');
+		} catch (WopiRequestRefused) {
+			$this->assertLessThan(48, $this->now - $started);
+		}
+	}
+
+	/** @return array<string, array{float, int}> what each try takes on top of the sleep, and what the wait stays under */
+	public static function slowTries(): array {
+		return ['a quarter of a second' => [0.25, 7], 'a second' => [1.0, 8], 'three seconds' => [3.0, 10]];
+	}
+
+	#[DataProvider('slowTries')]
+	public function testASlowDatabaseDoesNotMakeAnyOtherSaveWaitLonger(float $secondsPerTry, int $longest): void {
+		$this->secondsPerTry = $secondsPerTry;
+		$started = $this->now;
+		try {
+			$this->waited($this->file(busyFor: PHP_INT_MAX));
+			$this->fail('not refused');
+		} catch (WopiRequestRefused) {
+			$this->assertLessThan($longest, $this->now - $started);
+		}
+	}
+
+	/** The clock has whole seconds: started late in one, a save would otherwise lose most of the first. */
+	public function testASaveThatStartsLateInASecondStillWaitsForFive(): void {
+		$this->now += 0.9;
+
+		$this->assertTrue($this->waited($this->file(busyFor: 20)));
+		$this->assertCount(20, array_keys($this->events, 'sleep 250000', true));
+	}
+
+	public function testTheClosingSaveWaitsNoLongerThanOthersForAReader(): void {
+		try {
+			$this->waited($this->file(busyFor: PHP_INT_MAX), closing: true);
+			$this->fail('not refused');
+		} catch (WopiRequestRefused) {
+			$this->assertCount(20, array_keys($this->events, 'sleep 250000', true));
+		}
+	}
+
+	/** The time spent behind the other save doesn't count towards the reader's five seconds. */
+	public function testAfterAnotherSaveTheClosingOneStillWaitsForAReader(): void {
+		$this->taken = ['office/saving/7'];
+		$this->freeAfterSleeps = 100;
+
+		$this->assertTrue($this->waited($this->file(busyFor: 19), closing: true));
+		$this->assertCount(99 + 20, array_keys($this->events, 'sleep 250000', true));
+	}
+
+	/** Locked out after 25 s behind another save, and behind the next one again: not another 40 s. */
+	public function testBothRoundsShareTheLongerWait(): void {
+		$this->taken = ['office/saving/7'];
+		$this->freeAfterSleeps = 100;
+		$started = $this->now;
+		try {
+			$this->save($this->file(), function (): never {
+				$this->taken[] = 'office/saving/7';
+				throw new LockedException('files/report.docx');
+			}, closing: true);
+			$this->fail('not refused');
+		} catch (WopiRequestRefused) {
+			$this->assertLessThan(47, $this->now - $started);
 		}
 	}
 

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Office\Service;
 
 use OCA\Office\Exception\WopiRequestRefused;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\File;
 use OCP\Files\Lock\OwnerLockedException;
 use OCP\Files\NotFoundException;
@@ -25,13 +26,27 @@ use Psr\Log\LoggerInterface;
  * development version only the one on closing (read).
  */
 final class ReaderWait {
-	/** The first try and 20 more, 250 ms apart: 5 s at most, during which the request holds a PHP worker. */
+	/** The first try and 20 more, 250 ms apart: about 5 s, during which the request holds a PHP worker. */
 	private const int ATTEMPTS = 21;
 	private const int RETRY_MICROSECONDS = 250_000;
+	/**
+	 * How long the closing save also waits while another save of the file is being written, as a large
+	 * file on slow storage takes. With the 5 s above it stays under the 60 s after which nginx gives up
+	 * on an answer by default: Euro-Office 9.3.10 would take the save for a failed one and not send it
+	 * again (read). The write itself comes on top.
+	 */
+	private const int SECONDS_BEHIND_A_SAVE = 40;
+	/**
+	 * When a save gives up with tries left, because a slow database makes each of them take longer:
+	 * the 5 s, and one more because the clock has whole seconds. For the closing save they start after
+	 * its 40 s, so with a slow database it can wait that long for a download too.
+	 */
+	private const int SECONDS_FOR_THE_TRIES = 6;
 
 	public function __construct(
 		private ILockingProvider $lockingProvider,
 		private Sleeper $sleeper,
+		private ITimeFactory $time,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -39,7 +54,8 @@ final class ReaderWait {
 	/**
 	 * Run $write once $file could be written. If someone gets hold of the file between that moment and
 	 * the write, wait again and run it a second time, within the same 5 s. Not more often: core lets the
-	 * versions app store a version before it finds the file locked.
+	 * versions app store a version before it finds the file locked. The closing save waits longer while
+	 * another save is being written.
 	 *
 	 * The file and the rights to it can have changed during a wait: $write looks both up again
 	 * (WopiSessionAccess::reread()). No other save of the file runs meanwhile, so that what $write finds
@@ -57,7 +73,8 @@ final class ReaderWait {
 	 * @throws LockedException if someone locked the file in Files: that doesn't pass within seconds
 	 */
 	public function whenWritable(File $file, bool $closing, \Closure $lookUpAgain, \Closure $write): mixed {
-		$tries = $this->hold($file) === null ? 1 : $this->wait($file, 1, $closing);
+		$until = $this->time->getTime() + ($closing ? self::SECONDS_BEHIND_A_SAVE : 0);
+		$tries = $this->hold($file) === null ? 1 : $this->wait($file, 1, $closing, $until);
 		for ($writes = 1; ; $writes++) {
 			try {
 				return $write();
@@ -72,7 +89,7 @@ final class ReaderWait {
 				$this->letGo($file);
 			}
 			$file = $lookUpAgain();
-			$tries = $this->wait($file, $tries, $closing);
+			$tries = $this->wait($file, $tries, $closing, $until);
 		}
 	}
 
@@ -81,10 +98,12 @@ final class ReaderWait {
 	 * this one being written may wait for it.
 	 *
 	 * @param int $tries how many there were before
+	 * @param int $until when the closing save stops waiting longer than others for another save; for any
+	 *                   other save, when it began to wait
 	 * @return int the number of the try that succeeded
 	 * @throws WopiRequestRefused
 	 */
-	private function wait(File $file, int $tries, bool $closing): int {
+	private function wait(File $file, int $tries, bool $closing, int $until): int {
 		$place = 'office/waiting-save/' . $file->getId() . ($closing ? '/closing' : '');
 		try {
 			$this->lockingProvider->acquireLock($place, ILockingProvider::LOCK_EXCLUSIVE);
@@ -92,14 +111,18 @@ final class ReaderWait {
 			throw WopiRequestRefused::busy('The file is in use, and another save is waiting for it', $e);
 		}
 		try {
-			for (; ;) {
+			while (true) {
 				$this->sleeper->sleep(self::RETRY_MICROSECONDS);
-				$tries++;
 				$inUse = $this->hold($file);
+				if ($closing && $inUse?->getPath() === self::savingKey($file) && $this->time->getTime() < $until) {
+					// Doesn't count towards the 5 s, so that a reader can still be waited for afterwards.
+					continue;
+				}
+				$tries++;
 				if ($inUse === null) {
 					return $tries;
 				}
-				if ($tries >= self::ATTEMPTS) {
+				if ($tries >= self::ATTEMPTS || $this->time->getTime() >= $until + self::SECONDS_FOR_THE_TRIES) {
 					throw WopiRequestRefused::busy('The file is in use', $inUse);
 				}
 			}
