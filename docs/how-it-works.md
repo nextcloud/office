@@ -1,0 +1,170 @@
+# Editing documents through WOPI: how it works
+
+This document was checked against commit `fff339a0782eabcc31f603243639aa4e570fe620` on `feat/wopi-eo`, which isn't released and needs Nextcloud 36. A pull request that changes behaviour described here updates it.
+
+[design.md](design.md) has the rules, decisions and terms, and what "measured" and "read" mean. The [README](../README.md) covers installation and tests.
+
+## The path of one document
+
+### Is editing on?
+
+`EditingAvailability` decides this for the whole app: it needs an editor address, a run of `occ office:switch --confirm`, and richdocuments, eurooffice, onlyoffice and officeonline disabled (unless a developer setting allows them).
+
+`SwitchPreflight` refuses the switch while restrictions that office can't yet enforce are in use. If editing goes off, open sessions become read-only but can still release their locks.
+
+### Opening
+
+`DiscoveryService` stores the editor's discovery and rereads it in the background. Pages don't wait for it, except that opening a file fetches it if none is stored.
+
+`EditorController` opens a file for a user and `ShareController` for a link visitor. A logged-in visitor who already has the file in their own folders gets a normal session, and anyone else gets one bound to the link. A changed link password ends the link's sessions.
+
+`WopiTokenIssuer` creates the session, a row in `office_wopi`, which lasts 10 hours. The session also has a field for the editor connection, which nothing reads yet.
+
+`EditorActionChooser` picks the editor's action, `EditorLaunchSettingsResolver` adds language and theme, and `Editor.vue` posts the token to the editor's frame, so it never appears in the page's address.
+
+`PreferredFileNode` picks the first writable path to a file, at opening and on every later request.
+
+### Who may call
+
+Editor requests go to `WopiController` and carry no Nextcloud login. Middleware checks them in this order:
+
+1. `WopiAllowlistMiddleware`: the caller's address, if a list is set. Others get 403.
+2. `WopiProofMiddleware`: is the editor known, and did it sign the request? See below.
+3. `WopiGateMiddleware`: token, file and the right the operation needs. Each method declares that right with `WopiEndpoint` or `WopiOverrideEndpoint`; a method without one is refused.
+
+An editor is known once discovery has been read from the configured address. That read stores the address and the editor's proof keys, or the fact that it has none. Later successful reads update them, except in the last case below.
+
+- **Editor not known** (no address is set, or discovery hasn't been read from it yet): the request gets 503, which neither editor takes for a deleted file or an ended session (read). `office:check` reports both causes, the setup checks in the admin overview only the second.
+- **Editor with keys:** a request that isn't signed with them, or is older than 20 minutes, gets 500, as WOPI asks.
+- **Editor without keys:** the request goes on to the gate, and the setup checks warn unless an address list is set.
+- **Editor that had keys and now publishes none at the same address:** the old keys stay in force until an administrator saves the settings again or runs `occ office:setup --accept-unsigned-discovery`. Only one editor's keys are remembered, so an address used before counts as new once another has been read or saved in between.
+
+Office reads discovery again before deciding in three cases: the editor isn't known, a recent request's signature doesn't match the stored keys, or a signed request comes from an editor stored as having none. It does that at most once a minute per installation. A request without a valid token causes no such read and gets 401 from the gate.
+
+The gate answers through `WopiRequestRefused`:
+
+| Status | When |
+|---|---|
+| 401 | The token is unknown or expired |
+| 403 | The session lacks the right |
+| 404 | The token belongs to another file, or the file, share or person is out of reach. A deleted file gives 401 instead, because deleting it ends its sessions |
+| 501 | We don't offer the operation |
+| 503 | The storage is unavailable, or the folder for a rename or a copy stays busy |
+
+`WopiController` itself answers lock conflicts (409), bad input (400) and full storage (507). `SaveFailureMiddleware` records refused saves for the administrator.
+
+### Rights
+
+`WopiAccessResolver` turns a session into a file and a set of `WopiRight`, from the person's or link's current permissions under the [ceiling](design.md#other-decisions) stored at opening. CheckFileInfo and the endpoints use the same result. If downloads are forbidden, Print, Copy, Export and Save As go too. Link sessions never get Rename or Save As.
+
+`WopiUserScope` makes the session's user the acting user during a request, so versions and activity name them. Link sessions, and all sessions under per-user encryption keys, have no acting user.
+
+### Locks
+
+`WopiLockMapper` keeps one lock per file, using one conditional database statement per operation.
+
+`FilesLockMirror` holds a matching Files lock while the document is open, and a LOCK is refused if somebody else holds one.
+
+`ReleaseExpiredLocksJob` cleans up after editors that never unlock.
+
+`SaveLock` protects the saving of an empty file, which WOPI allows without a lock.
+
+### Saving
+
+With its default settings, Euro-Office writes to Nextcloud only after the last person leaves: 5 to 12 seconds later (measured, 9.3.8). "All changes saved" in its window means saved on the editor server. It shows an error for a refused save only if that was a timed save during editing; a refused final save shows nothing (measured, 9.3.8).
+
+PutFile works in this order:
+
+1. It checks the lock, copies the body to a temporary file and refuses it if it's incomplete or doesn't fit.
+2. It looks up shares, path, rights, lock and free space again, because all can change while the body arrives. A file renamed meanwhile is saved under its new name.
+3. It compares the time the editor last knew with the file's. If they differ, Collabora gets 409 with `COOLStatusCode` 1010 and asks the person. Euro-Office's save is written and logged ([why](design.md#departures-from-wopi)).
+4. It writes in the scope of our own Files lock, so that lock doesn't block it. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
+
+### Save As, rename and Version
+
+`RelativeFileCreator` handles Save As. A suggested name is repaired if necessary and gets the next free number. The copy goes beside the document or, where the person may not create files, into their own folder. A request to overwrite gets 501, and a taken exact name without that request gets 409. Save As checks rights, folder and free space again right before writing, and gives the copy a session that ends no later than the current one.
+
+A rename to a taken name gets the next free one. `FolderLock` stops two rename or Save As requests from choosing the same name.
+
+`FileVersion` combines modification time, size and a counter from `WriteCounts`, which `FileWrittenListener` raises on every write the server reports.
+
+### Closing
+
+Sessions end early when the file, share or user is deleted. `CleanupJob` removes expired tokens.
+
+### Where editor differences live
+
+- `EditorActionChooser`: which action to open.
+- `DiscoveryService`: the shape of the editor's address, including the spelling of the WOPISrc parameter.
+- `editorMessages.ts`: messages between page and editor.
+- `WopiController`: the choice made for an outdated save, which should move out, and flags sent in both editors' spelling. Before the [conflict copy](design.md#decided-not-built) is built, the class will be split into one class per job, without changing behaviour.
+
+Collabora downloads the file before it locks it, and renews a lock by repeating LOCK (both measured, 26.04.6). Nothing may rely on LOCK coming first.
+
+`EditorCapabilitiesStore` stores what the editor server says it can do, but nothing uses it yet.
+
+## The ten rules today
+
+The numbers match [the rules](design.md#the-rules).
+
+| Rule | Kept? | What is missing |
+|---|---|---|
+| 1. Rights decided in one place, on every request | Yes, with limits | The check and the write of a save are still [two steps](#saving). Some things are read once per request, so a change to them counts from the next one: a lowered quota, team folder membership and advanced permissions, a disabled account, an expired session, and server settings |
+| 2. A save belongs to its session's person | Partly | Saves by link visitors, and all saves under per-user encryption keys, name nobody. When several people edit together, the save names the person whose session carried it |
+| 3. A save only replaces what the session started from | Not for Euro-Office | Its save replaces a change made elsewhere. The earlier content survives only as a file version, if versions are on. For both editors, times are compared in whole seconds, so a change in the same second as the last save isn't noticed |
+| 4. Nobody else writes while an editor holds the lock | Partly | It holds between editors. Other apps and sync clients are kept out only with `files_lock` installed, and [not yet everywhere](#depending-on-others) |
+| 5. A save is stored, or a person is told | No | The administrator sees only the last save that office itself refused, in the setup checks and `office:check`. Saves refused because of the caller's address, an unknown editor or a wrong signature are only in the log. Office doesn't tell the person who typed it. Saves lost to maintenance mode, a stopped web server or a network fault never reach office and aren't recorded |
+| 6. One file has one WOPI address | Only with `callback_url` set | Without it, the address follows the hostname each person used, and a second person coming through another hostname can only read (measured, on a Euro-Office development build). Setup checks warn about several trusted domains, but don't notice http and https on one host |
+| 7. Editor differences stay out of the core | Mostly | The choice made for an outdated save still sits in [`WopiController`](#where-editor-differences-live) |
+| 8. Only the configured editor may call | Partly | An editor that publishes no keys [is accepted](design.md#other-decisions). Then only the token is checked, plus the caller's address if a list is set |
+| 9. Restrictions are enforced on the server | Partly | Hiding print, copy or export can [only be asked of the editor](design.md#what-we-trust-the-editor-with), because it needs the file's content to show it |
+| 10. The overview always runs, one connector is active | Partly | Office doesn't edit while another connector is enabled. But editing also depends on a [stored switch](#is-editing-on), so a server can end up with no active connector |
+
+## The limits that matter most
+
+These come on top of the gaps in the table above, and the list isn't complete.
+
+- After a refused Euro-Office save, the editor server keeps the edit and offers it at the next opening. Closing that session writes it over anything newer (measured, 9.3.8).
+- A save fails at once with 409 while someone is downloading the file.
+- Saves are refused once the session has expired ([planned change](design.md#decided-not-built)).
+- The editor page doesn't notice when Nextcloud can't be reached ([planned change](design.md#decided-not-built)).
+- After the editor's address changes, open documents can't be saved until discovery has been read from the new address. If a different editor with its own keys answers there, saves from the previous one stay refused.
+- Under per-user encryption keys, a save can lose or damage the earlier version. The setup checks warn about it ([why it's allowed](design.md#other-decisions)).
+- Writes the server doesn't report, such as those made directly on the storage, change Version only through time or size. Euro-Office's viewers ignore Version anyway (read).
+- OpenDocument files open for editing in Euro-Office ([planned change](design.md#decided-not-built)).
+- Restoring a version while the document is open fails, because the versions app allows it only for apps it names (tried once).
+- Federated shares are untested.
+
+### Depending on others
+
+| What | Where |
+|---|---|
+| Files locks are ignored in some received shares, team folders and external storage | [files_lock#1551](https://github.com/nextcloud/files_lock/pull/1551) |
+| Files locks stay behind if office is disabled in maintenance mode; `occ files:lock --unlock` removes them | [files_lock#1571](https://github.com/nextcloud/files_lock/issues/1571) |
+| Encrypted files on object storage can't be overwritten without our workaround | [server#68546](https://github.com/nextcloud/server/issues/68546) |
+| External S3 reports failed saves as stored (measured, Nextcloud 35.0.4) | [server#67423](https://github.com/nextcloud/server/issues/67423) |
+| External SMB did the same, and left cut-off files (measured, Nextcloud 35.0.4) | Nextcloud server |
+| Automatic logout can't see activity inside Euro-Office | [web-apps#582](https://github.com/Euro-Office/web-apps/issues/582) |
+
+SFTP and team folders weren't part of the storage measurements.
+
+## How we prove it
+
+| Layer | Shows | Can't show |
+|---|---|---|
+| PHP unit tests | One class's decisions, on every supported PHP version | Whether the server behaves like the stand-in |
+| Integration tests | Real requests to a real Nextcloud on SQLite, MySQL, PostgreSQL and Oracle, with `files_lock` | What an editor does: the editor is a stub |
+| Encryption job | A few save tests with per-user keys, SQLite only | Files locks, other databases, object storage |
+| Microsoft's WOPI validator | Signed protocol requests, step by step | Anything office doesn't announce: those groups are skipped |
+| Vitest | Page logic and messages | A real editor frame |
+| Browser tests | Open, edit and save with real Euro-Office 9.3.10 and Collabora | What is listed below |
+
+53 validator cases must pass. `tests/validator/known-failures.txt` lists seven accepted failures: four for the extension in rename, two for overwriting by Save As, one for 401 after a deletion ([why](design.md#departures-from-wopi)). CI also fails when a listed case starts to pass.
+
+No browser test covers two people editing together, a guest saving, a crash, an outside change with Euro-Office, the clipboard, Files locks, or moving between connectors. External storage and team folders aren't tested in CI at all.
+
+Three habits, learnt from mistakes:
+
+- A test counts once it has been seen to fail for the right reason.
+- A claim about an editor names the version it was run on, or says it was only read.
+- Tests of shared files use different people for owner, recipient and editor, with different paths.
