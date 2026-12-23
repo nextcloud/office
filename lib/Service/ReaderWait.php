@@ -50,12 +50,13 @@ final class ReaderWait {
 	 * @template T
 	 * @param bool $closing whether the editor sends nothing after this save. It may wait beside another
 	 *                      one: it holds the newer content, which would be lost if only the other were stored.
+	 * @param \Closure(): File $lookUpAgain the same file as it is now: it can be renamed before the second wait
 	 * @param \Closure(): T $write
 	 * @return T
 	 * @throws WopiRequestRefused if the file is still in use after the wait, or another save waits for it
 	 * @throws LockedException if someone locked the file in Files: that doesn't pass within seconds
 	 */
-	public function whenWritable(File $file, bool $closing, \Closure $write): mixed {
+	public function whenWritable(File $file, bool $closing, \Closure $lookUpAgain, \Closure $write): mixed {
 		$tries = $this->hold($file) === null ? 1 : $this->wait($file, 1, $closing);
 		for ($writes = 1; ; $writes++) {
 			try {
@@ -70,6 +71,7 @@ final class ReaderWait {
 			} finally {
 				$this->letGo($file);
 			}
+			$file = $lookUpAgain();
 			$tries = $this->wait($file, $tries, $closing);
 		}
 	}

@@ -284,7 +284,7 @@ class WopiController extends Controller {
 
 			try {
 				// The wait comes before the checks: they must see the file as it is afterwards.
-				$saved = $this->readerWait->whenWritable($file, ClosingSave::is($this->request), fn (): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $versionOnArrival, $timeOnArrival));
+				$saved = $this->readerWait->whenWritable($file, ClosingSave::is($this->request), $this->fileStillWritable(...), fn (): File|JSONResponse => $this->checkAndWrite($fileId, $file, $spooled, $versionOnArrival, $timeOnArrival));
 				if ($saved instanceof JSONResponse) {
 					return $saved;
 				}

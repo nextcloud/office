@@ -170,15 +170,27 @@ final class ReaderWaitTest extends TestCase {
 			return ++$tries < 2 ? throw new LockedException('files/report.docx') : 'written';
 		};
 
-		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), false, $write));
+		$this->assertSame('written', $this->save($this->file(), $write));
 		$this->assertSame(2, $tries);
 		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7', 'take office/waiting-save/7', 'sleep 250000', 'take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/waiting-save/7', 'give back office/saving/7'], $this->events);
+	}
+
+	/** Under its old name nobody uses the file any more, and the wait would end too early. */
+	public function testTheSecondWaitIsForTheFileAsItIsCalledThen(): void {
+		$tries = 0;
+		$this->waitFor()->whenWritable($this->file(), false, fn (): File => $this->file(name: 'renamed'), static function () use (&$tries): void {
+			if (++$tries < 2) {
+				throw new LockedException('files/report.docx');
+			}
+		});
+
+		$this->assertSame(['lock file', 'lock renamed'], array_values(preg_grep('/^lock /', $this->events) ?: []));
 	}
 
 	public function testAWriteLockedOutTwiceIsReportedAsBusy(): void {
 		$tries = 0;
 		try {
-			$this->waitFor()->whenWritable($this->file(), false, function () use (&$tries): never {
+			$this->save($this->file(), function () use (&$tries): never {
 				$tries++;
 				throw new LockedException('files/report.docx');
 			});
@@ -198,7 +210,7 @@ final class ReaderWaitTest extends TestCase {
 	public function testBothRoundsShareTheFiveSeconds(int $busyFor, int $writes): void {
 		$tries = 0;
 		try {
-			$this->waitFor()->whenWritable($this->file($busyFor), false, function () use (&$tries): never {
+			$this->save($this->file($busyFor), function () use (&$tries): never {
 				$tries++;
 				throw new LockedException('files/report.docx');
 			});
@@ -236,7 +248,7 @@ final class ReaderWaitTest extends TestCase {
 
 	/** A closing save that arrives during a long write must be able to wait for it, but not write meanwhile. */
 	public function testWhileASaveIsWrittenAnotherCanWaitButNotWrite(): void {
-		$this->waitFor()->whenWritable($this->file(busyFor: 1), false, function (): void {
+		$this->save($this->file(busyFor: 1), function (): void {
 			$this->assertSame(['office/saving/7'], $this->taken);
 		});
 		$this->assertSame([], $this->taken);
@@ -256,7 +268,7 @@ final class ReaderWaitTest extends TestCase {
 
 	public function testTheFileIsLetGoWhenTheWriteFails(): void {
 		try {
-			$this->waitFor()->whenWritable($this->file(), false, static fn (): never => throw new \RuntimeException('storage gone'));
+			$this->save($this->file(), static fn (): never => throw new \RuntimeException('storage gone'));
 			$this->fail('no exception');
 		} catch (\RuntimeException) {
 			$this->assertSame([], $this->taken);
@@ -269,7 +281,7 @@ final class ReaderWaitTest extends TestCase {
 		$this->logger = $this->createMock(LoggerInterface::class);
 		$this->logger->expects($this->once())->method('error')->with($this->anything(), $this->callback(static fn (array $context): bool => $context['fileId'] === 7));
 
-		$this->assertSame('written', $this->waitFor()->whenWritable($this->file(), false, static fn (): string => 'written'));
+		$this->assertSame('written', $this->save($this->file(), static fn (): string => 'written'));
 	}
 
 	public function testThePlaceIsGivenBackWhenTheWaitFails(): void {
@@ -305,7 +317,7 @@ final class ReaderWaitTest extends TestCase {
 	public function testALockSetInFilesIsPassedOnAtOnce(LockedException $locked): void {
 		$tries = 0;
 		try {
-			$this->waitFor()->whenWritable($this->file(), false, static function () use (&$tries, $locked): never {
+			$this->save($this->file(), static function () use (&$tries, $locked): never {
 				$tries++;
 				throw $locked;
 			});
@@ -317,9 +329,13 @@ final class ReaderWaitTest extends TestCase {
 		$this->assertSame(['take office/saving/7', 'lock file', 'share file', 'unlock file', 'give back office/saving/7'], $this->events);
 	}
 
+	private function save(File $file, \Closure $write, bool $closing = false): mixed {
+		return $this->waitFor()->whenWritable($file, $closing, static fn (): File => $file, $write);
+	}
+
 	/** Whether the write had to wait. */
 	private function waited(File $file, bool $closing = false): bool {
-		$this->waitFor()->whenWritable($file, $closing, static fn (): string => 'written');
+		$this->save($file, static fn (): string => 'written', $closing);
 		return in_array('sleep 250000', $this->events, true);
 	}
 }

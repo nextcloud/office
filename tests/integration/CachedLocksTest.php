@@ -90,7 +90,7 @@ final class CachedLocksTest extends ScenarioTestCase {
 		$sleeper = $this->createStub(Sleeper::class);
 		$sleeper->method('sleep')->willReturnCallback(static fn () => $download->releaseAll());
 		$writes = 0;
-		(new ReaderWait($this->ours, $sleeper, Server::get(LoggerInterface::class)))->whenWritable($file, false, static function () use ($file, $download, &$writes): void {
+		(new ReaderWait($this->ours, $sleeper, Server::get(LoggerInterface::class)))->whenWritable($file, false, static fn (): File => $file, static function () use ($file, $download, &$writes): void {
 			if (++$writes === 1) {
 				$file->getStorage()->acquireLock($file->getInternalPath(), ILockingProvider::LOCK_SHARED, $download);
 			}
