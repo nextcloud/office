@@ -19,6 +19,7 @@ use OCP\DB\Types;
  * @method string getLockId()
  * @method void setExpiry(int $expiry)
  * @method int getExpiry()
+ * @method ?string getLastSave()
  */
 final class WopiLock extends Entity {
 	/** @var int */
@@ -30,10 +31,14 @@ final class WopiLock extends Entity {
 	/** @var int */
 	protected $expiry = 0;
 
+	/** @var ?string the file's Version after the last save WopiLockMapper::rememberSave() was told of */
+	protected $lastSave = null;
+
 	public function __construct() {
 		$this->addType('fileid', Types::INTEGER);
 		$this->addType('lockId', Types::STRING);
 		$this->addType('expiry', Types::INTEGER);
+		$this->addType('lastSave', Types::STRING);
 	}
 
 	public function isExpired(): bool {

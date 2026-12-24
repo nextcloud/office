@@ -1,0 +1,240 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Timed saves leave one version an hour, so that the versions app doesn't thin out the one from
+ * before the session. What is checked is what the owner can restore, and what the list says of it.
+ */
+
+namespace OCA\Office\Tests\Integration;
+
+use OCP\App\IAppManager;
+use OCP\Files\File;
+use OCP\IDBConnection;
+use OCP\Server;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+final class SessionVersionsTest extends ScenarioTestCase {
+	/** @return array<string, array{string, int, list<string>}> who edits, how old the document is, and what can be restored after four saves */
+	public static function sessions(): array {
+		$cases = [];
+		foreach (['owner', 'recipient', 'recipient of its folder', 'guest on a link'] as $who) {
+			$cases[$who . ', changed half an hour before'] = [$who, 1800, ['before']];
+			$cases[$who . ', changed two hours before'] = [$who, 7200, ['before', 'one']];
+		}
+		return $cases;
+	}
+
+	/**
+	 * This also shows whether the versions app still sends CreateVersionEvent and takes no for an answer. The
+	 * event isn't public API, and without it every save silently leaves a version again.
+	 *
+	 * @param list<string> $expected
+	 */
+	#[DataProvider('sessions')]
+	public function testTimedSavesLeaveOneVersionAnHour(string $who, int $age, array $expected): void {
+		$file = $this->document($age);
+		$editor = $this->openAs($who, $file);
+
+		$this->save($editor, 'one', 'two', 'three', 'four');
+
+		$this->assertSame($expected, $this->restorable($file), 'if all four are there, look at what files_versions does before it stores a version (Storage::store())');
+		$this->assertSame('four', $file->getContent());
+		$author = match ($who) {
+			'owner' => $this->u1,
+			'guest on a link' => null,
+			default => $this->u2,
+		};
+		$this->assertSame($author, $this->authors($file)[$this->mtime($file)] ?? null, 'whom the list names for the current content');
+		$this->assertCount(count($expected) + 1, $this->authors($file), 'each version and the current content');
+	}
+
+	/** Collabora's saves are left alone for now. */
+	public function testEverySaveFromCollaboraLeavesAVersion(): void {
+		$file = $this->document(1800);
+
+		$this->save($this->open($this->u1, $file, EditorProfile::collabora()), 'one', 'two', 'three');
+
+		$this->assertSame(['before', 'one', 'two'], $this->restorable($file));
+	}
+
+	/** Euro-Office doesn't send it again if its write breaks off. */
+	public function testTheClosingSaveLeavesAVersionAndSoDoesASaveAfterIt(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+
+		$this->save($editor, 'one', 'two');
+		$this->assertStatus(200, $editor->putFile('closing', closing: true), 'closing save');
+		$this->assertSame(['before', 'two'], $this->restorable($file));
+
+		// The session of someone who opened the document before that: it has the same lock.
+		$this->save($editor, 'reopened');
+		$this->assertSame(['before', 'two', 'closing'], $this->restorable($file));
+	}
+
+	public function testAChangeOutsideTheEditorAndWhatItReplacedAreKept(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+
+		$this->save($editor, 'one');
+		sleep(1);
+		if (Server::get(IAppManager::class)->isEnabledForAnyone('files_lock')) {
+			// It keeps uploads out while the document is open. Without it, nothing does.
+			$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+			$qb->delete('files_lock')->where($qb->expr()->eq('file_id', $qb->createNamedParameter($file->getId())))->executeStatement();
+		}
+		$this->uploadOver($file, 'uploaded', time());
+		$this->save($editor, 'two', 'three');
+
+		$this->assertSame(['before', 'one', 'uploaded'], $this->restorable($file));
+	}
+
+	public function testANamedVersionKeepsItsContent(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+
+		$this->save($editor, 'one', 'two');
+		$named = $this->mtime($file);
+		$response = static::$http->request('PROPPATCH', '/remote.php/dav/versions/' . $this->u1 . '/versions/' . $file->getId() . '/' . $named, [
+			'auth' => [$this->u1, self::PASSWORD],
+			'body' => '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns"><d:set><d:prop><nc:version-label>Sent</nc:version-label></d:prop></d:set></d:propertyupdate>',
+		]);
+		$this->assertStatus(207, $response, 'naming the current version');
+		$this->save($editor, 'three', 'four');
+
+		$this->assertSame(['before', 'two'], $this->restorable($file));
+		$this->assertSame([$named => 'Sent'], array_filter($this->metadata($file, 'label')), 'the name is still on what was named');
+	}
+
+	/** Otherwise the guest's text would go under the other person's name. */
+	public function testAGuestsSaveAfterSomeoneElsesLeavesAVersion(): void {
+		$file = $this->document(1800);
+		$owner = $this->openAs('owner', $file);
+		$guest = $this->openAs('guest on a link', $file);
+
+		$this->save($owner, 'by the owner');
+		$ownersTime = $this->mtime($file);
+		$guest->join($owner);
+		$this->save($guest, 'by the guest', 'by the guest again');
+
+		$this->assertSame(['before', 'by the owner'], $this->restorable($file));
+		$authors = $this->authors($file);
+		$this->assertSame([$this->u1, null], [$authors[$ownersTime], $authors[$this->mtime($file)]]);
+
+		$this->save($owner, 'by the owner again');
+		$this->assertSame(['before', 'by the owner'], $this->restorable($file));
+		$this->assertSame($this->u1, $this->authors($file)[$this->mtime($file)]);
+	}
+
+	public function testTheFirstSaveAfterReopeningLeavesAVersion(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+		$this->save($editor, 'one', 'two');
+
+		$this->assertStatus(200, $editor->unlock(), 'UNLOCK');
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$this->save($editor, 'reopened', 'and on');
+
+		$this->assertSame(['before', 'two'], $this->restorable($file));
+	}
+
+	/** As when the versions app was off for a while. Asking for the list adds the entry. */
+	public function testContentThatIsMissingFromTheListIsListedAgain(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+		$this->save($editor, 'one', 'two');
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->delete('files_versions')
+			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($file->getId())))
+			->andWhere($qb->expr()->eq('timestamp', $qb->createNamedParameter($this->mtime($file))))
+			->executeStatement();
+
+		$this->save($editor, 'three');
+
+		$this->assertSame(['before'], $this->restorable($file));
+		$this->assertArrayHasKey($this->mtime($file), $this->authors($file));
+	}
+
+	/** A document of u1's that was last changed $age seconds ago. */
+	private function document(int $age): File {
+		$this->newFolder($this->u1, '/shared');
+		$file = $this->userFolder($this->u1)->newFile('/shared/session.odt', 'created');
+		$this->uploadOver($file, 'before', time() - $age);
+		// The version of 'created', from when the test began.
+		foreach ($this->davVersions($this->u1, $file->getId()) as $href) {
+			if ((int)basename($href) !== $this->mtime($file)) {
+				$this->assertStatus(204, static::$http->delete($href, ['auth' => [$this->u1, self::PASSWORD]]), 'DELETE ' . $href);
+			}
+		}
+		$this->assertSame([], $this->restorable($file));
+		return $file;
+	}
+
+	private function openAs(string $who, File $file): WopiSession {
+		if ($who === 'guest on a link') {
+			return $this->openShare((string)$this->share($this->u1, ['path' => '/shared/session.odt', 'shareType' => 3, 'permissions' => 3])['token'], EditorProfile::euroOffice());
+		}
+		if ($who === 'owner') {
+			return $this->open($this->u1, $file, EditorProfile::euroOffice());
+		}
+		$this->share($this->u1, ['path' => $who === 'recipient' ? '/shared/session.odt' : '/shared', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => $who === 'recipient' ? 19 : 31]);
+		return $this->open($this->u2, $file, EditorProfile::euroOffice());
+	}
+
+	private function save(WopiSession $editor, string ...$contents): void {
+		foreach ($contents as $content) {
+			$this->assertStatus(200, $editor->putFile($content), 'saving "' . $content . '"');
+		}
+	}
+
+	private function mtime(File $file): int {
+		$modified = static::$http->head($this->davPath($file), ['auth' => [$this->u1, self::PASSWORD]])->getHeaderLine('Last-Modified');
+		return (new \DateTimeImmutable($modified))->getTimestamp();
+	}
+
+	private function uploadOver(File $file, string $content, int $mtime): void {
+		$this->assertStatus(204, static::$http->put($this->davPath($file), ['auth' => [$this->u1, self::PASSWORD], 'headers' => ['X-OC-Mtime' => (string)$mtime], 'body' => $content]), 'uploading "' . $content . '"');
+	}
+
+	private function davPath(File $file): string {
+		return '/remote.php/dav/files/' . $this->u1 . '/shared/' . $file->getName();
+	}
+
+	/** @return list<string> what the versions other than the current content hold, oldest first */
+	private function restorable(File $file): array {
+		$current = $this->mtime($file);
+		$contents = [];
+		foreach ($this->davVersions($this->u1, $file->getId()) as $href) {
+			if ((int)basename($href) !== $current) {
+				$response = static::$http->get($href, ['auth' => [$this->u1, self::PASSWORD]]);
+				$this->assertStatus(200, $response, 'GET ' . $href);
+				$contents[(int)basename($href)] = (string)$response->getBody();
+			}
+		}
+		ksort($contents);
+		return array_values($contents);
+	}
+
+	/** @return array<int, ?string> by the time of the version */
+	private function authors(File $file): array {
+		return $this->metadata($file, 'author');
+	}
+
+	/** @return array<int, ?string> by the time of the version */
+	private function metadata(File $file, string $key): array {
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$result = $qb->select('timestamp', 'metadata')->from('files_versions')
+			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($file->getId())))
+			->orderBy('timestamp')->executeQuery();
+		$values = [];
+		while (($row = $result->fetch()) !== false) {
+			$values[(int)$row['timestamp']] = json_decode((string)$row['metadata'], true)[$key] ?? null;
+		}
+		$result->closeCursor();
+		return $values;
+	}
+}

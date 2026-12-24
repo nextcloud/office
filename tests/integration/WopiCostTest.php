@@ -96,19 +96,16 @@ final class WopiCostTest extends ScenarioTestCase {
 	/**
 	 * Queries for each endpoint, each measured on its second call so first-request caching doesn't count.
 	 *
-	 * @return array{CheckFileInfo: int, GetFile: int, PutFile: int}
+	 * @return array<string, int>
 	 */
 	private function measure(WopiSession $editor, string $label): array {
 		$calls = [
 			'CheckFileInfo' => static fn (): ResponseInterface => $editor->checkFileInfo(),
 			'GetFile' => static fn (): ResponseInterface => $editor->getFile(),
-			'PutFile' => static function () use ($editor): ResponseInterface {
-				// A save keeps the content it replaces as a version named after that content's mtime, in
-				// seconds. Saving in a new second each time means the version is always a new file cache
-				// row, never an update of one stored a moment before, so every save costs the same.
-				time_sleep_until(floor(microtime(true)) + 1.1);
-				return $editor->putFile(self::fixture('template.odt'));
-			},
+			// The second one replaces the session's own last save, which needs no version.
+			'PutFile' => static fn (): ResponseInterface => self::saveInANewSecond($editor),
+			// Always keeps what it replaces as a version.
+			'PutFile on closing' => static fn (): ResponseInterface => self::saveInANewSecond($editor, closing: true),
 		];
 		$counts = [];
 		foreach ($calls as $name => $call) {
@@ -118,6 +115,15 @@ final class WopiCostTest extends ScenarioTestCase {
 			$counts[$name] = $this->queriesOf($response, $label . ' ' . $name);
 		}
 		return $counts;
+	}
+
+	/**
+	 * A version is named after the mtime of its content, in seconds. In a new second each time it is always
+	 * a new file cache row, never an update of one stored a moment before, so it costs the same every time.
+	 */
+	private static function saveInANewSecond(WopiSession $editor, bool $closing = false): ResponseInterface {
+		time_sleep_until(floor(microtime(true)) + 1.1);
+		return $editor->putFile(self::fixture('template.odt'), closing: $closing);
 	}
 
 	private function queriesOf(ResponseInterface $response, string $label): int {

@@ -21,4 +21,13 @@ final class ClosingSave {
 	public static function is(IRequest $request): bool {
 		return $request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
 	}
+
+	/**
+	 * Whether Euro-Office says that this save isn't its closing one, as it does with every other one (read,
+	 * and seen in each of its saves). Collabora sends its own header as well, for every save it makes under a
+	 * lock (read), so its saves don't count.
+	 */
+	public static function isRuledOut(IRequest $request): bool {
+		return $request->getHeader('X-LOOL-WOPI-IsExitSave') === 'false' && $request->getHeader('X-COOL-WOPI-IsExitSave') === '';
+	}
 }

@@ -26,4 +26,13 @@ final class FileVersion {
 	public function of(File $file): string {
 		return implode('-', [$file->getMTime(), $file->getSize(), $this->writeCounts->of($file->getId())]);
 	}
+
+	/** Whether $after is the Version of the same file exactly one write later. */
+	public static function isOneWriteLater(string $before, string $after): bool {
+		return self::count($after) === self::count($before) + 1;
+	}
+
+	private static function count(string $version): int {
+		return (int)substr($version, (int)strrpos($version, '-') + 1);
+	}
 }

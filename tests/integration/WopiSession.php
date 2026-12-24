@@ -113,15 +113,20 @@ final class WopiSession {
 		return $this->token;
 	}
 
+	/** Join $other's session: Euro-Office gives everyone in a document the same lock ID. */
+	public function join(self $other): void {
+		$this->lockId = $other->lockId;
+	}
+
 	/**
-	 * Save as the editor does: lock (unless told not to), then PutFile with the lock and the timestamp
-	 * header of the profile, set to CheckFileInfo's LastModifiedTime.
+	 * Save as the editor does: lock (unless told not to), then PutFile with the lock and the headers of
+	 * the profile: the timestamp, set to CheckFileInfo's LastModifiedTime, and whether it is the save on closing.
 	 */
-	public function putFile(string $content, bool $lockFirst = true): ResponseInterface {
+	public function putFile(string $content, bool $lockFirst = true, bool $closing = false): ResponseInterface {
 		if ($lockFirst && $this->lockId === null) {
 			$this->lock();
 		}
-		$headers = ['X-WOPI-Override' => 'PUT'];
+		$headers = ['X-WOPI-Override' => 'PUT', $this->profile->exitSaveHeader => $closing ? 'true' : 'false'];
 		if ($this->lockId !== null) {
 			$headers['X-WOPI-Lock'] = $this->lockId;
 		}

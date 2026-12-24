@@ -27,6 +27,7 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
+use OCA\Office\Service\SessionVersions;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
@@ -86,6 +87,7 @@ class WopiController extends Controller {
 		private FileVersion $fileVersion,
 		private SaveLock $saveLock,
 		private ReaderWait $readerWait,
+		private SessionVersions $sessionVersions,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -396,10 +398,17 @@ class WopiController extends Controller {
 			$body = $spooled->stream;
 			// The second try of a save writes the whole body too.
 			rewind($body);
-			$this->writeWithLock($file, function () use ($file, $body): void {
-				$this->encryptionKeyLoader->beforeOverwrite($file);
-				$file->putContent($body);
-			});
+			$write = function () use ($file, $body): void {
+				$this->writeWithLock($file, function () use ($file, $body): void {
+					$this->encryptionKeyLoader->beforeOverwrite($file);
+					$file->putContent($body);
+				});
+			};
+			if ($saveLock === null && ClosingSave::isRuledOut($this->request)) {
+				$this->sessionVersions->write($file, $this->request->getHeader('X-WOPI-Lock'), $write);
+			} else {
+				$write();
+			}
 			return $file;
 		} finally {
 			if ($saveLock !== null) {
