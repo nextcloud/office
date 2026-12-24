@@ -94,23 +94,26 @@ PutFile works in this order:
 
 ### Versions during a session
 
-If timed saves are switched on in Euro-Office, each of them would leave a version. The versions app thins those out, and the one from before the session can be gone after little more than an hour (calculated from the server's rule). So a save makes no version of what it replaces if all of this is true:
+If timed saves are switched on in Euro-Office, each of them would leave a version. The versions app thins those out, and the one from before the session can be gone after little more than an hour (calculated from the server's rule). So a timed save makes no version of what it replaces if all of this is true:
 
+- The editor started from what is in the file: the save has the file's timestamp.
 - That content is the last save of the same session, which lasts for as long as its lock does: until the UNLOCK or, if there is none, for 30 minutes after the editor last took or refreshed it. `office_wopi_locks` holds the file's Version after that save.
 - The newest version before it is less than an hour older.
 - It is in the version list, and nobody has given it a name.
 - If the save has no acting user, the list names no author for it. The new content takes over its entry, and would otherwise go under someone else's name.
 
-The Save button follows the same rule. The save on closing always leaves a version. In any doubt one is made, also if something can't be read. Collabora's saves aren't covered yet.
+Euro-Office marks a timed save with `X-LOOL-WOPI-IsAutosave: true`. It never sends `false`, but leaves the header out (measured, 9.3.10), so a save without that mark always leaves a version. That includes the Save button and the save on closing. In any doubt a version is made, also if something can't be read. Collabora's saves aren't covered yet.
 
 `SessionVersions` decides when the versions app asks, with an event of its own (`CreateVersionEvent`). By then the file is locked for the write, so no upload can get in between. That event isn't part of the server's public interface. If it stops coming, every save leaves a version again, and office logs a warning once a day.
 
 What this doesn't do (read):
 
 - The version from before a session can still go early if named people and link visitors take turns saving for more than an hour, or if someone also changes the file outside the editor. The versions app also thins out versions without timed saves.
+- It can also go if the document stays open for more than an hour without a change. The save on closing then leaves a version, and the versions app keeps only one an hour of those older than an hour (calculated).
 - In a file shared from another Nextcloud server, every save still leaves a version.
 - If a timed save breaks off while it is written, the newest version can be up to an hour old. The editor server still has the text, and the session's next save writes it.
 - If someone names the current version at the very moment a save is written, the name can end up on the new content.
+- If someone opens the version list at the very moment such a save is written, the current content can be listed without the name of who saved it.
 
 ### Save As, rename and Version
 
@@ -129,6 +132,7 @@ Sessions end early when the file, share or user is deleted. `CleanupJob` removes
 - `EditorActionChooser`: which action to open.
 - `DiscoveryService`: the shape of the editor's address, including the spelling of the WOPISrc parameter.
 - `editorMessages.ts`: messages between page and editor.
+- `TimedSave`: which saves Euro-Office makes by itself.
 - `ClosingSave`: which save is the last one of its session.
 - `WopiController`: the choice made for an outdated save, which should move out, and flags sent in both editors' spelling. Before the [conflict copy](design.md#decided-not-built) is built, the class will be split into one class per job, without changing behaviour.
 
