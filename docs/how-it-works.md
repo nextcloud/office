@@ -90,7 +90,27 @@ PutFile works in this order:
    - after it arrived, while it waited or its body was copied: the save gets 409 and the change stays. The closing save is written all the same.
 
    This keeps an older save from replacing a newer one: Euro-Office sends the closing save without waiting for the answer to an earlier one (read, 9.3.10). The closing save contains all the earlier ones of its session, so it also brings the text of a save that got 409. It can't be told apart from a save of a session opened while it waited ([limit](#the-limits-that-matter-most)).
-6. It writes in the scope of our own Files lock, so that lock doesn't block it. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
+6. It writes in the scope of our own Files lock, so that lock doesn't block it. The save before it only becomes [a version](#versions-during-a-session) if it needs one. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
+
+### Versions during a session
+
+If timed saves are switched on in Euro-Office, each of them would leave a version. The versions app thins those out, and the one from before the session can be gone after little more than an hour (calculated from the server's rule). So a save makes no version of what it replaces if all of this is true:
+
+- That content is the last save of the same session, which lasts for as long as its lock does: until the UNLOCK or, if there is none, for 30 minutes after the editor last took or refreshed it. `office_wopi_locks` holds the file's Version after that save.
+- The newest version before it is less than an hour older.
+- It is in the version list, and nobody has given it a name.
+- If the save has no acting user, the list names no author for it. The new content takes over its entry, and would otherwise go under someone else's name.
+
+The Save button follows the same rule. The save on closing always leaves a version. In any doubt one is made, also if something can't be read. Collabora's saves aren't covered yet.
+
+`SessionVersions` decides when the versions app asks, with an event of its own (`CreateVersionEvent`). By then the file is locked for the write, so no upload can get in between. That event isn't part of the server's public interface. If it stops coming, every save leaves a version again, and office logs a warning once a day.
+
+What this doesn't do (read):
+
+- The version from before a session can still go early if named people and link visitors take turns saving for more than an hour, or if someone also changes the file outside the editor. The versions app also thins out versions without timed saves.
+- In a file shared from another Nextcloud server, every save still leaves a version.
+- If a timed save breaks off while it is written, the newest version can be up to an hour old. The editor server still has the text, and the session's next save writes it.
+- If someone names the current version at the very moment a save is written, the name can end up on the new content.
 
 ### Save As, rename and Version
 
