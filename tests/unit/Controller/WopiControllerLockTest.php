@@ -942,9 +942,23 @@ final class WopiControllerLockTest extends TestCase {
 			throw new OwnerLockedException($this->userLock('bob'));
 		};
 
-		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
+		$refused = $this->putFile([]);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $refused->getStatus());
+		$this->assertSame('', $this->header($refused, 'X-WOPI-Lock'), 'there, and empty: no changed document, and no WOPI lock');
 		$this->assertSame(1, $tries);
 		$this->assertSame([], $this->sleeps);
+	}
+
+	/** Collabora sends the save again every few seconds while the lock is there. */
+	public function testSavesToAFileLockedInFilesWarnOncePerDay(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->lockedInFiles = fn (): never => throw new OwnerLockedException($this->userLock('bob'));
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('locked in Files'));
+		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('locked in Files'));
+
+		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
+		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
 	}
 
 	public function testASaveIsRefusedWithoutAWriteWhenTheReaderTakesTooLong(): void {
@@ -980,7 +994,10 @@ final class WopiControllerLockTest extends TestCase {
 			$this->mtime = self::SAVED_MTIME;
 		});
 
-		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile($headers)->getStatus());
+		$refused = $this->putFile($headers);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $refused->getStatus());
+		$this->assertNull($this->header($refused, 'X-WOPI-Lock'), 'a changed document, not a lock');
 	}
 
 	/** @return array<string, array{int, int, int}> which read of the count fails, the file's time after the wait, and the answer */
