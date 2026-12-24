@@ -286,16 +286,22 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->insertLock($fileId, 'lock-a', time() + 600);
 		$this->assertSame(Http::STATUS_OK, $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'first'))->getStatus());
 
-		[$closing, $newer] = $this->interleave($fileId, $this->save($fileId, 'first', SaveKind::ClosingUnchanged), $this->save($fileId, 'newer'), $afterQueries, sleeper: Server::get(Sleeper::class));
+		$newerSave = $this->save($fileId, 'newer');
+		[$closing, $newer] = $this->interleave($fileId, $this->save($fileId, 'first', SaveKind::ClosingUnchanged), $newerSave, $afterQueries, sleeper: Server::get(Sleeper::class));
 
 		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
+		$this->assertNotSame(Server::get(FileVersion::class)->of($this->fileById($fileId)), Server::get(WopiLockMapper::class)->lastSave($fileId, 'lock-a'), "the closing save doesn't pass for the newer session's own");
 		if ($newer->getStatus() === Http::STATUS_OK) {
 			$this->assertContains('newer', $this->versionsOf($fileId));
 		} else {
-			// Kept out until the closing one is done. The editor still has the text.
+			// Kept out until the closing one is done. The editor sends it again, with the time it knew.
 			$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $newer->getStatus());
 			$this->assertGreaterThan(1, $afterQueries, 'before that, nothing keeps it out');
 			$this->assertSame('first', $this->contentOf($fileId));
+			$again = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $newerSave, Server::get(Sleeper::class));
+			$this->assertSame(Http::STATUS_OK, $again->getStatus());
+			$this->assertSame('newer', $this->contentOf($fileId));
+			$this->assertSame(['a document', 'first'], $this->versionsOf($fileId));
 		}
 	}
 
