@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
 	Representative Collabora-style WOPI discovery document. App names are MIME
-	types, not product names - this is the shape DiscoveryService reads its mimetype list
-	from, in contrast to discovery-onlyoffice.xml.
+	types, not product names, in contrast to discovery-onlyoffice.xml. What is offered
+	comes from the actions' extensions, not from these names.
 -->
 <wopi-discovery>
 	<net-zone name="external-http">
