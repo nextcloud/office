@@ -1009,6 +1009,19 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(['docm'], $this->service->getOpenableExtensions());
 	}
 
+	public function testFb2IsNotOfferedWhereAPhoneWouldEditIt(): void {
+		$offered = $this->extensionsAfterFetching(<<<XML
+			<wopi-discovery><net-zone name="external-http">
+				<app name="Word">
+					<action name="view" ext="fb2" urlsrc="http://eo/view?"/>
+					<action name="mobileEdit" ext="fb2" urlsrc="http://eo/mobile?"/>
+				</app>
+			</net-zone></wopi-discovery>
+			XML);
+
+		$this->assertNotContains('fb2', $offered);
+	}
+
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {
