@@ -81,19 +81,71 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		$this->assertSame(['before', 'one', 'two'], $this->restorable($file));
 	}
 
-	/** Euro-Office doesn't send it again if its write breaks off. */
-	public function testTheClosingSaveLeavesAVersionAndSoDoesASaveAfterIt(): void {
+	/** @return array<string, array{SaveKind, list<string>, list<string>}> what can be restored after closing, and after reopening and saving once */
+	public static function closings(): array {
+		return [
+			// Euro-Office doesn't send it again if its write breaks off.
+			'something typed since the last save' => [SaveKind::Closing, ['before', 'two'], ['before', 'two', 'closing']],
+			'nothing typed since' => [SaveKind::ClosingUnchanged, ['before'], ['before', 'closing']],
+		];
+	}
+
+	/**
+	 * @param list<string> $closed
+	 * @param list<string> $reopened
+	 */
+	#[DataProvider('closings')]
+	public function testTheClosingSaveOnlyLeavesAVersionIfItBringsSomethingNew(SaveKind $kind, array $closed, array $reopened): void {
 		$file = $this->document(1800);
 		$editor = $this->openAs('owner', $file);
 
 		$this->save($editor, 'one', 'two');
-		$this->assertStatus(200, $editor->putFile('closing', kind: SaveKind::Closing), 'closing save');
-		$this->assertSame(['before', 'two'], $this->restorable($file));
+		$this->assertStatus(200, $editor->putFile('closing', kind: $kind), 'closing save');
+		$this->assertSame($closed, $this->restorable($file));
 
 		// The session of someone who opened the document before that: it has the same lock.
 		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
 		$this->save($editor, 'reopened');
-		$this->assertSame(['before', 'two', 'closing'], $this->restorable($file));
+		$this->assertSame($reopened, $this->restorable($file));
+	}
+
+	/** @return array<string, array{SaveKind, list<string>}> what can be restored after the server has thinned out the versions */
+	public static function closingsAfterAPause(): array {
+		return [
+			'nothing typed since the last save' => [SaveKind::ClosingUnchanged, ['before']],
+			// A limit: see docs/how-it-works.md.
+			'one more word typed' => [SaveKind::Closing, ['two']],
+		];
+	}
+
+	/** Someone leaves the tab open, and Euro-Office ends the session after an hour. @param list<string> $expected */
+	#[DataProvider('closingsAfterAPause')]
+	public function testTheVersionFromBeforeOutlivesALongPauseIfNothingNewIsTyped(SaveKind $kind, array $expected): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+		$this->save($editor, 'one', 'two');
+		$this->letTimePass($file, $editor, 7200);
+
+		$this->assertStatus(200, $editor->putFile('closing', kind: $kind), 'closing save');
+		$this->thinOut($file);
+
+		$this->assertSame($expected, $this->restorable($file));
+		$this->assertSame('closing', $file->getContent());
+	}
+
+	/** The closing save of a session was held up, and has the older text. */
+	public function testAClosingSaveOverANewerSessionsTextLeavesAVersionOfIt(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+		$this->save($editor, 'one', 'two');
+		$newer = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		$newer->join($editor);
+		$this->assertStatus(200, $newer->checkFileInfo(), 'CheckFileInfo');
+		$this->save($newer, 'newer');
+
+		$this->assertStatus(200, $editor->putFile('two', kind: SaveKind::ClosingUnchanged), 'closing save');
+
+		$this->assertSame(['before', 'newer'], $this->restorable($file));
 	}
 
 	public function testAChangeOutsideTheEditorAndWhatItReplacedAreKept(): void {

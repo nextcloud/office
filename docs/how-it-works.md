@@ -102,16 +102,20 @@ If timed saves are switched on in Euro-Office, each of them would leave a versio
 - It is in the version list, and nobody has given it a name.
 - If the save has no acting user, the list names no author for it. The new content takes over its entry, and would otherwise go under someone else's name.
 
-Euro-Office marks a timed save with `X-LOOL-WOPI-IsAutosave: true`. It never sends `false`, but leaves the header out (measured, 9.3.10), so a save without that mark always leaves a version. That includes the Save button and the save on closing. In any doubt a version is made, also if something can't be read. Collabora's saves aren't covered yet.
+Euro-Office marks a timed save with `X-LOOL-WOPI-IsAutosave: true`. It never sends `false`, but leaves the header out (measured, 9.3.10), so a save without that mark leaves a version, such as one from the Save button.
+
+The save on closing follows the same rule if nothing was typed since the last save: `X-LOOL-WOPI-IsModifiedByUser` is then missing, and the document is the same as before (measured, 9.3.10). A change to the file after that save arrived always gets a version. If something was typed, the save always leaves one, because Euro-Office doesn't send it again if its write breaks off. Neither counts as the session's last save: a session opened meanwhile has the same lock ID, and its first save would otherwise replace the text without a version.
+
+In any doubt a version is made, also if something can't be read. Collabora's saves aren't covered yet.
 
 `SessionVersions` decides when the versions app asks, with an event of its own (`CreateVersionEvent`). By then the file is locked for the write, so no upload can get in between. That event isn't part of the server's public interface. If it stops coming, every save leaves a version again, and office logs a warning once a day.
 
 What this doesn't do (read):
 
 - The version from before a session can still go early if named people and link visitors take turns saving for more than an hour, or if someone also changes the file outside the editor. The versions app also thins out versions without timed saves.
-- It can also go if the document stays open for more than an hour without a change. The save on closing then leaves a version, and the versions app keeps only one an hour of those older than an hour (calculated).
+- It can also go if the document stays open for more than an hour without a change and something is typed right before closing. The save on closing then leaves a version, and the versions app keeps only one an hour of those older than an hour (calculated).
 - In a file shared from another Nextcloud server, every save still leaves a version.
-- If a timed save breaks off while it is written, the newest version can be up to an hour old. The editor server still has the text, and the session's next save writes it.
+- If a timed save breaks off while it is written, the newest version can be up to an hour old. The editor server still has the text, and the session's next save writes it. If the save on closing breaks off and has left no version, there is no next one: what was typed since the newest version can be lost.
 - If someone names the current version at the very moment a save is written, the name can end up on the new content.
 - If someone opens the version list at the very moment such a save is written, the current content can be listed without the name of who saved it.
 

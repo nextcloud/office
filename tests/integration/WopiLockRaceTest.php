@@ -277,6 +277,22 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		}
 	}
 
+	/** The newer save has the same lock ID, and the closing one arrived first. */
+	#[DataProvider('momentsInASave')]
+	public function testANewerSessionsSaveDuringAClosingSaveIsNeverLost(int $afterQueries): void {
+		Server::get(HookConnector::class)->viewToNode();
+		$fileId = $this->newFile();
+		$this->fileById($fileId)->touch(time() - 1800);
+		$this->insertLock($fileId, 'lock-a', time() + 600);
+		$this->assertSame(Http::STATUS_OK, $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'first'))->getStatus());
+
+		[$closing, $newer] = $this->interleave($fileId, $this->save($fileId, 'first', SaveKind::ClosingUnchanged), $this->save($fileId, 'newer'), $afterQueries, sleeper: Server::get(Sleeper::class));
+
+		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
+		$this->assertSame(Http::STATUS_OK, $newer->getStatus());
+		$this->assertContains('newer', [$this->contentOf($fileId), ...$this->versionsOf($fileId)]);
+	}
+
 	/** @return list<string> what the stored versions hold, oldest first */
 	private function versionsOf(int $fileId): array {
 		$name = $this->fileById($fileId)->getName() . '.v';
@@ -519,17 +535,17 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	 * @param ?\Closure(): void $afterB
 	 * @return array{Response, Response}
 	 */
-	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1, ?\Closure $afterB = null): array {
+	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1, ?\Closure $afterB = null, ?Sleeper $sleeper = null): array {
 		$file = $this->fileById($fileId);
 		$tokenA = $this->generateToken($file)->token();
 		$tokenB = $this->generateToken($file)->token();
 
 		$responseB = null;
-		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB, $afterB): void {
-			$responseB = $this->send($this->newConnection(), $fileId, $tokenB, $headersB);
+		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB, $afterB, $sleeper): void {
+			$responseB = $this->send($this->newConnection(), $fileId, $tokenB, $headersB, $sleeper);
 			$afterB?->__invoke();
 		};
-		$responseA = $this->send($this->appConnectionThen($sendB, $afterQueries), $fileId, $tokenA, $headersA);
+		$responseA = $this->send($this->appConnectionThen($sendB, $afterQueries), $fileId, $tokenA, $headersA, $sleeper);
 
 		$this->assertInstanceOf(Response::class, $responseB, "request B didn't run: request A made no query on the lock table");
 		return [$responseA, $responseB];

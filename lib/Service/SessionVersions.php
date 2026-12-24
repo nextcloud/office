@@ -42,13 +42,14 @@ final class SessionVersions {
 	}
 
 	/**
-	 * Runs $write, a timed save of $file under the WOPI lock $lockId. Not for an editor's closing save: that
-	 * one always leaves a version, and doesn't count as the session's last. A session opened before it is
-	 * stored has the same lock ID, and would otherwise replace it without a trace.
+	 * Runs $write, a save of $file under the WOPI lock $lockId. Not for a closing save that brings new text:
+	 * the editor doesn't send it again if its write breaks off, so what it replaces has to stay.
 	 *
+	 * @param bool $isLast whether it is the closing one. It isn't remembered: a session opened before it is
+	 *                     stored has the same lock ID, and would otherwise replace it without a trace.
 	 * @param \Closure(): void $write
 	 */
-	public function write(File $file, string $lockId, \Closure $write): void {
+	public function write(File $file, string $lockId, \Closure $write, bool $isLast = false): void {
 		$before = $this->quietly(fn (): string => $this->fileVersion->of($file));
 		try {
 			if ($before !== null && $this->quietly(fn (): ?string => $this->locks->lastSave($file->getId(), $lockId)) === $before) {
@@ -65,7 +66,7 @@ final class SessionVersions {
 			$this->fileId = null;
 		}
 
-		if ($before !== null) {
+		if ($before !== null && !$isLast) {
 			$this->quietly(function () use ($file, $lockId, $before): void {
 				$after = $this->fileVersion->of($file);
 				// Otherwise someone else wrote right after this save, and the content is theirs.

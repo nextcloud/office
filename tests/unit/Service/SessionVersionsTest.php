@@ -192,6 +192,12 @@ final class SessionVersionsTest extends TestCase {
 		$this->assertSame([], $this->remembered);
 	}
 
+	/** A session opened before the closing save is stored has the same lock ID. */
+	public function testTheClosingSaveCanGoWithoutAVersionButIsNotRemembered(): void {
+		$this->assertTrue($this->save(isLast: true));
+		$this->assertSame([], $this->remembered);
+	}
+
 	/** Then the content isn't this session's. */
 	public function testASaveThatSomeoneWroteOverIsNotRemembered(): void {
 		$this->sessionVersions->write($this->file(), self::LOCK, function (): void {
@@ -273,14 +279,14 @@ final class SessionVersionsTest extends TestCase {
 	 * @param ?\Closure(): void $beforeTheQuestion
 	 * @return bool whether it was told that no version is needed
 	 */
-	private function save(?\Closure $beforeTheQuestion = null): bool {
+	private function save(?\Closure $beforeTheQuestion = null, bool $isLast = false): bool {
 		$answer = null;
 		$this->sessionVersions->write($this->file(), self::LOCK, function () use (&$answer, $beforeTheQuestion): void {
 			$beforeTheQuestion?->__invoke();
 			$answer = $this->sessionVersions->needsNone($this->file());
 			$this->writes++;
 			$this->mtime = self::NOW;
-		});
+		}, $isLast);
 		$this->assertIsBool($answer);
 		return $answer;
 	}
