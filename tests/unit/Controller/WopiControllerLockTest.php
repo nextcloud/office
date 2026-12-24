@@ -468,6 +468,10 @@ final class WopiControllerLockTest extends TestCase {
 	private const string MTIME_ISO = '2023-11-14T22:13:20.000Z';
 	private const string STALE_ISO = '2023-11-14T22:00:00.000Z';
 	private const int SAVED_MTIME = 1700000060;
+	/** What Euro-Office 9.3.10 sends with a save it makes by itself (recorded). It leaves out what is false. */
+	private const array TIMED_SAVE = ['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO, 'X-LOOL-WOPI-IsModifiedByUser' => 'true', 'X-LOOL-WOPI-IsAutosave' => 'true'];
+	/** And on closing, if nothing was typed since the last save. */
+	private const array CLOSING_SAVE = ['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO, 'X-LOOL-WOPI-IsExitSave' => 'true'];
 
 	/** The mock's mtime moves to SAVED_MTIME once putContent() runs, like a real write. */
 	/**
@@ -848,17 +852,25 @@ final class WopiControllerLockTest extends TestCase {
 	/** @return array<string, array{array<string, string>, int}> whose saves can go without a version of what they replace (SessionVersions) */
 	public static function savesDuringASession(): array {
 		return [
-			'Euro-Office' => [['X-LOOL-WOPI-IsExitSave' => 'false'], 1],
-			'Euro-Office on closing' => [['X-LOOL-WOPI-IsExitSave' => 'true'], 0],
-			'an editor that does not say' => [[], 0],
-			// It sends both.
-			'Collabora' => [['X-LOOL-WOPI-IsExitSave' => 'false', 'X-COOL-WOPI-IsExitSave' => 'false'], 0],
+			'a timed save' => [self::TIMED_SAVE, 1],
+			'a version that sends "false" too' => [self::TIMED_SAVE + ['X-LOOL-WOPI-IsExitSave' => 'false'], 1],
+			'the Save button' => [array_diff_key(self::TIMED_SAVE, ['X-LOOL-WOPI-IsAutosave' => '']), 0],
+			'closing, something typed' => [self::CLOSING_SAVE + ['X-LOOL-WOPI-IsModifiedByUser' => 'true'], 0],
+			'closing, nothing typed' => [self::CLOSING_SAVE, 0],
+			'a timed save on closing, which 9.3.10 does not send' => [self::TIMED_SAVE + self::CLOSING_SAVE, 0],
+			'the headers got lost on the way' => [[], 0],
+			'only the timestamp got lost' => [array_diff_key(self::TIMED_SAVE, ['X-LOOL-WOPI-Timestamp' => '']), 0],
+			'the file is newer than the editor thinks' => [['X-LOOL-WOPI-Timestamp' => self::STALE_ISO] + self::TIMED_SAVE, 0],
+			'the timestamp makes no sense' => [['X-LOOL-WOPI-Timestamp' => 'yesterday-ish'] + self::TIMED_SAVE, 0],
+			'Collabora' => [['X-COOL-WOPI-Timestamp' => self::MTIME_ISO, 'X-COOL-WOPI-IsAutosave' => 'true', 'X-COOL-WOPI-IsExitSave' => 'false'], 0],
+			'Collabora sending both kinds' => [self::TIMED_SAVE + ['X-COOL-WOPI-IsExitSave' => 'false'], 0],
+			'Collabora overwriting a change, without its timestamp' => [self::TIMED_SAVE + ['X-COOL-WOPI-IsAutosave' => 'true'], 0],
 		];
 	}
 
 	/** @param array<string, string> $headers */
 	#[\PHPUnit\Framework\Attributes\DataProvider('savesDuringASession')]
-	public function testOnlyASaveDuringAEuroOfficeSessionCanGoWithoutAVersion(array $headers, int $lookedUp): void {
+	public function testOnlyATimedSaveFromEuroOfficeCanGoWithoutAVersion(array $headers, int $lookedUp): void {
 		$this->lockedFileForPut(expectWrite: true);
 		$this->countsSaves = true;
 		$this->wopiLockMapper->expects($this->exactly($lookedUp))->method('lastSave')->with(82, 'eo-lock')->willReturn(null);
@@ -873,7 +885,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedOutWrites = 1;
 		$this->wopiLockMapper->expects($this->exactly(2))->method('lastSave')->willReturn(null);
 
-		$this->assertSame(Http::STATUS_OK, $this->putFile(['X-LOOL-WOPI-IsExitSave' => 'false'])->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->putFile(self::TIMED_SAVE)->getStatus());
 		$this->assertSame('new content', $this->written);
 	}
 
@@ -886,7 +898,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->expects($this->never())->method('lastSave');
 		$this->wopiLockMapper->expects($this->never())->method('rememberSave');
 
-		$this->assertSame(Http::STATUS_OK, $this->putFile(['X-WOPI-Lock' => '', 'X-LOOL-WOPI-IsExitSave' => 'false'])->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->putFile(['X-WOPI-Lock' => ''] + self::TIMED_SAVE)->getStatus());
 	}
 
 	/** An upload over WebDAV, say: office only keeps other saves out. */
@@ -1171,13 +1183,11 @@ final class WopiControllerLockTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider('changesWhileTheBodyIsCopied')]
 	public function testAFileChangedWhileTheBodyIsCopiedIsOverwrittenByTheClosingSaveOnly(\Closure $change): void {
 		$this->lockedFileForPut(expectWrite: null);
-		$headers = ['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO];
-
-		$earlier = $this->putFileWhile($headers + ['X-LOOL-WOPI-IsExitSave' => 'false'], fn () => $change($this));
+		$earlier = $this->putFileWhile(self::TIMED_SAVE, fn () => $change($this));
 		$this->assertSame(Http::STATUS_CONFLICT, $earlier->getStatus());
 		$this->assertSame(0, $this->writes);
 
-		$closing = $this->putFileWhile($headers + ['X-LOOL-WOPI-IsExitSave' => 'true'], fn () => $change($this));
+		$closing = $this->putFileWhile(self::CLOSING_SAVE + ['X-LOOL-WOPI-IsModifiedByUser' => 'true'], fn () => $change($this));
 		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
 		$this->assertSame(1, $this->writes);
 	}

@@ -12,8 +12,10 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OCA\Files_Versions\Storage;
 use OCP\App\IAppManager;
 use OCP\Files\File;
+use OCP\Files\Folder;
 use OCP\IDBConnection;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -53,11 +55,28 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		$this->assertCount(count($expected) + 1, $this->authors($file), 'each version and the current content');
 	}
 
+	/** Without the rule, the versions app has deleted it by then: the calculation in the server is its own. */
+	public function testTheVersionFromBeforeOutlivesALongSession(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+
+		for ($i = 1; $i <= 12; $i++) {
+			$this->save($editor, 'save ' . $i);
+			$this->letTimePass($file, $editor, 600);
+			$this->thinOut($file);
+		}
+
+		$this->assertSame('before', $this->restorable($file)[0] ?? null);
+		$this->assertSame('save 12', $file->getContent());
+	}
+
 	/** Collabora's saves are left alone for now. */
 	public function testEverySaveFromCollaboraLeavesAVersion(): void {
 		$file = $this->document(1800);
+		$editor = $this->open($this->u1, $file, EditorProfile::collabora());
+		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
 
-		$this->save($this->open($this->u1, $file, EditorProfile::collabora()), 'one', 'two', 'three');
+		$this->save($editor, 'one', 'two', 'three');
 
 		$this->assertSame(['before', 'one', 'two'], $this->restorable($file));
 	}
@@ -68,10 +87,11 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		$editor = $this->openAs('owner', $file);
 
 		$this->save($editor, 'one', 'two');
-		$this->assertStatus(200, $editor->putFile('closing', closing: true), 'closing save');
+		$this->assertStatus(200, $editor->putFile('closing', kind: SaveKind::Closing), 'closing save');
 		$this->assertSame(['before', 'two'], $this->restorable($file));
 
 		// The session of someone who opened the document before that: it has the same lock.
+		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
 		$this->save($editor, 'reopened');
 		$this->assertSame(['before', 'two', 'closing'], $this->restorable($file));
 	}
@@ -120,6 +140,7 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		$ownersTime = $this->mtime($file);
 		$guest->join($owner);
 		$this->save($guest, 'by the guest', 'by the guest again');
+		$owner->join($guest);
 
 		$this->assertSame(['before', 'by the owner'], $this->restorable($file));
 		$authors = $this->authors($file);
@@ -136,6 +157,7 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		$this->save($editor, 'one', 'two');
 
 		$this->assertStatus(200, $editor->unlock(), 'UNLOCK');
+		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
 		$this->assertStatus(200, $editor->lock(), 'LOCK');
 		$this->save($editor, 'reopened', 'and on');
 
@@ -174,15 +196,63 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		return $file;
 	}
 
+	/** Makes everything $seconds older instead of waiting: the file, its versions, and what office noted of the session's last save. */
+	private function letTimePass(File $file, WopiSession $editor, int $seconds): void {
+		$db = Server::get(IDBConnection::class);
+		$versions = $this->userFolder($this->u1)->getParent()->get('files_versions/shared');
+		$this->assertInstanceOf(Folder::class, $versions);
+		$stored = [];
+		foreach ($versions->getDirectoryListing() as $version) {
+			[$name, $time] = explode('.v', $version->getName());
+			if ($name === $file->getName()) {
+				$stored[(int)$time] = $version;
+			}
+		}
+		// Oldest first, so that none takes the name of the next.
+		ksort($stored);
+		foreach ($stored as $time => $version) {
+			$storage = $version->getStorage();
+			$to = dirname($version->getInternalPath()) . '/' . $file->getName() . '.v' . ($time - $seconds);
+			$this->assertTrue($storage->rename($version->getInternalPath(), $to));
+			$storage->getUpdater()->renameFromStorage($storage, $version->getInternalPath(), $to);
+		}
+		$rows = $db->getQueryBuilder();
+		$rows->select('id', 'timestamp')->from('files_versions')->where($rows->expr()->eq('file_id', $rows->createNamedParameter($file->getId())))->orderBy('timestamp');
+		foreach ($rows->executeQuery()->fetchAll() as $row) {
+			$qb = $db->getQueryBuilder();
+			$qb->update('files_versions')->set('timestamp', $qb->createNamedParameter((int)$row['timestamp'] - $seconds))->where($qb->expr()->eq('id', $qb->createNamedParameter($row['id'])))->executeStatement();
+		}
+
+		$time = $this->mtime($file) - $seconds;
+		$storage = $file->getStorage();
+		$this->assertTrue($storage->touch($file->getInternalPath(), $time));
+		$storage->getCache()->update($file->getId(), ['mtime' => $time, 'storage_mtime' => $time]);
+		$qb = $db->getQueryBuilder();
+		$lastSave = $qb->select('last_save')->from('office_wopi_locks')->where($qb->expr()->eq('fileid', $qb->createNamedParameter($file->getId())))->executeQuery()->fetchOne();
+		if (is_string($lastSave)) {
+			$qb = $db->getQueryBuilder();
+			$qb->update('office_wopi_locks')->set('last_save', $qb->createNamedParameter(preg_replace('/^\d+/', (string)((int)$lastSave - $seconds), $lastSave)))
+				->where($qb->expr()->eq('fileid', $qb->createNamedParameter($file->getId())))->executeStatement();
+		}
+		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
+	}
+
+	/** What the server's own background job does after a version was stored. */
+	private function thinOut(File $file): void {
+		Storage::expire('/shared/' . $file->getName(), $this->u1);
+	}
+
 	private function openAs(string $who, File $file): WopiSession {
 		if ($who === 'guest on a link') {
-			return $this->openShare((string)$this->share($this->u1, ['path' => '/shared/session.odt', 'shareType' => 3, 'permissions' => 3])['token'], EditorProfile::euroOffice());
+			$editor = $this->openShare((string)$this->share($this->u1, ['path' => '/shared/session.odt', 'shareType' => 3, 'permissions' => 3])['token'], EditorProfile::euroOffice());
+		} elseif ($who === 'owner') {
+			$editor = $this->open($this->u1, $file, EditorProfile::euroOffice());
+		} else {
+			$this->share($this->u1, ['path' => $who === 'recipient' ? '/shared/session.odt' : '/shared', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => $who === 'recipient' ? 19 : 31]);
+			$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
 		}
-		if ($who === 'owner') {
-			return $this->open($this->u1, $file, EditorProfile::euroOffice());
-		}
-		$this->share($this->u1, ['path' => $who === 'recipient' ? '/shared/session.odt' : '/shared', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => $who === 'recipient' ? 19 : 31]);
-		return $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
+		return $editor;
 	}
 
 	private function save(WopiSession $editor, string ...$contents): void {

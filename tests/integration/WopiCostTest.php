@@ -105,7 +105,7 @@ final class WopiCostTest extends ScenarioTestCase {
 			// The second one replaces the session's own last save, which needs no version.
 			'PutFile' => static fn (): ResponseInterface => self::saveInANewSecond($editor),
 			// Always keeps what it replaces as a version.
-			'PutFile on closing' => static fn (): ResponseInterface => self::saveInANewSecond($editor, closing: true),
+			'PutFile on closing' => static fn (): ResponseInterface => self::saveInANewSecond($editor, SaveKind::Closing),
 		];
 		$counts = [];
 		foreach ($calls as $name => $call) {
@@ -121,9 +121,9 @@ final class WopiCostTest extends ScenarioTestCase {
 	 * A version is named after the mtime of its content, in seconds. In a new second each time it is always
 	 * a new file cache row, never an update of one stored a moment before, so it costs the same every time.
 	 */
-	private static function saveInANewSecond(WopiSession $editor, bool $closing = false): ResponseInterface {
+	private static function saveInANewSecond(WopiSession $editor, SaveKind $kind = SaveKind::Timed): ResponseInterface {
 		time_sleep_until(floor(microtime(true)) + 1.1);
-		return $editor->putFile(self::fixture('template.odt'), closing: $closing);
+		return $editor->putFile(self::fixture('template.odt'), kind: $kind);
 	}
 
 	private function queriesOf(ResponseInterface $response, string $label): int {

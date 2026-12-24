@@ -16,6 +16,7 @@ use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\ClosingSave;
 use OCA\Office\Http\SpooledBody;
+use OCA\Office\Http\TimedSave;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
@@ -404,7 +405,9 @@ class WopiController extends Controller {
 					$file->putContent($body);
 				});
 			};
-			if ($saveLock === null && ClosingSave::isRuledOut($this->request)) {
+			// With any other timestamp, the editor didn't start from what is in the file now.
+			$isCurrent = $loolTimestamp !== '' && $this->isCurrentTimestamp($loolTimestamp, $file);
+			if ($saveLock === null && $isCurrent && TimedSave::is($this->request)) {
 				$this->sessionVersions->write($file, $this->request->getHeader('X-WOPI-Lock'), $write);
 			} else {
 				$write();

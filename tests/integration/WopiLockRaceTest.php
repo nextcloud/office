@@ -229,7 +229,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$fileId = $this->newFile();
 		$this->insertLock($fileId, 'lock-a', time() + 600);
 
-		[$earlier, $closing] = $this->interleave($fileId, self::save('earlier'), self::save('closing', closing: true), $afterQueries);
+		[$earlier, $closing] = $this->interleave($fileId, $this->save($fileId, 'earlier'), $this->save($fileId, 'closing', SaveKind::Closing), $afterQueries);
 
 		if ($closing->getStatus() === Http::STATUS_OK) {
 			$this->assertSame(Http::STATUS_CONFLICT, $earlier->getStatus());
@@ -260,13 +260,13 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->fileById($fileId)->touch(time() - 1800);
 		$this->insertLock($fileId, 'lock-a', time() + 600);
 		$connection = Server::get(IDBConnection::class);
-		$this->assertSame(Http::STATUS_OK, $this->send($connection, $fileId, $this->tokenFor($fileId), self::save('first'))->getStatus());
+		$this->assertSame(Http::STATUS_OK, $this->send($connection, $fileId, $this->tokenFor($fileId), $this->save($fileId, 'first'))->getStatus());
 		$this->assertSame(['a document'], $this->versionsOf($fileId));
 		if ($afterQueries !== null) {
 			$connection = $this->appConnectionThen(fn () => $this->fileById($fileId)->putContent('uploaded'), $afterQueries);
 		}
 
-		$save = $this->send($connection, $fileId, $this->tokenFor($fileId), self::save('second'));
+		$save = $this->send($connection, $fileId, $this->tokenFor($fileId), $this->save($fileId, 'second'));
 
 		$this->assertSame(Http::STATUS_OK, $save->getStatus());
 		$this->assertSame('second', $this->contentOf($fileId));
@@ -307,11 +307,11 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$sleeper->method('sleep')->willReturnCallback(function () use (&$pauses, &$closing, $pause, $file, $fileId): void {
 			if (++$pauses === $pause) {
 				$file->unlock(ILockingProvider::LOCK_SHARED);
-				$closing = $this->send($this->newConnection(), $fileId, $this->tokenFor($fileId), self::save('closing', closing: true));
+				$closing = $this->send($this->newConnection(), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'closing', SaveKind::Closing));
 			}
 		});
 
-		$earlier = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), self::save('earlier'), $sleeper);
+		$earlier = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'earlier'), $sleeper);
 
 		$this->assertSame(Http::STATUS_OK, $closing?->getStatus());
 		$this->assertSame(Http::STATUS_CONFLICT, $earlier->getStatus());
@@ -337,7 +337,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			}
 		});
 
-		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), self::save('saved'), $sleeper);
+		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'saved'), $sleeper);
 
 		$this->assertSame(Http::STATUS_OK, $save->getStatus());
 		$this->assertSame($newPath, $this->fileById($fileId)->getPath());
@@ -345,9 +345,16 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->assertFalse(static::$userFolder->nodeExists(basename($oldPath)), 'nothing is written under the old name');
 	}
 
-	/** @return array<string, string> the headers of a save from Euro-Office */
-	private static function save(string $body, bool $closing = false): array {
-		return ['X-WOPI-Override' => 'PUT', 'X-WOPI-Lock' => 'lock-a', 'X-LOOL-WOPI-IsExitSave' => $closing ? 'true' : 'false', 'Content-Length' => (string)strlen($body), 'X-Test-Body' => $body];
+	/** @return array<string, string> the headers of a save from Euro-Office that knows the file as it is now */
+	private function save(int $fileId, string $body, SaveKind $kind = SaveKind::Timed): array {
+		$editor = EditorProfile::euroOffice();
+		return [
+			'X-WOPI-Override' => 'PUT',
+			'X-WOPI-Lock' => 'lock-a',
+			$editor->timestampHeader => gmdate('Y-m-d\TH:i:s.000\Z', $this->fileById($fileId)->getMTime()),
+			'Content-Length' => (string)strlen($body),
+			'X-Test-Body' => $body,
+		] + $editor->saveHeaders($kind);
 	}
 
 	/** An editor refused the lock would open the document read-only. */

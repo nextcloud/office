@@ -113,28 +113,29 @@ final class WopiSession {
 		return $this->token;
 	}
 
-	/** Join $other's session: Euro-Office gives everyone in a document the same lock ID. */
+	/** Go on in $other's session: Euro-Office has one lock ID and one timestamp for everyone in a document. */
 	public function join(self $other): void {
 		$this->lockId = $other->lockId;
+		$this->checkFileInfo['LastModifiedTime'] = $other->checkFileInfo['LastModifiedTime'] ?? null;
 	}
 
 	/**
-	 * Save as the editor does: lock (unless told not to), then PutFile with the lock and the headers of
-	 * the profile: the timestamp, set to CheckFileInfo's LastModifiedTime, and whether it is the save on closing.
+	 * Save as the editor does: lock (unless told not to), then PutFile with the lock and the headers of the
+	 * profile. The timestamp is the LastModifiedTime of the last CheckFileInfo or save since.
 	 */
-	public function putFile(string $content, bool $lockFirst = true, bool $closing = false): ResponseInterface {
+	public function putFile(string $content, bool $lockFirst = true, SaveKind $kind = SaveKind::Timed): ResponseInterface {
 		if ($lockFirst && $this->lockId === null) {
 			$this->lock();
 		}
-		$headers = ['X-WOPI-Override' => 'PUT', $this->profile->exitSaveHeader => $closing ? 'true' : 'false'];
+		$headers = ['X-WOPI-Override' => 'PUT'] + $this->profile->saveHeaders($kind);
 		if ($this->lockId !== null) {
 			$headers['X-WOPI-Lock'] = $this->lockId;
 		}
-		$timestamp = $this->checkFileInfo['LastModifiedTime'] ?? null;
-		if (is_string($timestamp)) {
-			$headers[$this->profile->timestampHeader] = $timestamp;
+		$this->last = $this->http->post($this->url('/contents'), ['headers' => $this->withTimestamp($headers), 'body' => $content]);
+		if ($this->checkFileInfo !== null && $this->last->getStatusCode() === 200) {
+			$this->checkFileInfo['LastModifiedTime'] = json_decode((string)$this->last->getBody(), true)['LastModifiedTime'];
 		}
-		return $this->last = $this->http->post($this->url('/contents'), ['headers' => $headers, 'body' => $content]);
+		return $this->last;
 	}
 
 	/** Save As: PutRelativeFile with a suggested target, as richdocuments' scenarios send it. */

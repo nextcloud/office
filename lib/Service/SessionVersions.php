@@ -42,8 +42,8 @@ final class SessionVersions {
 	}
 
 	/**
-	 * Runs $write, a save of $file under the WOPI lock $lockId. Not for an editor's closing save: that one
-	 * always leaves a version, and doesn't count as the session's last. A session opened before it is
+	 * Runs $write, a timed save of $file under the WOPI lock $lockId. Not for an editor's closing save: that
+	 * one always leaves a version, and doesn't count as the session's last. A session opened before it is
 	 * stored has the same lock ID, and would otherwise replace it without a trace.
 	 *
 	 * @param \Closure(): void $write
