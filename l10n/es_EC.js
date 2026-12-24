@@ -12,6 +12,7 @@ OC.L10N.register(
     "Retry" : "Reintentar",
     "All" : "Todos",
     "Starred" : "Marcado como favorito",
+    "Switch to grid view" : "Cambiar a vista de cuadrícula",
     "Switch to list view" : "Cambiar a vista de lista",
     "Create" : "Crear",
     "Filename" : "Nombre de archivo",

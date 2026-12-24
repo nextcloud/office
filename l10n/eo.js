@@ -12,6 +12,8 @@ OC.L10N.register(
     "Retry" : "Reprovi",
     "All" : "Ĉiuj",
     "Starred" : "Markita",
+    "Switch to grid view" : "Ŝalti al krada vido",
+    "Switch to list view" : "Ŝalti al lista vido",
     "Filename" : "Dosiernomo",
     "Filename cannot be empty" : "Dosieronomo ne povas esti malplena"
 },
