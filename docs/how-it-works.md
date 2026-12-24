@@ -104,7 +104,7 @@ If timed saves are switched on in Euro-Office, each of them would leave a versio
 
 Euro-Office marks a timed save with `X-LOOL-WOPI-IsAutosave: true`. It never sends `false`, but leaves the header out (measured, 9.3.10), so a save without that mark leaves a version, such as one from the Save button.
 
-The save on closing follows the same rule if nothing was typed since the last save: `X-LOOL-WOPI-IsModifiedByUser` is then missing, and the document is the same as before (measured, 9.3.10). A change to the file after that save arrived always gets a version. If something was typed, the save always leaves one, because Euro-Office doesn't send it again if its write breaks off. Neither counts as the session's last save: a session opened meanwhile has the same lock ID, and its first save would otherwise replace the text without a version.
+The save on closing follows the same rule if nothing was typed since the last save: `X-LOOL-WOPI-IsModifiedByUser` is then missing, and the document is the same as before (measured, 9.3.10). A change to the file after that save arrived always gets a version. If something was typed, the save always leaves one, because Euro-Office doesn't send it again if its write breaks off. Neither counts as the session's last save: a session opened meanwhile has the same lock ID, and its first save would otherwise replace the text without a version. The same goes for a save written over a change made elsewhere, so the next one leaves one version more.
 
 In any doubt a version is made, also if something can't be read. Collabora's saves aren't covered yet.
 
