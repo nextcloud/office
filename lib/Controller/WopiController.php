@@ -407,7 +407,8 @@ class WopiController extends Controller {
 			};
 			// With any other timestamp, the editor didn't start from what is in the file now.
 			$isCurrent = $loolTimestamp !== '' && $this->isCurrentTimestamp($loolTimestamp, $file);
-			if ($saveLock === null && $isCurrent && TimedSave::is($this->request)) {
+			// A document is never empty, so an empty body is no ordinary save.
+			if ($saveLock === null && $spooled->size > 0 && $isCurrent && TimedSave::is($this->request)) {
 				$this->sessionVersions->write($file, $this->request->getHeader('X-WOPI-Lock'), $write);
 			} else {
 				$write();

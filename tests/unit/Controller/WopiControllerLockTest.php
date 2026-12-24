@@ -864,6 +864,8 @@ final class WopiControllerLockTest extends TestCase {
 			'the timestamp makes no sense' => [['X-LOOL-WOPI-Timestamp' => 'yesterday-ish'] + self::TIMED_SAVE, 0],
 			'Collabora' => [['X-COOL-WOPI-Timestamp' => self::MTIME_ISO, 'X-COOL-WOPI-IsAutosave' => 'true', 'X-COOL-WOPI-IsExitSave' => 'false'], 0],
 			'Collabora sending both kinds' => [self::TIMED_SAVE + ['X-COOL-WOPI-IsExitSave' => 'false'], 0],
+			'Collabora sending both, only its timestamp' => [self::TIMED_SAVE + ['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], 0],
+			'Collabora sending both, only that something was typed' => [self::TIMED_SAVE + ['X-COOL-WOPI-IsModifiedByUser' => 'true'], 0],
 			'Collabora overwriting a change, without its timestamp' => [self::TIMED_SAVE + ['X-COOL-WOPI-IsAutosave' => 'true'], 0],
 		];
 	}
@@ -877,6 +879,16 @@ final class WopiControllerLockTest extends TestCase {
 		$this->wopiLockMapper->expects($this->exactly($lookedUp))->method('rememberSave')->with(82, 'eo-lock', self::SAVED_MTIME . '-1024-8');
 
 		$this->assertSame(Http::STATUS_OK, $this->putFile($headers)->getStatus());
+	}
+
+	public function testAnEmptySaveLeavesAVersion(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->wopiLockMapper->expects($this->never())->method('lastSave');
+
+		$save = $this->controllerReading(['X-WOPI-Lock' => 'eo-lock', 'Content-Length' => '0'] + self::TIMED_SAVE, fn () => self::body(''))->putFile(82);
+
+		$this->assertSame(Http::STATUS_OK, $save->getStatus());
+		$this->assertSame('', $this->written);
 	}
 
 	/** The file can have changed since the first try. */
