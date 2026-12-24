@@ -48,6 +48,11 @@ final class DiscoveryServiceTest extends TestCase {
 		. 'gdoc gsheet gslides hml htm html hwp hwpx key md mht mhtml numbers odg odp ods odt oform otp ots ott oxps pages pdf pot '
 		. 'potm potx pps ppsm ppsx ppt pptm pptx rtf stw sxc sxi sxw tsv txt vsdm vsdx vssm vssx vstm vstx wps wpt xls xlsb xlsm '
 		. 'xlsx xlt xltm xltx xml xps';
+	// The extensions Collabora's discovery opens.
+	private const string COLLABORA_EXTENSIONS = '123 602 abw bmp cdr cgm csv cwk dbf dif doc docm docx dot dotm dotx dxf emf fb2 fh fodg fodp fods fodt gif '
+		. 'gnumeric hwp jpeg jpg key lrf md mw numbers odg odm odp ods odt otg oth otm otp ots ott p65 pages pdb pdf png '
+		. 'pot potm potx ppsx ppt pptm pptx pub qpw rtf slk stc std sti stw svg sxc sxd sxg sxi sxw tiff tsv txt vsd vsdx '
+		. 'vss wb1 wk1 wks wmf wpd wpg wps wq1 wq2 wri xla xlr xls xlsb xlsm xlsx xltm xltx';
 	// Lossy to edit in Euro-Office, which discovery doesn't say, so not offered.
 	private const array NOT_OFFERED = ['fb2'];
 	// As in Nextcloud's mimetypemapping.dist.json, for the extensions the tests use.
@@ -847,6 +852,13 @@ final class DiscoveryServiceTest extends TestCase {
 		$offered = $this->extensionsAfterFetching($this->fixture('discovery-euro-office.xml'));
 
 		$this->assertSame([], array_values(array_diff($offered, explode(' ', self::EURO_OFFICE_EXTENSIONS))));
+	}
+
+	public function testEveryTypeCollaboraOpensIsOffered(): void {
+		$offered = $this->extensionsAfterFetching($this->fixture('discovery-collabora-26.04.xml'));
+		sort($offered, SORT_STRING);
+
+		$this->assertSame(array_values(array_diff(explode(' ', self::COLLABORA_EXTENSIONS), self::NOT_OFFERED)), $offered);
 	}
 
 	public function testGetOpenableExtensionsAreThoseWithAnActionTheEditorOpensFilesWith(): void {
