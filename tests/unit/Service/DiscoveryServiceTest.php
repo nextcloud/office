@@ -783,10 +783,19 @@ final class DiscoveryServiceTest extends TestCase {
 	}
 
 	public function testGetOpenableMimeTypesDeduplicatesRepeatedMimeTypes(): void {
-		// discovery-collabora.xml lists a MIME type on more than one <app>.
-		$mimes = $this->mimesAfterFetching($this->fixture('discovery-collabora.xml'));
+		$this->mimeTypes['jpg'] = 'image/jpeg';
+		$this->mimeTypes['jpeg'] = 'image/jpeg';
 
-		$this->assertSame(array_values(array_unique($mimes)), $mimes);
+		$mimes = $this->mimesAfterFetching(<<<XML
+			<wopi-discovery><net-zone name="external-http">
+				<app name="image/jpeg">
+					<action name="view" ext="jpg" urlsrc="http://eo/view?"/>
+					<action name="view" ext="jpeg" urlsrc="http://eo/view?"/>
+				</app>
+			</net-zone></wopi-discovery>
+			XML);
+
+		$this->assertSame(['image/jpeg'], $mimes);
 	}
 
 	public function testGetOpenableMimeTypesNeverFetches(): void {
