@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Collabora Online 26.04.5.2.1, the discovery file of the image, reduced to the app names, action names and extensions; addresses replaced. -->
+<!-- Collabora Online 26.04.6.2.1, the discovery file of the image, reduced to the app names, action names and extensions; addresses replaced. -->
 <wopi-discovery>
 	<net-zone name="external-http">
 		<app name="writer">

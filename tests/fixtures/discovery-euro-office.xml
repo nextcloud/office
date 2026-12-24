@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Euro-Office DocumentServer 9.3.8, captured, reduced to the app names, action names and extensions; addresses replaced. -->
+<!-- Euro-Office DocumentServer 9.3.10, captured, reduced to the app names, action names and extensions; addresses replaced. -->
 <wopi-discovery>
 	<net-zone name="external-http">
 		<app name="Word">
@@ -92,6 +92,7 @@
 			<action name="mobileView" ext="dotx" urlsrc="http://eo/mobileView?"/>
 			<action name="edit" ext="dotx" urlsrc="http://eo/edit?"/>
 			<action name="mobileEdit" ext="dotx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="dotx" urlsrc="http://eo/editnew?"/>
 			<action name="view" ext="epub" urlsrc="http://eo/view?"/>
 			<action name="embedview" ext="epub" urlsrc="http://eo/embedview?"/>
 			<action name="mobileView" ext="epub" urlsrc="http://eo/mobileView?"/>
@@ -207,6 +208,7 @@
 			<action name="mobileView" ext="xltx" urlsrc="http://eo/mobileView?"/>
 			<action name="edit" ext="xltx" urlsrc="http://eo/edit?"/>
 			<action name="mobileEdit" ext="xltx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="xltx" urlsrc="http://eo/editnew?"/>
 		</app>
 		<app name="PowerPoint">
 			<action name="view" ext="dps" urlsrc="http://eo/view?"/>
@@ -269,6 +271,7 @@
 			<action name="mobileView" ext="potx" urlsrc="http://eo/mobileView?"/>
 			<action name="edit" ext="potx" urlsrc="http://eo/edit?"/>
 			<action name="mobileEdit" ext="potx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="potx" urlsrc="http://eo/editnew?"/>
 			<action name="view" ext="ppsm" urlsrc="http://eo/view?"/>
 			<action name="embedview" ext="ppsm" urlsrc="http://eo/embedview?"/>
 			<action name="mobileView" ext="ppsm" urlsrc="http://eo/mobileView?"/>
@@ -417,6 +420,7 @@
 		<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.template">
 			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
 			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
 		</app>
 		<app name="application/epub+zip">
 			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
@@ -512,6 +516,7 @@
 		<app name="application/vnd.openxmlformats-officedocument.spreadsheetml.template">
 			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
 			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
 		</app>
 		<app name="application/vnd.google-apps.presentation">
 			<action name="view" ext="" urlsrc="http://eo/view?"/>
@@ -564,6 +569,7 @@
 		<app name="application/vnd.openxmlformats-officedocument.presentationml.template">
 			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
 			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
 		</app>
 		<app name="application/vnd.ms-powerpoint.slideshow.macroenabled.12">
 			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
