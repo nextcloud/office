@@ -11,6 +11,7 @@ namespace OCA\Office\Service;
 
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WindowClaims;
+use OCP\Files\IMimeTypeDetector;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
 use Psr\Log\LoggerInterface;
@@ -26,9 +27,9 @@ class DiscoveryService {
 	// while a background fetch runs) the old editor's document is not used, whatever order the
 	// writes of different processes land in.
 	private const string DISCOVERY_CONFIG = 'discovery';
-	// The mimetypes the file actions need on every Files page, and the extensions with an edit
-	// action the "New" menu needs, parsed when the document is stored and kept next to it with
-	// the same editor URL, so pages read a small value instead of the document.
+	// The extensions the Files page offers to open, their mimetypes for the capabilities, and the
+	// extensions with an edit action the "New" menu needs, parsed when the document is stored and
+	// kept next to it with the same editor URL, so pages read a small value instead of the document.
 	private const string MIMES_CONFIG = 'supported_mimes';
 	// Files can be opened as these before discovery is stored for the configured editor (`occ`
 	// config, or a failed install or upgrade fetch): opening one fetches it. The OOXML and ODF
@@ -43,7 +44,13 @@ class DiscoveryService {
 		'application/vnd.oasis.opendocument.presentation',
 	];
 	// The extensions of FALLBACK_MIMES, editable under the same assumption.
-	private const array FALLBACK_EDITABLE_EXTENSIONS = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
+	private const array FALLBACK_EXTENSIONS = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
+	// Lossy to edit, which discovery doesn't say. Not offered where the editor would edit them, so
+	// that nobody is taken into such an edit by clicking the file.
+	private const array LOSSY_TO_EDIT_EXTENSIONS = ['fb2'];
+	// Nextcloud's type for any file it can't tell: listing it would offer everything.
+	private const string UNKNOWN_MIME = 'application/octet-stream';
+	private const string EXTENSION_PATTERN = '/^[a-zA-Z0-9]{1,20}$/';
 	// A failed fetch is not retried by this web server for a minute, so opening files while the
 	// editor server is down doesn't wait on it each time. Per node (memcache.local): whether the
 	// editor is reachable is per web server. The background job ignores it.
@@ -72,6 +79,7 @@ class DiscoveryService {
 		private LoggerInterface $logger,
 		private WindowClaims $windowClaims,
 		private DiscoveryFetchLog $fetchLog,
+		private IMimeTypeDetector $mimeTypeDetector,
 	) {
 	}
 
@@ -148,11 +156,7 @@ class DiscoveryService {
 		$this->appConfig->setValueString(Application::APP_ID, self::PROOF_KEYS_CONFIG, $url . "\n" . ($keys === null
 			? self::NO_PROOF_KEYS
 			: implode('|', [$keys->modulus, $keys->exponent, $keys->oldModulus, $keys->oldExponent])));
-		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, [
-			'url' => $url,
-			'mimes' => $this->parseMimeTypes($parsed),
-			'editable' => $this->parseEditableExtensions($parsed),
-		]);
+		$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, $this->typesOf($url, $parsed));
 		$this->appConfig->setValueString(Application::APP_ID, self::DISCOVERY_CONFIG, $url . "\n" . $xml, lazy: true);
 		$this->fetchLog->recordSuccess($url);
 		return true;
@@ -204,7 +208,7 @@ class DiscoveryService {
 	 */
 	public function getUrlSrcs(string $extension): array {
 		// Allowlist: file extensions are plain ASCII alnum — reject anything else to prevent XPath injection.
-		if (!preg_match('/^[a-zA-Z0-9]{1,20}$/', $extension)) {
+		if (!preg_match(self::EXTENSION_PATTERN, $extension)) {
 			return [];
 		}
 
@@ -240,34 +244,116 @@ class DiscoveryService {
 	}
 
 	/**
-	 * The MIME types files can be opened as: the stored discovery's, or FALLBACK_MIMES while
-	 * nothing is stored for the configured editor. Empty without an editor URL. Never fetches,
-	 * and doesn't load the discovery document.
+	 * The extensions of the files offered to open, in lower case: the stored discovery's, or
+	 * FALLBACK_EXTENSIONS while nothing is stored for the configured editor. Empty without an
+	 * editor URL. Never fetches.
+	 *
+	 * @return list<string>
+	 */
+	public function getOpenableExtensions(): array {
+		return $this->storedList('openable', self::FALLBACK_EXTENSIONS);
+	}
+
+	/**
+	 * The MIME types of those files, as this server names them: the stored discovery's, or
+	 * FALLBACK_MIMES while nothing is stored for the configured editor. Empty without an editor
+	 * URL. Never fetches.
+	 *
+	 * A type is listed if any offered extension has it, so not every file of a listed type
+	 * opens: the extension decides that.
 	 *
 	 * @return list<string>
 	 */
 	public function getOpenableMimeTypes(): array {
-		if ($this->getEditorUrl() === '') {
-			return [];
-		}
-		return $this->storedMimeTypes() ?? self::FALLBACK_MIMES;
+		return $this->storedList('mimes', self::FALLBACK_MIMES);
 	}
 
 	/**
-	 * @return list<string>|null null when no list is stored for the current editor URL
+	 * @param list<string> $fallback
+	 * @return list<string>
 	 */
-	private function storedMimeTypes(): ?array {
+	private function storedList(string $key, array $fallback): array {
+		$url = $this->getEditorUrl();
+		if ($url === '') {
+			return [];
+		}
 		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
-		$mimes = $stored['mimes'] ?? null;
-		if (($stored['url'] ?? null) !== $this->getEditorUrl() || !is_array($mimes)) {
+		if (($stored['url'] ?? null) !== $url) {
+			return $fallback;
+		}
+		// Stored by a version that didn't keep the extensions: read them from the stored
+		// document once, rather than offering less until the next fetch.
+		if (!isset($stored['openable'])) {
+			$stored = $this->storeTypesOfStoredDocument($url) ?? [];
+		}
+		/** @var mixed $list */
+		$list = $stored[$key] ?? null;
+		return is_array($list) ? array_values(array_filter($list, 'is_string')) : $fallback;
+	}
+
+	/**
+	 * The fallback types for a document that can't be read, so that it is read and reported once.
+	 * Null if no document is stored for the editor, or the address changed meanwhile.
+	 *
+	 * @return array<array-key, mixed>|null as stored under MIMES_CONFIG
+	 */
+	private function storeTypesOfStoredDocument(string $url): ?array {
+		$xml = $this->get();
+		if ($xml === null) {
 			return null;
 		}
-		return array_values(array_filter($mimes, 'is_string'));
+
+		try {
+			$types = $this->typesOf($url, $this->parse($xml));
+		} catch (\Exception $e) {
+			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
+			$types = null;
+		}
+		// As in refresh(): another process may have saved a new address meanwhile.
+		$this->appConfig->clearCache();
+		if (!$this->isCurrentEditorUrl($url)) {
+			return null;
+		}
+		$current = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
+		if (($current['url'] ?? null) !== $url) {
+			$current = [];
+		}
+		// A fetch may have stored them while the document was read: its answer is newer.
+		if (isset($current['openable'])) {
+			return $current;
+		}
+		$types ??= [
+			'url' => $url,
+			'mimes' => self::FALLBACK_MIMES,
+			// The version before may have stored it, from a document it could read.
+			'editable' => $current['editable'] ?? self::FALLBACK_EXTENSIONS,
+			'openable' => self::FALLBACK_EXTENSIONS,
+		];
+		try {
+			$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, $types);
+		} catch (\Exception $e) {
+			// Read from the document again next time: a page must not fail for this.
+			$this->logger->warning('Could not store the editor\'s file types', ['exception' => $e]);
+		}
+		return $types;
+	}
+
+	/**
+	 * @return array{url: string, mimes: list<string>, editable: list<string>, openable: list<string>}
+	 */
+	private function typesOf(string $url, SimpleXMLElement $discovery): array {
+		$openable = $this->parseOpenableExtensions($discovery);
+		return [
+			'url' => $url,
+			'mimes' => $this->mimeTypesOf($openable),
+			'editable' => $this->parseEditableExtensions($discovery),
+			'openable' => $openable,
+		];
 	}
 
 	/**
 	 * The file extensions discovery has an edit action for: the stored discovery's, or
-	 * FALLBACK_EDITABLE_EXTENSIONS while nothing is stored for the configured editor (also when
+	 * FALLBACK_EXTENSIONS while nothing is stored for the configured editor (also when
 	 * the stored list predates this value). Empty without an editor URL. Never fetches, and
 	 * doesn't load the discovery document.
 	 *
@@ -280,7 +366,7 @@ class DiscoveryService {
 		$stored = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
 		$editable = $stored['editable'] ?? null;
 		if (($stored['url'] ?? null) !== $this->getEditorUrl() || !is_array($editable)) {
-			return self::FALLBACK_EDITABLE_EXTENSIONS;
+			return self::FALLBACK_EXTENSIONS;
 		}
 		return array_values(array_filter($editable, 'is_string'));
 	}
@@ -298,14 +384,44 @@ class DiscoveryService {
 	}
 
 	/**
+	 * The extensions for which getUrlSrcs() gives an action the editor opens a file with.
+	 *
 	 * @return list<string>
 	 */
-	private function parseMimeTypes(SimpleXMLElement $discovery): array {
-		$names = $discovery->xpath('//app/@name');
+	private function parseOpenableExtensions(SimpleXMLElement $discovery): array {
+		$nodes = $discovery->xpath('//app/action');
+		$actions = [];
+		foreach (is_array($nodes) ? $nodes : [] as $action) {
+			$extension = strtolower((string)$action['ext']);
+			$name = (string)$action['name'];
+			if ($name !== '' && preg_match(self::EXTENSION_PATTERN, $extension)) {
+				$actions[$extension][$name] = (string)$action['urlsrc'];
+			}
+		}
+
+		$openable = [];
+		foreach ($actions as $key => $urlsrcs) {
+			/** @var array-key $key PHP makes a key of digits an int. */
+			$extension = (string)$key;
+			// A phone with write access takes mobileEdit.
+			$lossyEdit = (isset($urlsrcs['edit']) || isset($urlsrcs['mobileEdit'])) && in_array($extension, self::LOSSY_TO_EDIT_EXTENSIONS, true);
+			if (EditorActionChooser::opens($urlsrcs) && !$lossyEdit) {
+				$openable[] = $extension;
+			}
+		}
+		return $openable;
+	}
+
+	/**
+	 * @param list<string> $extensions
+	 * @return list<string> without the ones this server has no type for
+	 */
+	private function mimeTypesOf(array $extensions): array {
+		$mappings = $this->mimeTypeDetector->getAllMappings();
 		$mimes = [];
-		foreach (is_array($names) ? $names : [] as $name) {
-			$mime = (string)$name;
-			if ($mime !== '' && str_contains($mime, '/')) {
+		foreach ($extensions as $extension) {
+			$mime = $mappings[$extension][0] ?? self::UNKNOWN_MIME;
+			if ($mime !== self::UNKNOWN_MIME) {
 				$mimes[] = $mime;
 			}
 		}

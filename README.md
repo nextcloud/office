@@ -11,7 +11,7 @@ authority, lock manager); Euro-Office acts as the WOPI client (rendering, editin
 - **Full-page editor** at `/apps/office/open?fileId=N`
 - **Document overview** — browse, filter, search, and create office documents
 - **WOPI host implementation** — see [WOPI spec compliance](#wopi-spec-compliance) below
-- **Files app integration** — DEFAULT file action for all MIME types advertised by the editor; before its discovery is stored, for the OOXML and ODF documents, spreadsheets and presentations, and opening one fetches it
+- **Files app integration** — DEFAULT file action for files with an extension the editor edits or shows; before its discovery is stored, for the OOXML and ODF documents, spreadsheets and presentations, and opening one fetches it
 - **Public share support** — guest tokens for link-share access
 - **Range reads** — partial file delivery via HTTP Range for large documents
 - **Conflict-free close** — editor close returns the user to the overview via `history.back()`

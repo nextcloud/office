@@ -22,6 +22,7 @@ use OCP\AppFramework\Services\IInitialState;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Collaboration\Resources\LoadAdditionalScriptsEvent;
 use OCP\EventDispatcher\Event;
+use OCP\Files\IMimeTypeDetector;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
@@ -40,7 +41,7 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 			$loaded = true;
 		});
 		$discovery = $this->createMock(DiscoveryService::class);
-		$discovery->method('getOpenableMimeTypes')->willReturn([]);
+		$discovery->method('getOpenableExtensions')->willReturn([]);
 
 		try {
 			(new LoadAdditionalScriptsListener($discovery, $initialState, ($editing ?? EditingState::on())->availability()))->handle($event);
@@ -96,13 +97,13 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 	}
 
 	/**
-	 * The mimetypes the Files page offers the action for, from a real DiscoveryService over
+	 * The extensions the Files page offers the action for, from a real DiscoveryService over
 	 * this app config.
 	 *
 	 * @param array<string, mixed> $config
 	 * @return mixed
 	 */
-	private function offeredMimes(array $config): mixed {
+	private function offeredExtensions(array $config): mixed {
 		$appConfig = $this->createMock(IAppConfig::class);
 		$appConfig->method('getValueString')->willReturnCallback(
 			static fn (string $app, string $key, string $default = ''): string => is_string($config[$key] ?? null) ? $config[$key] : $default,
@@ -120,12 +121,13 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(WindowClaims::class),
 			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
+			$this->createMock(IMimeTypeDetector::class),
 		);
 
 		$offered = null;
 		$initialState = $this->createMock(IInitialState::class);
 		$initialState->method('provideInitialState')->willReturnCallback(static function (string $key, mixed $value) use (&$offered): void {
-			if ($key === 'supported-mimes') {
+			if ($key === 'supported-extensions') {
 				$offered = $value;
 			}
 		});
@@ -141,21 +143,21 @@ final class LoadAdditionalScriptsListenerTest extends TestCase {
 
 	public function testOffersTheDocumentFormatsBeforeDiscoveryIsStored(): void {
 		// The editor configured with occ, or the install fetch failed: opening a file fetches.
-		$offered = $this->offeredMimes(['wopi_url' => 'http://eo']);
+		$offered = $this->offeredExtensions(['wopi_url' => 'http://eo']);
 
 		$this->assertIsArray($offered);
-		$this->assertContains('application/vnd.openxmlformats-officedocument.wordprocessingml.document', $offered);
-		$this->assertContains('application/vnd.oasis.opendocument.text', $offered);
+		$this->assertContains('docx', $offered);
+		$this->assertContains('odt', $offered);
 	}
 
 	public function testOffersTheStoredListOnceDiscoveryIsStored(): void {
-		$this->assertSame(['text/plain'], $this->offeredMimes([
+		$this->assertSame(['txt'], $this->offeredExtensions([
 			'wopi_url' => 'http://eo',
-			'supported_mimes' => ['url' => 'http://eo', 'mimes' => ['text/plain']],
+			'supported_mimes' => ['url' => 'http://eo', 'mimes' => ['text/plain'], 'openable' => ['txt']],
 		]));
 	}
 
 	public function testOffersNothingWithoutAnEditor(): void {
-		$this->assertSame([], $this->offeredMimes([]));
+		$this->assertSame([], $this->offeredExtensions([]));
 	}
 }

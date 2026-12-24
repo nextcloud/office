@@ -54,12 +54,12 @@ class EditingGateTest extends ScenarioTestCase {
 	public function testTheFilesActionLoadsOnlyWhileEditingIsOn(): void {
 		// The action's initial state, provided with its script. The script tag itself is left
 		// out of the page when js/ isn't built, as in this suite.
-		$this->assertStringContainsString('"office":{"supported-mimes"', $this->filesPage($this->u2));
+		$this->assertStringContainsString('"office":{"supported-extensions"', $this->filesPage($this->u2));
 
 		$this->enableStandIn('richdocuments');
 		self::waitForWebServerConfig();
 
-		$this->assertStringNotContainsString('"supported-mimes"', $this->filesPage($this->u2));
+		$this->assertStringNotContainsString('"supported-extensions"', $this->filesPage($this->u2));
 	}
 
 	public function testNewDocumentsAreOfferedOnlyWhileEditingIsOn(): void {
