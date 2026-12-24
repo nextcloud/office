@@ -28,7 +28,10 @@ final class PostponedSavesTest extends TestCase {
 
 	protected function tearDown(): void {
 		$this->saves->deleteByFileIds([self::FILE, self::FILE + 1]);
-		Server::get(IDBConnection::class)->getQueryBuilder()->delete('office_claims')->where("name = 'postponedXsave'")->executeStatement();
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->delete('office_claims')
+			->where($qb->expr()->eq('name', $qb->createNamedParameter('postponedXsave')))
+			->executeStatement();
 		parent::tearDown();
 	}
 
