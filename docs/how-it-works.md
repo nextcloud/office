@@ -53,9 +53,9 @@ The gate answers through `WopiRequestRefused`:
 | 403 | The session lacks the right |
 | 404 | The token belongs to another file, the address doesn't end in the file's own `{fileid}_{instanceid}`, or the file, share or person is out of reach. A deleted file gives 401 instead, because deleting it ends its sessions |
 | 501 | We don't offer the operation |
-| 503 | The storage is unavailable, or the folder for a rename or a copy stays busy |
+| 503 | The storage is unavailable, the folder for a rename or a copy stays busy, or [a file to be saved stays in use](#saving). Only the last one comes with `Retry-After` |
 
-`WopiController` itself answers lock conflicts (409), bad input (400) and full storage (507). `SaveFailureMiddleware` records refused saves for the administrator.
+`WopiController` itself answers lock conflicts (409), bad input (400) and full storage (507). `SaveFailureMiddleware` records refused saves for the administrator. A save that got 503 counts only until a later save of the same file is stored, or the file is deleted (`PostponedSaves`).
 
 ### Rights
 
@@ -80,9 +80,15 @@ With its default settings, Euro-Office writes to Nextcloud only after the last p
 PutFile works in this order:
 
 1. It checks the lock, copies the body to a temporary file and refuses it if it's incomplete or doesn't fit.
-2. It looks up shares, path, rights, lock and free space again, because all can change while the body arrives. A file renamed meanwhile is saved under its new name.
-3. It compares the time the editor last knew with the file's. If they differ, Collabora gets 409 with `COOLStatusCode` 1010 and asks the person. Euro-Office's save is written and logged ([why](design.md#departures-from-wopi)).
-4. It writes in the scope of our own Files lock, so that lock doesn't block it. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
+2. It waits up to 5 seconds while someone is using the file, for example downloading it (`ReaderWait`). If that isn't enough, it answers 503. Euro-Office's closing save waits up to 40 seconds more while another save of the file is being written, so that it gets its answer before a web server or proxy gives up, which nginx does after 60 seconds by default. With a very slow database it can wait that long for a download too. Only one save per file waits, plus the one Euro-Office sends on closing; any other gets 503 at once. A file that someone locked in Files gives 409 without a wait, unless it is in use as well: then the save waits first, and gets 503 if that takes too long.
+3. From here to the end of the write, no other save of the file runs. It looks up shares, path, rights, lock and free space again, because all can change while the body arrives or the save waits. A file renamed meanwhile is saved under its new name. If the file was last changed in the current second, the save first waits for the next one and then looks everything up: the versions app tells versions apart by whole seconds, and what the save replaces would no longer be shown as a version, nor download intact (measured). For an empty file it doesn't wait, as the versions app keeps no version of one.
+4. It compares the time the editor last knew with the file's. If they differ, or if the file was changed after the save arrived, Collabora gets 409 with `COOLStatusCode` 1010 and asks the person. Euro-Office's save goes on to step 5, and if it is written, that is logged ([why](design.md#departures-from-wopi)).
+5. Without Collabora's timestamp, what counts is when the file was changed, by another save or outside the editor:
+   - before the save arrived: the save is written over the change;
+   - after it arrived, while it waited or its body was copied: the save gets 409 and the change stays. The closing save is written all the same.
+
+   This keeps an older save from replacing a newer one: Euro-Office sends the closing save without waiting for the answer to an earlier one (read, 9.3.10). The closing save contains all the earlier ones of its session, so it also brings the text of a save that got 409. It can't be told apart from a save of a session opened while it waited ([limit](#the-limits-that-matter-most)).
+6. It writes in the scope of our own Files lock, so that lock doesn't block it. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
 
 ### Save As, rename and Version
 
@@ -101,6 +107,7 @@ Sessions end early when the file, share or user is deleted. `CleanupJob` removes
 - `EditorActionChooser`: which action to open.
 - `DiscoveryService`: the shape of the editor's address, including the spelling of the WOPISrc parameter.
 - `editorMessages.ts`: messages between page and editor.
+- `ClosingSave`: which save is the last one of its session.
 - `WopiController`: the choice made for an outdated save, which should move out, and flags sent in both editors' spelling. Before the [conflict copy](design.md#decided-not-built) is built, the class will be split into one class per job, without changing behaviour.
 
 Collabora downloads the file before it locks it, and renews a lock by repeating LOCK (both measured, 26.04.6). Nothing may rely on LOCK coming first.
@@ -115,9 +122,9 @@ The numbers match [the rules](design.md#the-rules).
 |---|---|---|
 | 1. Rights decided in one place, on every request | Yes, with limits | The check and the write of a save are still [two steps](#saving). Some things are read once per request, so a change to them counts from the next one: a lowered quota, team folder membership and advanced permissions, a disabled account, an expired session, and server settings |
 | 2. A save belongs to its session's person | Partly | Saves by link visitors, and all saves under per-user encryption keys, name nobody. When several people edit together, the save names the person whose session carried it |
-| 3. A save only replaces what the session started from | Not for Euro-Office | Its save replaces a change made elsewhere. The earlier content survives only as a file version, if versions are on. For both editors, times are compared in whole seconds, so a change in the same second as the last save isn't noticed |
+| 3. A save only replaces what the session started from | Not for Euro-Office | Its save replaces a change made elsewhere before the save arrived, and its closing save also one made [while it waited](#saving). The earlier content survives only as a file version, if versions are on. For both editors, times are compared in whole seconds, so a change in the same second as the last save isn't noticed |
 | 4. Nobody else writes while an editor holds the lock | Partly | It holds between editors. Other apps and sync clients are kept out only with `files_lock` installed, and [not yet everywhere](#depending-on-others) |
-| 5. A save is stored, or a person is told | No | The administrator sees only the last save that office itself refused, in the setup checks and `office:check`. Saves refused because of the caller's address, an unknown editor or a wrong signature are only in the log. Office doesn't tell the person who typed it. Saves lost to maintenance mode, a stopped web server or a network fault never reach office and aren't recorded |
+| 5. A save is stored, or a person is told | No | The administrator sees only the last save that office itself refused, for 24 hours, in the setup checks and `office:check`. A PutFile refused with 503 is dropped there earlier, once a save of the same file that arrived after the refusal is stored. Any other refusal stays, even if the closing save brought its text. Saves refused because of the caller's address, an unknown editor or a wrong signature are only in the log. Office doesn't tell the person who typed it. Saves lost to maintenance mode, a stopped web server or a network fault never reach office and aren't recorded |
 | 6. One file has one WOPI address | Only with `callback_url` set | Without it, the address follows the hostname each person used, and a second person coming through another hostname can only read (measured, on a Euro-Office development build). Setup checks warn about several trusted domains, but don't notice http and https on one host |
 | 7. Editor differences stay out of the core | Mostly | The choice made for an outdated save still sits in [`WopiController`](#where-editor-differences-live) |
 | 8. Only the configured editor may call | Partly | An editor that publishes no keys [is accepted](design.md#other-decisions). Then only the token is checked, plus the caller's address if a list is set |
@@ -129,7 +136,14 @@ The numbers match [the rules](design.md#the-rules).
 These come on top of the gaps in the table above, and the list isn't complete.
 
 - After a refused Euro-Office save, the editor server keeps the edit and offers it at the next opening. Closing that session writes it over anything newer (measured, 9.3.8).
-- A save fails at once with 409 while someone is downloading the file.
+- A save gets 503 if someone is still downloading the file after 5 seconds, or if another save of it takes too long to be written. Collabora tries again (read, 26.04.6), and so does the development version of Euro-Office with the closing save, up to three times (measured). Euro-Office 9.3.10 doesn't: it keeps the edit, as after any refused save (measured).
+- If a save takes longer than the web server or a proxy waits for an answer, Euro-Office counts it as failed (read, 9.3.10), although office may still store it. The 40 seconds of the closing save leave room for a normal write, not for a very slow one.
+- An earlier Euro-Office save could still replace the closing one if it reached office only after that was stored and before the editor server gave up its lock. The editor server sends no other save once the last person has left (read, 9.3.10), so such a save would have to be overtaken on its way. Not seen, and not ruled out.
+- If someone reopens a document in Euro-Office while its closing save still waits, text can end up only in a file version or on the editor server. All sessions of a file use the same lock ID, so office can't tell them apart: the waiting save can replace a newer one, a save of the new session can replace the waiting one, and whichever session closes first takes the lock away, so that the other's saves get 409 (measured, 9.3.10, for a new session's saves; run against office without the editor for a waiting one).
+  - If no timed save was stored before, Euro-Office says that the version has changed, reloads, and opens the document once the closing save is stored. Nothing is lost (measured once, 9.3.10).
+  - If one was, the document opens at once and can be edited, without what the waiting save brings. That text is then only in a version. The new session's text stays on the editor server, which offers it at the next opening (measured once, 9.3.10).
+- What a save replaces can still share a second with it, and is then lost as a version: if the file's time is one second ahead, as with servers whose clocks differ; if an upload brought its own time to an external storage that refuses to set it (SMB, FTP or S3; read); or if an upload ends between the last lookup and the write, which can always happen (not seen).
+- If a PHP worker is killed during a save, for example by a `request_terminate_timeout` below 50 seconds, the locks that save held stay for about an hour. If it was still waiting for the file, other closing saves of the file, or other ordinary ones if it was one of those, get 503 at once while the file is in use, and are stored when it is free. If it was already being written, or waiting for the next second before that, every save of the file gets 503 until then, even when nobody uses it.
 - Saves are refused once the session has expired ([planned change](design.md#decided-not-built)).
 - The editor page doesn't notice when Nextcloud can't be reached ([planned change](design.md#decided-not-built)).
 - After the editor's address changes, open documents can't be saved until discovery has been read from the new address. If a different editor with its own keys answers there, saves from the previous one stay refused.

@@ -48,7 +48,7 @@ We trust it with nothing else: a token expires, and opens one file for one perso
 These are on purpose.
 
 - **Rename answers with the extension,** although WOPI wants the name without it, because Euro-Office otherwise shows everybody a title without extension until they reload (measured, 9.3.8). Collabora also expects the extension (read).
-- **An outdated Euro-Office save is written** until the [conflict copy](#decided-not-built) replaces this. WOPI has no rule for this. Euro-Office doesn't act on the answer Collabora understands (read), and neither retries a refused final save nor tells the person (measured, 9.3.8), so refusing would hide the edit on the editor server.
+- **An outdated Euro-Office save is written** until the [conflict copy](#decided-not-built) replaces this, if the change was made before the save arrived. If the file changes after that, only the closing save is still written; any other gets 409, because the closing save brings its text again. WOPI has no rule for this. Euro-Office doesn't act on the answer Collabora understands (read), and neither retries a refused final save nor tells the person (measured, 9.3.8), so refusing would hide the edit on the editor server.
 - **User ids are sent as they are,** although WOPI allows only letters and digits, because Nextcloud ids can contain other characters.
 - **No size limit unless the editor sends one.** WOPI assumes 2 GB, but Collabora sends no limit (read), so it would lose larger files that open today.
 - **Save As never overwrites** and answers 501 when asked to. Neither editor asks (read).

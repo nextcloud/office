@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\Listener;
 
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\FilesLockMirror;
@@ -25,7 +26,7 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Ends the editing sessions on a deleted file, or on every file under a deleted folder: drops
- * their tokens and locks. Moving a file to the trash counts as deleting it.
+ * their tokens and locks, and the notes of saves that were to come again. Moving a file to the trash counts as deleting it.
  *
  * Registered for both events, and the container gives both the same instance. The files under
  * a folder are found before it is deleted, because afterwards the file cache no longer has them
@@ -44,6 +45,7 @@ final class NodeDeletedListener implements IEventListener {
 		private SessionFilesInFolder $sessionFilesInFolder,
 		private FilesLockMirror $filesLock,
 		private LoggerInterface $logger,
+		private PostponedSaves $postponedSaves,
 	) {
 	}
 
@@ -106,8 +108,8 @@ final class NodeDeletedListener implements IEventListener {
 		$unreleased = $this->filesLock->releaseDeleted($locked);
 
 		// The file is already gone: a failure here must not fail the request that deleted it, and
-		// one table failing must not keep the other's rows.
-		$drop = ['tokens' => [$this->wopiMapper, $fileIds], 'locks' => [$this->wopiLockMapper, array_values(array_diff($fileIds, $unreleased))]];
+		// one table failing must not keep the others' rows.
+		$drop = ['tokens' => [$this->wopiMapper, $fileIds], 'locks' => [$this->wopiLockMapper, array_values(array_diff($fileIds, $unreleased))], 'postponed saves' => [$this->postponedSaves, $fileIds]];
 		foreach ($drop as $rows => [$mapper, $ids]) {
 			if ($ids === []) {
 				continue;

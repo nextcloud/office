@@ -9,11 +9,13 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Unit\Service;
 
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Service\SaveFailure;
 use OCA\Office\Service\SaveFailureLog;
 use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 final class SaveFailureLogTest extends TestCase {
@@ -21,11 +23,13 @@ final class SaveFailureLogTest extends TestCase {
 
 	private int $now = 1_800_000_000;
 	private SaveFailureLog $log;
+	private PostponedSaves&MockObject $postponedSaves;
 
 	protected function setUp(): void {
+		$this->postponedSaves = $this->createMock(PostponedSaves::class);
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => $this->now);
-		$this->log = new SaveFailureLog($this->fakeAppConfig(), $time);
+		$this->log = new SaveFailureLog($this->fakeAppConfig(), $time, $this->postponedSaves);
 	}
 
 	public function testKeepsTheOperationStatusAndTimeOfTheLastRefusedSave(): void {
@@ -92,7 +96,7 @@ final class SaveFailureLogTest extends TestCase {
 		$appConfig = $this->createMock(IAppConfig::class);
 		$appConfig->method('getValueArray')->willReturn([]);
 		$appConfig->method('setValueArray')->willThrowException(new \RuntimeException('database gone'));
-		$log = new SaveFailureLog($appConfig, $this->createMock(ITimeFactory::class));
+		$log = new SaveFailureLog($appConfig, $this->createMock(ITimeFactory::class), $this->postponedSaves);
 
 		$log->record(SaveFailure::PUT_FILE, 409);
 
@@ -107,5 +111,44 @@ final class SaveFailureLogTest extends TestCase {
 		$this->appConfigValues['last_save_failure'] = ['operation' => 'Lock', 'status' => 409, 'at' => 1];
 
 		$this->assertNull($this->log->last());
+	}
+
+	/** @return array<string, array{?int, ?int, int}> seconds ago: the last refused save, the last postponed one, and the status that is shown */
+	public static function lastOfBoth(): array {
+		return [
+			'a postponed save alone' => [null, 10, 503],
+			'a refused one after it' => [5, 10, 409],
+			'a refused one before it' => [10, 5, 503],
+			'a refused one alone' => [10, null, 409],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('lastOfBoth')]
+	public function testShowsTheLaterOfARefusedAndAPostponedSave(?int $refused, ?int $postponed, int $shown): void {
+		if ($refused !== null) {
+			$this->now -= $refused;
+			$this->log->record(SaveFailure::PUT_FILE, 409);
+			$this->now += $refused;
+		}
+		$this->postponedSaves->method('lastAt')->willReturn($postponed === null ? null : $this->now - $postponed);
+
+		$this->assertSame($shown, $this->log->last()?->status);
+	}
+
+	/** One right after another file's 503 would go unnoticed once that save is stored. */
+	public function testAPostponedSaveDoesNotHoldOffARefusedOne(): void {
+		$this->postponedSaves->method('lastAt')->willReturn($this->now - 1);
+
+		$this->log->record(SaveFailure::PUT_FILE, 409);
+
+		$this->assertSame(409, $this->log->last()?->status);
+	}
+
+	public function testAFailingNoteDoesNotThrow(): void {
+		$this->postponedSaves->expects($this->once())->method('add')->willThrowException(new \RuntimeException('database gone'));
+		$this->postponedSaves->expects($this->once())->method('settle')->willThrowException(new \RuntimeException('database gone'));
+
+		$this->log->postponed(7);
+		$this->log->stored(7, $this->now);
 	}
 }

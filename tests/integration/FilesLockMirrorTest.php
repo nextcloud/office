@@ -48,6 +48,27 @@ final class FilesLockMirrorTest extends ScenarioTestCase {
 		$this->assertSame('', $editor->getLock()->getHeaderLine('X-WOPI-Lock'), 'no WOPI lock is left behind');
 	}
 
+	/** Office's lock in Files can go while the session lives: an administrator can remove it. */
+	public function testASaveDoesNotWaitForALockThatSomeoneSetInFiles(): void {
+		// Under the same name for both: files_lock misses the lock when the recipient has renamed the share.
+		$file = $this->upload($this->u1, 'template.odt', '/mirror-save.odt');
+		$fileId = $file->getId();
+		$this->share($this->u1, ['path' => '/mirror-save.odt', 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => 19]);
+		$editor = $this->open($this->u2, $file, EditorProfile::euroOffice());
+		$this->assertStatus(200, $editor->lock(), 'LOCK');
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->delete('files_lock')->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId)))->executeStatement();
+		$this->ocsLock($this->u1, $fileId);
+
+		$started = microtime(true);
+		$refused = $editor->putFile('saved by the editor', lockFirst: false);
+
+		$this->assertStatus(409, $refused, 'PutFile while the owner holds a Files lock');
+		$this->assertSame('', $refused->getHeaderLine('Retry-After'));
+		$this->assertLessThan(3, microtime(true) - $started, 'answered without the 5 s wait');
+		$this->assertStringNotContainsString('saved by the editor', (string)static::$http->get('/remote.php/dav/files/' . $this->u1 . '/mirror-save.odt', ['auth' => [$this->u1, self::PASSWORD]])->getBody());
+	}
+
 	public function testTheEditorsOwnLockInFilesKeepsThemEditing(): void {
 		$editor = $this->openAsRecipient('mirror-own.odt');
 		$this->ocsLock($this->u2, (int)$editor->fileId());

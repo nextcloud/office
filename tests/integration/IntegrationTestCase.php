@@ -17,18 +17,21 @@ namespace OCA\Office\Tests\Integration;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
+use OCA\Encryption\KeyManager;
 use OCA\Office\AppInfo\Application;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
+use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\IAppConfig;
 use OCP\IConfig;
 use OCP\IUserManager;
+use OCP\IUserSession;
 use OCP\Server;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -120,6 +123,25 @@ abstract class IntegrationTestCase extends TestCase {
 	protected static function waitForWebServerConfig(): void {
 		if (Server::get(IConfig::class)->getSystemValueString('memcache.local') !== '') {
 			sleep(4);
+		}
+	}
+
+	protected function hasPerUserKeys(): bool {
+		return Server::get(IEncryptionManager::class)->isEnabled() && !Server::get(IAppConfig::class)->getValueBool('encryption', 'useMasterKey', true);
+	}
+
+	/** What $do returns, run as $uid with that person's key: with per-user encryption, their files can't be read without it. */
+	protected function withKeysOf(string $uid, string $password, \Closure $do): mixed {
+		$session = Server::get(IUserSession::class);
+		$before = $session->getUser();
+		$session->setUser(Server::get(IUserManager::class)->get($uid));
+		try {
+			if (Server::get(IEncryptionManager::class)->isEnabled()) {
+				$this->assertTrue(Server::get(KeyManager::class)->init($uid, $password), 'the key of ' . $uid);
+			}
+			return $do();
+		} finally {
+			$session->setUser($before);
 		}
 	}
 

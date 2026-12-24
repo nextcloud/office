@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Office\BackgroundJob;
 
+use OCA\Office\Db\PostponedSaves;
 use OCA\Office\Db\WopiMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
@@ -22,6 +23,7 @@ final class CleanupJob extends TimedJob {
 	public function __construct(
 		ITimeFactory $time,
 		private WopiMapper $wopiMapper,
+		private PostponedSaves $postponedSaves,
 		private int $batchSize = self::BATCH_SIZE,
 		private int $timeBudget = self::TIME_BUDGET,
 	) {
@@ -41,6 +43,8 @@ final class CleanupJob extends TimedJob {
 			fn (array $ids) => $this->wopiMapper->deleteByIds($ids),
 			$deadline,
 		);
+		// One small row for each file with a save that never came again.
+		$this->postponedSaves->forgetExpired($this->time->getTime());
 	}
 
 	/**

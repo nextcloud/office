@@ -65,7 +65,7 @@ final class SaveFailureSetupCheck implements ISetupCheck {
 			409 => $this->l10n->t('Another session held the file\'s lock, or the file was changed outside the editor.'),
 			400, 411 => $this->l10n->t('The upload arrived incomplete.'),
 			507 => $this->l10n->t('There was not enough storage.'),
-			503 => $this->l10n->t('The file\'s storage was not available.'),
+			503 => $this->l10n->t('The file was in use for too long, or its storage was not available.'),
 			default => null,
 		};
 	}
