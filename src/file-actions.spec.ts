@@ -54,6 +54,11 @@ describe('the "Open in Nextcloud Office" file action', () => {
 		expect(offers({ ...node('notes.docx'), type: FileType.Folder } as INode)).toBe(false)
 	})
 
+	it('does not offer, and does not fail on, a node without a root or a name', () => {
+		expect(offers({ ...node('report.docx'), root: null } as unknown as INode)).toBe(false)
+		expect(offers({ ...node('report.docx'), displayname: undefined } as unknown as INode)).toBe(false)
+	})
+
 	it('does not offer a deleted file, which keeps its name in the trash', () => {
 		expect(offers({ ...node('report.docx'), root: '/trashbin/alice/trash' } as INode)).toBe(false)
 	})

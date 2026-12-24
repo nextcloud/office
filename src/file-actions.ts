@@ -32,12 +32,12 @@ registerFileAction({
 		}
 		// Folders can be named like files, and deleted files keep their names in the trash,
 		// whose nodes aren't under /files.
-		if (node.type !== FileType.File || !node.root.startsWith('/files')) {
+		if (node.type !== FileType.File || !node.root?.startsWith('/files')) {
 			return false
 		}
 		// Not node.extension, which comes from the address: for a link to a single file that ends
 		// in the link's token.
-		return hasOpenableExtension(node.displayname, supportedExtensions)
+		return hasOpenableExtension(node.displayname ?? '', supportedExtensions)
 	},
 
 	exec: async ({ nodes }) => {
