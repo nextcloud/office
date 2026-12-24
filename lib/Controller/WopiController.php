@@ -297,8 +297,16 @@ class WopiController extends Controller {
 			throw $e;
 		} catch (LockedException $e) {
 			// Someone locked it in Files. A file that is only in use gets 503, from ReaderWait.
-			$this->logger->warning($e->getMessage(), ['exception' => $e]);
-			return new JSONResponse(['message' => 'File locked'], Http::STATUS_CONFLICT);
+			$context = ['fileId' => $fileId, 'exception' => $e];
+			// Collabora sends the save again every few seconds for as long as the lock is there (read).
+			if ($this->logThrottle->allows('wopi-save-locked-in-files-' . $fileId, 86400)) {
+				$this->logger->warning('Rejected save of file {fileId}: locked in Files by another user or app (repeats within a day are logged at debug level)', $context);
+			} else {
+				$this->logger->debug('Rejected save of file {fileId}: locked in Files by another user or app', $context);
+			}
+			// The header is empty because that lock has no WOPI ID. Without the header, Collabora takes a 409
+			// for a document that was changed (read, 26.04.4 and later; before that, any 409).
+			return $this->lockConflict('', 'File is locked');
 		} catch (StorageNotAvailableException $e) {
 			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		} catch (\Throwable $e) {
@@ -371,7 +379,8 @@ class WopiController extends Controller {
 			// earlier one (read). That one is written in any case: it contains all the earlier ones of its
 			// session, and none comes after it there. A session opened since then has the same lock ID, so
 			// a newer save of that one can't be told apart here. Compared by Version, as times are in whole
-			// seconds.
+			// seconds. No X-WOPI-Lock, because this is a changed document and not a lock: Collabora leaves its
+			// timestamp out once the person has chosen to overwrite, and has to ask them again here (read).
 			if ($coolTimestamp === '' && !ClosingSave::is($this->request) && $this->changedSince($versionOnArrival, $timeOnArrival, $file)) {
 				$this->logger->info('Rejected save of file {fileId}: changed after the save arrived', ['fileId' => $fileId]);
 				return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);

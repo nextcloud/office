@@ -68,8 +68,9 @@ final class WopiRequestRefused extends \Exception {
 	}
 
 	/**
-	 * Someone is using the file, which passes. Not 409: Collabora takes that for a changed document
-	 * and asks the person what to do, and Euro-Office doesn't try again after it (both read).
+	 * Someone is using the file, which passes. Not 409: without X-WOPI-Lock, Collabora takes that for
+	 * a changed document and asks the person what to do (before 26.04.4 with the header too), and
+	 * Euro-Office doesn't try again after it (both read).
 	 */
 	public static function busy(string $reason, LockedException $previous): self {
 		return new self($reason, Http::STATUS_SERVICE_UNAVAILABLE, LogLevel::WARNING, $previous, retryAfter: 5);

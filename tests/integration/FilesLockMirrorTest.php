@@ -64,6 +64,7 @@ final class FilesLockMirrorTest extends ScenarioTestCase {
 		$refused = $editor->putFile('saved by the editor', lockFirst: false);
 
 		$this->assertStatus(409, $refused, 'PutFile while the owner holds a Files lock');
+		$this->assertSame([''], $refused->getHeader('X-WOPI-Lock'), 'there, and empty');
 		$this->assertSame('', $refused->getHeaderLine('Retry-After'));
 		$this->assertLessThan(3, microtime(true) - $started, 'answered without the 5 s wait');
 		$this->assertStringNotContainsString('saved by the editor', (string)static::$http->get('/remote.php/dav/files/' . $this->u1 . '/mirror-save.odt', ['auth' => [$this->u1, self::PASSWORD]])->getBody());
