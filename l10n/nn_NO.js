@@ -8,6 +8,8 @@ OC.L10N.register(
     "Loading" : "Lastar inn",
     "Retry" : "Forsøk att",
     "All" : "Alle",
+    "Switch to grid view" : "Byt til rutevising",
+    "Switch to list view" : "Byt til listevising",
     "Create" : "Opprett",
     "Filename" : "Filnamn"
 },

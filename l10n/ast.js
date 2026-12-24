@@ -4,6 +4,7 @@ OC.L10N.register(
     "Documents" : "Documentos",
     "Office" : "Oficina",
     "Shared" : "Compartióse",
+    "Shared by {owner}" : "Compartióse por {owner}",
     "Blank" : "Baleru",
     "Search" : "Buscar",
     "Loading" : "Cargando",
