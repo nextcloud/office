@@ -10,6 +10,8 @@ OC.L10N.register(
     "Retry" : "Reintentar",
     "All" : "Todos",
     "Starred" : "Favoritos",
+    "Switch to grid view" : "Cambiar a la vista de cuadrícula",
+    "Switch to list view" : "Cambiar a la vista de lista",
     "Filename" : "Nombre de archivo",
     "Filename cannot be empty" : "El nombre de archivo no puede estar vacío"
 },

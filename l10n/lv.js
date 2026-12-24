@@ -11,6 +11,8 @@ OC.L10N.register(
     "Retry" : "Mēģināt vēlreiz",
     "All" : "Visi",
     "Starred" : "Svarīgs",
+    "Switch to grid view" : "Pārslēgties uz režģa skatu",
+    "Switch to list view" : "Pārslēgties uz saraksta skatu",
     "Filename" : "Datnes nosaukums",
     "Filename cannot be empty" : "Datnes nosaukums nevar būt tukšs"
 },
