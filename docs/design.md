@@ -62,6 +62,7 @@ These are on purpose.
 - **Tokens are stored as hashes,** so a copy of the database opens nothing.
 - **Rights are live, below a ceiling fixed at opening.** Live rights alone could turn a read-only session into a writing one, and stored rights alone would survive a withdrawn share.
 - **Files shows the lock,** because WOPI asks that no other application can write, and only `files_lock` can stop them.
+- **Not every Euro-Office save leaves a version.** During a session it's usually at most one an hour, because the versions app would otherwise thin out the one from before the session. When named people and share-link visitors take turns, there can be more, so that no version carries the wrong name. The save on closing leaves one too, unless nothing was typed since the last save. Collabora's saves aren't covered yet.
 - **Per-user encryption keys give a warning, not a refusal.** Saving works, at [a cost to earlier versions](how-it-works.md#the-limits-that-matter-most).
 - **The app goes live only when it does everything the old connector does,** with exceptions decided one by one; odd behaviour of the old connector is questioned, not copied. The first exception: managing the editor's fonts from Nextcloud. The administrator adds them on the editor server.
 - **An editor without proof keys is accepted, with a warning,** because not every installation has them. If an editor stops publishing its keys at the same address, an administrator has to accept that first.
