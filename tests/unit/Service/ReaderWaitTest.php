@@ -81,6 +81,7 @@ final class ReaderWaitTest extends TestCase {
 		});
 		$time = $this->createStub(ITimeFactory::class);
 		$time->method('getTime')->willReturnCallback(fn (): int => (int)$this->now);
+		$time->method('now')->willReturnCallback(fn (): \DateTimeImmutable => new \DateTimeImmutable(sprintf('@%.6F', $this->now)));
 		return new ReaderWait($locks, $sleeper, $time, $this->logger ?? $this->createStub(LoggerInterface::class));
 	}
 
@@ -432,6 +433,61 @@ final class ReaderWaitTest extends TestCase {
 
 	private function save(File $file, \Closure $write, bool $closing = false): mixed {
 		return $this->waitFor()->whenWritable($file, $closing, static fn (): File => $file, $write);
+	}
+
+	/** @return array<string, array{float, int, ?int}> the time now and the file's, both counted from the same second, and the wait in microseconds */
+	public static function timesOfTheLastChange(): array {
+		return [
+			'just now' => [0.3, 0, 710_000],
+			'at the very start of this second' => [0.0, 0, 1_010_000],
+			'at the end of the last second' => [1.25, 0, null],
+			'in a second that has only just ended' => [1.004, 0, 6_000],
+			'a while ago' => [0.3, -3600, null],
+			'one second ahead' => [0.3, 1, null],
+			'an hour ahead, as a client can set it' => [0.3, 3600, null],
+		];
+	}
+
+	/** The versions app would otherwise take what the save replaces for the current version. */
+	#[DataProvider('timesOfTheLastChange')]
+	public function testAFileChangedInThisSecondIsLeftAloneUntilTheNext(float $now, int $changed, ?int $wait): void {
+		$file = $this->createStub(File::class);
+		$file->method('getMTime')->willReturn((int)$this->now + $changed);
+		$this->now += $now;
+
+		$this->assertSame($wait !== null, $this->waitFor()->untilItsSecondIsOver($file));
+
+		$this->assertSame($wait === null ? [] : ['sleep ' . $wait], $this->events);
+	}
+
+	/** @return array<string, array{float, int}> what a try takes on top of the sleep, and the most tries the reader can last */
+	public static function databases(): array {
+		return ['fast' => [0.0, 18], 'slow' => [0.2, 12]];
+	}
+
+	/** Behind another save, then behind a reader, each for as long as it goes, and then locked out once, with the file changed just before either write. */
+	#[DataProvider('databases')]
+	public function testTheLongestWaitOfAllStaysWellUnderAMinute(float $secondsPerTry, int $busyFor): void {
+		$this->secondsPerTry = $secondsPerTry;
+		$this->taken = ['office/saving/7'];
+		$this->freeAfterSleeps = (int)ceil(40 / (0.25 + $secondsPerTry));
+		$started = $this->now;
+		$writes = 0;
+		$wait = $this->waitFor();
+		$file = $this->file(busyFor: $busyFor);
+		$file->method('getMTime')->willReturnCallback(fn (): int => (int)$this->now);
+
+		$wait->whenWritable($file, true, static fn (): File => $file, function () use ($wait, $file, &$writes): void {
+			$this->assertTrue($wait->untilItsSecondIsOver($file));
+			$this->assertContains('office/saving/7', $this->taken, 'other saves wait for their turn meanwhile');
+			if (++$writes === 1) {
+				throw new LockedException('files/report.docx');
+			}
+		});
+
+		$this->assertSame(2, $writes);
+		$this->assertGreaterThan(46, $this->now - $started);
+		$this->assertLessThan(50, $this->now - $started);
 	}
 
 	/** Whether the write had to wait. */

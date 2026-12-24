@@ -336,6 +336,11 @@ class WopiController extends Controller {
 			// while the body is copied. Where PHP streams the body to the script (one larger than
 			// post_max_size behind a front end that doesn't buffer it), that is the whole upload.
 			$file = $this->fileStillWritable();
+			// The versions app keeps no version of an empty file, so there is none to protect.
+			if ($file->getSize() > 0 && $this->readerWait->untilItsSecondIsOver($file)) {
+				// Only other saves were kept out during that second.
+				$file = $this->fileStillWritable();
+			}
 
 			$refusal = $this->writeRefusal($fileId, $file, $saveLock !== null);
 			if ($refusal !== null) {
@@ -353,10 +358,11 @@ class WopiController extends Controller {
 			// COOLStatusCode 1010 with a "document changed" prompt, as with richdocuments. Euro-Office
 			// (X-LOOL-WOPI-Timestamp) has no handling for it and only refreshes its timestamp from a successful
 			// PutFile, so a 409 would fail every later save of the session: write anyway, the previous content
-			// stays in the file's versions, and log the overwrite.
+			// stays in the file's versions, and log the overwrite. The timestamp has whole seconds, so for
+			// Collabora a change since this save arrived counts too.
 			$coolTimestamp = $this->request->getHeader('X-COOL-WOPI-Timestamp');
 			$loolTimestamp = $this->request->getHeader('X-LOOL-WOPI-Timestamp');
-			if ($coolTimestamp !== '' && !$this->isCurrentTimestamp($coolTimestamp, $file)) {
+			if ($coolTimestamp !== '' && (!$this->isCurrentTimestamp($coolTimestamp, $file) || $this->changedSince($versionOnArrival, $timeOnArrival, $file))) {
 				$this->logger->info('Rejected save of file {fileId}: changed outside the editing session', ['fileId' => $fileId]);
 				return new JSONResponse(['COOLStatusCode' => self::COOL_STATUS_DOC_CHANGED], Http::STATUS_CONFLICT);
 			}

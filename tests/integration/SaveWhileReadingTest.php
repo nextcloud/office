@@ -43,6 +43,8 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	/** What the last save sent. */
 	private string $body = '';
 
+	private ?CurlMultiHandler $sending = null;
+
 	/** Some of these saves never come again; the setup check would go on showing them. */
 	protected function tearDown(): void {
 		Server::get(PostponedSaves::class)->forgetExpired(time() + 2 * PostponedSaves::KEPT);
@@ -200,6 +202,69 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertSame('all of the text', $this->davContent($this->u1, '/reports/owner-name.odt'));
 	}
 
+	/** @return array<string, array{bool}> whether the closing save waits for an upload to end, or follows a timed save */
+	public static function writesJustBeforeTheClosingSave(): array {
+		return ['an upload it waited for' => [true], 'a timed save' => [false]];
+	}
+
+	/** The versions app takes two contents from the same second for one version. */
+	#[DataProvider('writesJustBeforeTheClosingSave')]
+	public function testWhatTheClosingSaveReplacesStaysAsAVersion(bool $upload): void {
+		if ($this->hasPerUserKeys()) {
+			$this->markTestSkipped('A save can lose the earlier version then: see the limits in docs/how-it-works.md.');
+		}
+		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'owner');
+		$closing = [$save[0], ['X-LOOL-WOPI-IsExitSave' => 'true'] + $save[1]];
+		$locks = $this->sharedLocks();
+		$key = 'office/saving/' . $file->getId();
+		$sameSecond = false;
+		// On a slow server the closing save can come in the next second anyway, which would show nothing.
+		for ($try = 1; !$sameSecond && $try <= 10; $try++) {
+			$replaced = "written just before, try $try" . str_repeat(', and longer than the save', 20);
+			if ($upload) {
+				$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+				try {
+					$response = $this->sendUntilItWaits($closing);
+					$second = self::startOfASecond();
+					$this->withKeysOf($this->u1, self::PASSWORD, fn () => $this->pastOfficesOwnLock($file, static fn () => $file->putContent($replaced)));
+				} finally {
+					$locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+				}
+			} else {
+				$second = self::startOfASecond();
+				$this->assertStatus(200, static::$http->post($save[0], ['headers' => $save[1], 'body' => $replaced]), 'the timed PutFile');
+				$response = $this->send($closing);
+			}
+			while (!$sameSecond && time() === $second) {
+				$this->sending?->tick();
+				$sameSecond = $locks->isLocked($key, ILockingProvider::LOCK_EXCLUSIVE) && time() === $second;
+			}
+			$this->assertStatus(200, $response->wait(), 'the closing PutFile');
+		}
+
+		$this->assertTrue($sameSecond, 'the closing save had the file within the same second');
+		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
+		$this->assertContains($replaced, $this->earlierVersions($file));
+	}
+
+	/** Waits for the next one. */
+	private static function startOfASecond(): int {
+		usleep(1_020_000 - (int)(new \DateTimeImmutable())->format('u'));
+		return time();
+	}
+
+	/**
+	 * What u1 can get back from the version list in Files, which takes the entry with the file's own time for the current version.
+	 *
+	 * @return list<string> their contents, as downloaded
+	 */
+	private function earlierVersions(File $file): array {
+		$auth = ['auth' => [$this->u1, self::PASSWORD]];
+		$current = strtotime(static::$http->head('/remote.php/dav/files/' . $this->u1 . '/reports/owner-name.odt', $auth)->getHeaderLine('Last-Modified'));
+		$earlier = array_filter($this->davVersions($this->u1, $file->getId()), static fn (string $href): bool => basename($href) !== (string)$current);
+		return array_values(array_map(static fn (string $href): string => (string)static::$http->get($href, $auth)->getBody(), $earlier));
+	}
+
 	public function testASecondSaveIsToldToComeAgainWhileOneWaits(): void {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
 		$first = '';
@@ -240,15 +305,19 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 			$storage->getUpdater()->update($path, time() + $seconds);
 		};
 		// Read back here and not over HTTP: a slow server can take longer for that than the save waits.
-		$stored = $this->withKeysOf($this->u1, self::PASSWORD, static function () use ($file, $write, $storage, $path): string|false {
-			try {
-				Server::get(ILockManager::class)->runInScope(new LockContext($file, ILock::TYPE_APP, 'office'), $write);
-			} catch (NoLockProviderException|PreConditionNotMetException) {
-				$write();
-			}
+		$stored = $this->withKeysOf($this->u1, self::PASSWORD, function () use ($file, $write, $storage, $path): string|false {
+			$this->pastOfficesOwnLock($file, $write);
 			return $storage->file_get_contents($path);
 		});
 		$this->assertSame('changed meanwhile', $stored, 'the change is stored while the save waits');
+	}
+
+	private function pastOfficesOwnLock(File $file, \Closure $write): void {
+		try {
+			Server::get(ILockManager::class)->runInScope(new LockContext($file, ILock::TYPE_APP, 'office'), $write);
+		} catch (NoLockProviderException|PreConditionNotMetException) {
+			$write();
+		}
 	}
 
 	/** @return array<string, array{string}> */
@@ -310,6 +379,11 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		]]];
 	}
 
+	/** As the web server keeps its locks: the server's test bootstrap has this process keep them in memory. */
+	private function sharedLocks(): DBLockingProvider {
+		return new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
+	}
+
 	/**
 	 * Sends a save while this process holds a lock, runs $meanwhile once the save is waiting, then lets go.
 	 *
@@ -317,8 +391,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	 * @param \Closure(): void $meanwhile
 	 */
 	private function whileLocked(Node $node, int $lock, array $save, ?\Closure $meanwhile = null, int $size = 0): ResponseInterface {
-		// As the web server keeps its locks: the server's test bootstrap has this process keep them in memory.
-		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
+		$locks = $this->sharedLocks();
 		$node->getStorage()->acquireLock($node->getInternalPath(), $lock, $locks);
 		try {
 			$response = $this->sendUntilItWaits($save, $size);
@@ -335,7 +408,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	 * @param array{string, array<string, string>} $save
 	 */
 	private function whileAnotherSaveIsWritten(File $file, array $save, int $seconds): ResponseInterface {
-		$locks = new DBLockingProvider(Server::get(IDBConnection::class), Server::get(ITimeFactory::class), 3600, cacheSharedLocks: false);
+		$locks = $this->sharedLocks();
 		$key = 'office/saving/' . $file->getId();
 		$locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
@@ -349,26 +422,36 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	}
 
 	/**
+	 * Goes on only while $this->sending ticks.
+	 *
+	 * @param array{string, array<string, string>} $save
+	 */
+	private function send(array $save, int $size = 0): PromiseInterface {
+		// A tick would otherwise block for up to a second while no answer comes.
+		$this->sending = new CurlMultiHandler(['select_timeout' => 0.01]);
+		$http = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($this->sending)]);
+		$this->body = str_pad('saved ' . bin2hex(random_bytes(8)), $size, '.');
+		return $http->postAsync($save[0], ['headers' => $save[1], 'body' => $this->body]);
+	}
+
+	/**
 	 * Sends a save and returns once it waits for the file. The server copies the body to a temporary
 	 * file just before it tries the lock, so that copy shows how far it is, however slow it is.
 	 *
 	 * @param array{string, array<string, string>} $save
 	 */
 	private function sendUntilItWaits(array $save, int $size = 0): PromiseInterface {
-		$sending = new CurlMultiHandler();
-		$http = new Client(['base_uri' => self::baseUrl(), 'http_errors' => false, 'handler' => $this->signing($sending)]);
-		$this->body = str_pad('saved ' . bin2hex(random_bytes(8)), $size, '.');
 		$copies = Server::get(ITempManager::class)->getTempBaseDir() . '/oc_tmp_*';
 
-		$response = $http->postAsync($save[0], ['headers' => $save[1], 'body' => $this->body]);
+		$response = $this->send($save, $size);
 		$copied = false;
 		for ($until = microtime(true) + 30; !$copied && microtime(true) < $until && $response->getState() === 'pending';) {
-			$sending->tick();
+			$this->sending?->tick();
 			$copied = in_array($this->body, array_map(static fn (string $copy): string|false => @file_get_contents($copy), glob($copies) ?: []), true);
 		}
-		// From the copy to the first try of the lock.
-		for ($until = microtime(true) + 0.5; microtime(true) < $until;) {
-			$sending->tick();
+		// From the copy to the first try of the lock, on a slow server too.
+		for ($until = microtime(true) + 1.5; microtime(true) < $until;) {
+			$this->sending?->tick();
 		}
 		$this->assertSame('pending', $response->getState(), 'the save waits');
 		$this->assertTrue($copied, 'the save got as far as its body');

@@ -42,6 +42,9 @@ final class ReaderWait {
 	 * its 40 s, so with a slow database it can wait that long for a download too.
 	 */
 	private const int SECONDS_FOR_THE_TRIES = 6;
+	private const int SECOND = 1_000_000;
+	/** A file's time comes from a clock that can lag this much behind: a write just after the turn of a second still gets the old one. */
+	private const int CLOCK_LAG_MICROSECONDS = 10_000;
 
 	public function __construct(
 		private ILockingProvider $lockingProvider,
@@ -91,6 +94,30 @@ final class ReaderWait {
 			$file = $lookUpAgain();
 			$tries = $this->wait($file, $tries, $closing, $until);
 		}
+	}
+
+	/**
+	 * Waits for the next second if $file was last changed in this one: 1 s at most, for each of the two
+	 * times whenWritable() can run the write.
+	 *
+	 * The versions app tells versions apart by the file's time, in whole seconds. When a write leaves that
+	 * time as it was, what it replaces is listed as the current version, and a download of it is cut to the
+	 * size of the new content or breaks off. After a wait for another writer that is the likely case.
+	 *
+	 * Office's own lock keeps other saves out meanwhile, but nobody else: look the file up again afterwards.
+	 *
+	 * @return bool whether it waited
+	 */
+	public function untilItsSecondIsOver(File $file): bool {
+		$now = $this->time->now();
+		$left = ($file->getMTime() + 1 - (int)$now->format('U')) * self::SECOND - (int)$now->format('u') + self::CLOCK_LAG_MICROSECONDS;
+		// More than a second: the time is in the future, set by a client or by a server whose clock is ahead.
+		// If that second begins before the write, both get the same time after all, which isn't noticed here.
+		if ($left <= 0 || $left > self::SECOND + self::CLOCK_LAG_MICROSECONDS) {
+			return false;
+		}
+		$this->sleeper->sleep($left);
+		return true;
 	}
 
 	/**

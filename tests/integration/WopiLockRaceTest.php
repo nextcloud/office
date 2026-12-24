@@ -271,9 +271,14 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$newPath = static::$userFolder->getPath() . '/renamed-' . bin2hex(random_bytes(4)) . '.odt';
 		$oldPath = $file->getPath();
 		$sleeper = $this->createMock(Sleeper::class);
-		$sleeper->expects($this->once())->method('sleep')->willReturnCallback(static function () use ($file, $newPath): void {
-			$file->unlock(ILockingProvider::LOCK_SHARED);
-			$file->move($newPath);
+		$renamed = false;
+		// It can be called once more, right before the write: the file is brand new.
+		$sleeper->method('sleep')->willReturnCallback(static function () use ($file, $newPath, &$renamed): void {
+			if (!$renamed) {
+				$renamed = true;
+				$file->unlock(ILockingProvider::LOCK_SHARED);
+				$file->move($newPath);
+			}
 		});
 
 		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), self::save('saved'), $sleeper);

@@ -115,6 +115,13 @@ final class WopiControllerLockTest extends TestCase {
 	/** @var list<int> The waits between tries for a held folder, in microseconds. */
 	private array $sleeps = [];
 	private Sleeper&MockObject $sleeper;
+	private ITimeFactory&MockObject $time;
+
+	/** Long after the file was last changed, unless a test says otherwise. */
+	private float $now = self::MTIME + 3600;
+
+	private ?\Closure $whileSleeping = null;
+
 	/** New files can be created with content but not written or deleted after: a share with Create and no Edit or Delete. */
 	private bool $newFilesCreateOnly = false;
 	private ?\Throwable $freeNameThrows = null;
@@ -247,7 +254,11 @@ final class WopiControllerLockTest extends TestCase {
 		$this->sleeper = $this->createMock(Sleeper::class);
 		$this->sleeper->method('sleep')->willReturnCallback(function (int $microseconds): void {
 			$this->sleeps[] = $microseconds;
+			$this->now += $microseconds / 1_000_000;
+			$this->whileSleeping?->__invoke();
 		});
+		$this->time = $this->createMock(ITimeFactory::class);
+		$this->time->method('now')->willReturnCallback(fn (): \DateTimeImmutable => new \DateTimeImmutable(sprintf('@%.6F', $this->now)));
 		$this->relativeFiles = new RelativeFileCreator($this->rootFolder, new FolderLock($this->lockingProvider, $this->sleeper), $this->filenameValidator, $this->tokenIssuer, $urlGenerator, $discovery, $this->wopiAddress($urlGenerator));
 
 		// Default: simulate a lock provider that just runs the callback (as if
@@ -281,7 +292,7 @@ final class WopiControllerLockTest extends TestCase {
 			}
 		);
 
-		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->createMock(ITimeFactory::class), $this->logger));
+		$build ??= fn (IRequest $request): WopiController => new WopiController('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->time, $this->logger));
 		$accessToken = new AccessTokenReader($request);
 		$gate = new WopiGateMiddleware(
 			$request,
@@ -509,7 +520,7 @@ final class WopiControllerLockTest extends TestCase {
 	 * @param \Closure(): (resource|false) $openBody
 	 */
 	private function controllerReading(array $headers, \Closure $openBody): GatedWopiController {
-		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->createMock(ITimeFactory::class), $this->logger), $openBody) extends WopiController {
+		return $this->controller($headers, build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->time, $this->logger), $openBody) extends WopiController {
 			/** @param \Closure(): (resource|false) $openBody */
 			public function __construct(
 				string $appName,
@@ -756,7 +767,7 @@ final class WopiControllerLockTest extends TestCase {
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
 		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->createMock(ITimeFactory::class), $this->logger)) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->time, $this->logger)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://memory', 'w+b');
@@ -772,7 +783,7 @@ final class WopiControllerLockTest extends TestCase {
 
 	public function testUnreadableRequestBodyLeavesTheDocumentAlone(): void {
 		$this->lockedFileForPut(expectWrite: false);
-		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->createMock(ITimeFactory::class), $this->logger)) extends WopiController {
+		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $this->tempManager(), $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->time, $this->logger)) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				return false;
@@ -801,6 +812,108 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame([250_000, 250_000, 250_000], $this->sleeps);
 		$this->assertSame(1, $this->lockBalance['taken']);
 		$this->assertSame($this->lockBalance['taken'], $this->lockBalance['released'], 'the write takes the lock itself');
+	}
+
+	/** @return array<string, array{array<string, string>}> */
+	public static function allSaves(): array {
+		return [
+			'Collabora' => [['X-COOL-WOPI-Timestamp' => self::MTIME_ISO]],
+			'Euro-Office' => [['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO]],
+			'Euro-Office on closing' => [['X-LOOL-WOPI-Timestamp' => self::MTIME_ISO, 'X-LOOL-WOPI-IsExitSave' => 'true']],
+		];
+	}
+
+	/** @param array<string, string> $headers */
+	#[\PHPUnit\Framework\Attributes\DataProvider('allSaves')]
+	public function testASaveInTheSecondOfTheLastChangeIsWrittenInTheNext(array $headers): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->now = self::MTIME + 0.3;
+		$this->whileSleeping = fn () => $this->assertSame(0, $this->writes, 'nothing is written yet');
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile($headers)->getStatus());
+		$this->assertSame([710_000], $this->sleeps);
+		$this->assertSame('new content', $this->written);
+	}
+
+	/** An upload over WebDAV, say: office only keeps other saves out. */
+	public function testAFileChangedDuringThatSecondIsOverwrittenByTheClosingSaveOnly(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$this->whileSleeping = function (): void {
+			$this->countedWrites++;
+		};
+		[$collabora, $euroOffice, $closing] = array_column(self::allSaves(), 0);
+
+		foreach ([$euroOffice, $closing] as $headers) {
+			$this->now = self::MTIME + 0.3;
+			$statuses[] = $this->putFile($headers)->getStatus();
+			$writes[] = $this->writes;
+		}
+		$this->assertSame([Http::STATUS_CONFLICT, Http::STATUS_OK], $statuses);
+		$this->assertSame([0, 1], $writes);
+
+		$this->mtime = self::MTIME;
+		$this->now = self::MTIME + 0.3;
+		$this->whileSleeping = function (): void {
+			$this->mtime++;
+		};
+		$this->assertSame(['COOLStatusCode' => 1010], $this->putFile($collabora)->getData());
+		$this->assertSame(1, $this->writes);
+	}
+
+	public function testTheRightToWriteLostDuringThatSecondRefusesTheSave(): void {
+		$mayWrite = true;
+		$this->lockedFileForPut(expectWrite: false, updateable: static function () use (&$mayWrite): bool {
+			return $mayWrite;
+		});
+		$this->now = self::MTIME + 0.3;
+		$this->whileSleeping = static function () use (&$mayWrite): void {
+			$mayWrite = false;
+		};
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $this->putFile([])->getStatus());
+	}
+
+	/** Its timestamp has whole seconds, so it still matches. */
+	public function testCollaboraIsToldOfAChangeWithinThatSecond(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->now = self::MTIME + 0.3;
+		$this->whileSleeping = function (): void {
+			$this->countedWrites++;
+		};
+
+		$response = $this->putFile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO]);
+
+		$this->assertSame([710_000], $this->sleeps);
+		$this->assertSame(['COOLStatusCode' => 1010], $response->getData());
+	}
+
+	/** The same while it waits for a reader, however long that takes. */
+	public function testCollaboraIsToldOfAChangeWithinTheSameSecondDuringTheWait(): void {
+		$this->readBy($this->lockedFileForPut(expectWrite: false), tries: 1, meanwhile: function (): void {
+			$this->countedWrites++;
+		});
+
+		$this->assertSame(['COOLStatusCode' => 1010], $this->putFile(['X-COOL-WOPI-Timestamp' => self::MTIME_ISO])->getData());
+	}
+
+	/** There is no version of it to protect. */
+	public function testASaveToAnEmptyFileDoesNotWaitForTheNextSecond(): void {
+		$this->size = 0;
+		$this->lockedFileForPut(expectWrite: true);
+		$this->now = self::MTIME + 0.3;
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
+		$this->assertSame([], $this->sleeps);
+	}
+
+	public function testALockTakenDuringThatSecondRefusesTheSave(): void {
+		$this->lockedFileForPut(expectWrite: false);
+		$this->now = self::MTIME + 0.3;
+		$this->whileSleeping = function (): void {
+			$this->heldLock = 'another-session';
+		};
+
+		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
 	}
 
 	public function testASaveLockedOutAtTheWriteIsCheckedAndWrittenOnceMore(): void {
