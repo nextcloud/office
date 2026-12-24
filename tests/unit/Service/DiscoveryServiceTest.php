@@ -999,6 +999,16 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(['docx', 'odg'], $this->service->getEditableExtensions());
 	}
 
+	public function testTypesAnotherProcessStoredMeanwhileAreKept(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<wopi-discovery');
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain']], lazy: false);
+		$this->writtenElsewhere = ['supported_mimes' => ['url' => 'http://eo', 'mimes' => [], 'editable' => [], 'openable' => ['docm']]];
+
+		$this->assertSame(['docm'], $this->service->getOpenableExtensions());
+		$this->assertSame(['docm'], $this->service->getOpenableExtensions());
+	}
+
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {

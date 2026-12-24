@@ -315,11 +315,18 @@ class DiscoveryService {
 			return null;
 		}
 		$current = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
+		if (($current['url'] ?? null) !== $url) {
+			$current = [];
+		}
+		// A fetch may have stored them while the document was read: its answer is newer.
+		if (isset($current['openable'])) {
+			return $current;
+		}
 		$types ??= [
 			'url' => $url,
 			'mimes' => self::FALLBACK_MIMES,
 			// The version before may have stored it, from a document it could read.
-			'editable' => ($current['url'] ?? null) === $url ? $current['editable'] ?? self::FALLBACK_EXTENSIONS : self::FALLBACK_EXTENSIONS,
+			'editable' => $current['editable'] ?? self::FALLBACK_EXTENSIONS,
 			'openable' => self::FALLBACK_EXTENSIONS,
 		];
 		try {
