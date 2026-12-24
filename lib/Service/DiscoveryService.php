@@ -295,7 +295,7 @@ class DiscoveryService {
 	 * The fallback types for a document that can't be read, so that it is read and reported once.
 	 * Null if no document is stored for the editor, or the address changed meanwhile.
 	 *
-	 * @return array{url: string, mimes: list<string>, editable: list<string>, openable: list<string>}|null
+	 * @return array<array-key, mixed>|null as stored under MIMES_CONFIG
 	 */
 	private function storeTypesOfStoredDocument(string $url): ?array {
 		$xml = $this->get();
@@ -307,13 +307,21 @@ class DiscoveryService {
 			$types = $this->typesOf($url, $this->parse($xml));
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
-			$types = ['url' => $url, 'mimes' => self::FALLBACK_MIMES, 'editable' => self::FALLBACK_EXTENSIONS, 'openable' => self::FALLBACK_EXTENSIONS];
+			$types = null;
 		}
 		// As in refresh(): another process may have saved a new address meanwhile.
 		$this->appConfig->clearCache();
 		if (!$this->isCurrentEditorUrl($url)) {
 			return null;
 		}
+		$current = $this->appConfig->getValueArray(Application::APP_ID, self::MIMES_CONFIG);
+		$types ??= [
+			'url' => $url,
+			'mimes' => self::FALLBACK_MIMES,
+			// The version before may have stored it, from a document it could read.
+			'editable' => ($current['url'] ?? null) === $url ? $current['editable'] ?? self::FALLBACK_EXTENSIONS : self::FALLBACK_EXTENSIONS,
+			'openable' => self::FALLBACK_EXTENSIONS,
+		];
 		try {
 			$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, $types);
 		} catch (\Exception $e) {

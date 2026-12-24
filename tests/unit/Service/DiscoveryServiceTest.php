@@ -989,6 +989,16 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNotContains('supported_mimes', $this->writtenKeys);
 	}
 
+	public function testAnUnreadableDocumentKeepsTheStoredEditableList(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<wopi-discovery');
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain'], 'editable' => ['docx', 'odg']], lazy: false);
+
+		$this->service->getOpenableExtensions();
+
+		$this->assertSame(['docx', 'odg'], $this->service->getEditableExtensions());
+	}
+
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {
