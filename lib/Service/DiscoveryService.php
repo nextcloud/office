@@ -45,9 +45,9 @@ class DiscoveryService {
 	];
 	// The extensions of FALLBACK_MIMES, editable under the same assumption.
 	private const array FALLBACK_EXTENSIONS = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
-	// Lossy to edit in Euro-Office, which discovery doesn't say: it lists an edit action. Not
-	// offered, so that nobody is taken into such an edit by clicking the file.
-	private const array NOT_OFFERED_EXTENSIONS = ['fb2'];
+	// Lossy to edit, which discovery doesn't say. Not offered where the editor would edit them, so
+	// that nobody is taken into such an edit by clicking the file.
+	private const array LOSSY_TO_EDIT_EXTENSIONS = ['fb2'];
 	// Nextcloud's type for any file it can't tell: listing it would offer everything.
 	private const string UNKNOWN_MIME = 'application/octet-stream';
 	private const string EXTENSION_PATTERN = '/^[a-zA-Z0-9]{1,20}$/';
@@ -384,7 +384,8 @@ class DiscoveryService {
 		foreach ($actions as $key => $urlsrcs) {
 			/** @var array-key $key PHP makes a key of digits an int. */
 			$extension = (string)$key;
-			if (EditorActionChooser::opens($urlsrcs) && !in_array($extension, self::NOT_OFFERED_EXTENSIONS, true)) {
+			$lossyEdit = isset($urlsrcs['edit']) && in_array($extension, self::LOSSY_TO_EDIT_EXTENSIONS, true);
+			if (EditorActionChooser::opens($urlsrcs) && !$lossyEdit) {
 				$openable[] = $extension;
 			}
 		}

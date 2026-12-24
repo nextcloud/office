@@ -53,7 +53,7 @@ final class DiscoveryServiceTest extends TestCase {
 		. 'gnumeric hwp jpeg jpg key lrf md mw numbers odg odm odp ods odt otg oth otm otp ots ott p65 pages pdb pdf png '
 		. 'pot potm potx ppsx ppt pptm pptx pub qpw rtf slk stc std sti stw svg sxc sxd sxg sxi sxw tiff tsv txt vsd vsdx '
 		. 'vss wb1 wk1 wks wmf wpd wpg wps wq1 wq2 wri xla xlr xls xlsb xlsm xlsx xltm xltx';
-	// Lossy to edit in Euro-Office, which discovery doesn't say, so not offered.
+	// Lossy to edit in Euro-Office, which discovery doesn't say: it has an edit action for it.
 	private const array NOT_OFFERED = ['fb2'];
 	// As in Nextcloud's mimetypemapping.dist.json, for the extensions the tests use.
 	private const array NEXTCLOUD_TYPES = [
@@ -858,7 +858,8 @@ final class DiscoveryServiceTest extends TestCase {
 		$offered = $this->extensionsAfterFetching($this->fixture('discovery-collabora-26.04.xml'));
 		sort($offered, SORT_STRING);
 
-		$this->assertSame(array_values(array_diff(explode(' ', self::COLLABORA_EXTENSIONS), self::NOT_OFFERED)), $offered);
+		// fb2 too: Collabora only shows it.
+		$this->assertSame(explode(' ', self::COLLABORA_EXTENSIONS), $offered);
 	}
 
 	public function testGetOpenableExtensionsAreThoseWithAnActionTheEditorOpensFilesWith(): void {
