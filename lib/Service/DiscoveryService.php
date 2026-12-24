@@ -292,7 +292,8 @@ class DiscoveryService {
 	}
 
 	/**
-	 * Null if no document is stored for the editor, or it can't be read.
+	 * The fallback types for a document that can't be read, so that it is read and reported once.
+	 * Null if no document is stored for the editor.
 	 *
 	 * @return array{url: string, mimes: list<string>, editable: list<string>, openable: list<string>}|null
 	 */
@@ -303,13 +304,11 @@ class DiscoveryService {
 		}
 
 		try {
-			$parsed = $this->parse($xml);
+			$types = $this->typesOf($url, $this->parse($xml));
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to parse WOPI discovery XML: ' . $e->getMessage());
-			return null;
+			$types = ['url' => $url, 'mimes' => self::FALLBACK_MIMES, 'editable' => self::FALLBACK_EXTENSIONS, 'openable' => self::FALLBACK_EXTENSIONS];
 		}
-
-		$types = $this->typesOf($url, $parsed);
 		try {
 			$this->appConfig->setValueArray(Application::APP_ID, self::MIMES_CONFIG, $types);
 		} catch (\Exception $e) {

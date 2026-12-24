@@ -945,6 +945,31 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
 	}
 
+	public function testAStoredDocumentThatCannotBeReadIsReportedOnce(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<wopi-discovery');
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain']], lazy: false);
+		$this->logger->expects($this->once())->method('error');
+
+		$this->service->getOpenableExtensions();
+
+		$this->assertSame(self::FALLBACK_EXTENSIONS, $this->service->getOpenableExtensions());
+		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
+		$this->assertSame(self::FALLBACK_EXTENSIONS, $this->service->getEditableExtensions());
+	}
+
+	public function testTheNextFetchReplacesWhatWasStoredForAnUnreadableDocument(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<wopi-discovery');
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain']], lazy: false);
+		$this->service->getOpenableExtensions();
+		$this->mockFetchReturns($this->fixture('discovery-euro-office.xml'));
+
+		$this->assertTrue($this->service->refresh(force: true));
+
+		$this->assertContains('docm', $this->service->getOpenableExtensions());
+	}
+
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {
