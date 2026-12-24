@@ -970,6 +970,16 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertContains('docm', $this->service->getOpenableExtensions());
 	}
 
+	public function testNothingIsStoredForAnAddressThatChangedWhileItsDocumentWasRead(): void {
+		$this->storedBeforeTheUpdate();
+		$this->writtenElsewhere = ['wopi_url' => 'http://new-eo'];
+		$this->writtenKeys = [];
+
+		$this->assertSame(self::FALLBACK_EXTENSIONS, $this->service->getOpenableExtensions());
+
+		$this->assertNotContains('supported_mimes', $this->writtenKeys);
+	}
+
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {
