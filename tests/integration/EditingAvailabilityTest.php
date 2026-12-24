@@ -76,7 +76,7 @@ class EditingAvailabilityTest extends IntegrationTestCase {
 	}
 
 	public function testALegacyAppEnabledForOneGroupTurnsEditingOff(): void {
-		$this->assertStringContainsString('"supported-mimes"', $this->filesPage());
+		$this->assertStringContainsString('"supported-extensions"', $this->filesPage());
 		// Core refuses enableAppForGroups for the legacy apps, so a restricted one comes from a raw
 		// write or an older version.
 		$this->placeStandIn('richdocuments');
@@ -85,7 +85,7 @@ class EditingAvailabilityTest extends IntegrationTestCase {
 		self::waitForWebServerConfig();
 
 		// Asked of the web server: this process's app manager has the enabled apps cached.
-		$this->assertStringNotContainsString('"supported-mimes"', $this->filesPage());
+		$this->assertStringNotContainsString('"supported-extensions"', $this->filesPage());
 	}
 
 	public function testDevSettingKeepsEditingOnAlongsideALegacyApp(): void {

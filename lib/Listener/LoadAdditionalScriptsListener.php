@@ -44,12 +44,12 @@ final class LoadAdditionalScriptsListener implements IEventListener {
 		}
 
 		try {
-			$mimes = $this->discoveryService->getOpenableMimeTypes();
+			$extensions = $this->discoveryService->getOpenableExtensions();
 		} catch (\Throwable) {
-			$mimes = [];
+			$extensions = [];
 		}
 
-		$this->initialState->provideInitialState('supported-mimes', $mimes);
+		$this->initialState->provideInitialState('supported-extensions', $extensions);
 
 		Util::addInitScript(Application::APP_ID, 'office-file-actions');
 	}

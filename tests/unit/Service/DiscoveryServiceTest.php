@@ -14,15 +14,18 @@ use OCA\Office\Service\DiscoveryFetchLog;
 use OCA\Office\Service\DiscoveryFetchProblem;
 use OCA\Office\Service\DiscoveryFetchState;
 use OCA\Office\Service\DiscoveryService;
+use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettings;
 use OCA\Office\Service\EditorServerClient;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\IMimeTypeDetector;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -39,6 +42,31 @@ final class DiscoveryServiceTest extends TestCase {
 		'application/vnd.oasis.opendocument.presentation',
 	];
 
+	private const array FALLBACK_EXTENSIONS = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
+	// The extensions Euro-Office's discovery opens, and whether office offers them.
+	private const string EURO_OFFICE_EXTENSIONS = 'csv djvu doc docm docx docxf dot dotm dotx dps dpt epub et ett fb2 fodp fods fodt '
+		. 'gdoc gsheet gslides hml htm html hwp hwpx key md mht mhtml numbers odg odp ods odt oform otp ots ott oxps pages pdf pot '
+		. 'potm potx pps ppsm ppsx ppt pptm pptx rtf stw sxc sxi sxw tsv txt vsdm vsdx vssm vssx vstm vstx wps wpt xls xlsb xlsm '
+		. 'xlsx xlt xltm xltx xml xps';
+	// Lossy to edit in Euro-Office, which discovery doesn't say, so not offered.
+	private const array NOT_OFFERED = ['fb2'];
+	// As in Nextcloud's mimetypemapping.dist.json, for the extensions the tests use.
+	private const array NEXTCLOUD_TYPES = [
+		'conf' => 'text/plain',
+		'docm' => 'application/vnd.ms-word.document.macroEnabled.12',
+		'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+		'fb2' => 'application/x-fictionbook+xml',
+		'fodt' => 'application/vnd.oasis.opendocument.text-flat-xml',
+		'md' => 'text/markdown',
+		'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+		'txt' => 'text/plain',
+		'vsdx' => 'application/vnd.ms-visio.drawing',
+		'xlsm' => 'application/vnd.ms-excel.sheet.macroEnabled.12',
+		'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	];
+
+	/** @var array<string, string> the server's type by extension */
+	private array $mimeTypes = self::NEXTCLOUD_TYPES;
 	private IClientService&MockObject $clientService;
 	private ICacheFactory&MockObject $cacheFactory;
 	private IAppConfig&MockObject $appConfig;
@@ -123,6 +151,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->windowClaims,
 			new DiscoveryFetchLog($this->appConfig, $time, $this->createMock(LoggerInterface::class)),
+			$this->detector(),
 		);
 	}
 
@@ -650,6 +679,14 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(['edit' => 'http://eo/first?'], $this->service->getUrlSrcs('docx'));
 	}
 
+	private function detector(): IMimeTypeDetector {
+		$detector = $this->createMock(IMimeTypeDetector::class);
+		$detector->method('getAllMappings')->willReturnCallback(
+			fn (): array => array_map(static fn (string $type): array => [$type, null], $this->mimeTypes),
+		);
+		return $detector;
+	}
+
 	// --- getEditableExtensions() ---
 
 	public function testGetEditableExtensionsListsEachExtensionWithAnEditActionOnceStored(): void {
@@ -710,12 +747,27 @@ final class DiscoveryServiceTest extends TestCase {
 		return $this->service->getOpenableMimeTypes();
 	}
 
-	public function testGetOpenableMimeTypesReturnsEmptyArrayForOnlyOfficeStyleDiscovery(): void {
-		// KNOWN BUG (documented, not fixed): the mimetypes assume app
-		// name === MIME type (Collabora-style). OnlyOffice/Euro-Office discovery
-		// names apps "Word"/"Excel"/etc, so this always returns [] against it.
-		// The stored empty list is the editor's answer: the fallback is only for nothing stored.
-		$this->assertSame([], $this->mimesAfterFetching($this->fixture('discovery-onlyoffice.xml')));
+	public function testGetOpenableMimeTypesDoesNotDependOnHowDiscoveryNamesItsApps(): void {
+		// Euro-Office names its apps "Word", "Excel", ...; the types come from the extensions.
+		$mimes = $this->mimesAfterFetching($this->fixture('discovery-onlyoffice.xml'));
+
+		$this->assertContains(self::NEXTCLOUD_TYPES['docx'], $mimes);
+		$this->assertContains(self::NEXTCLOUD_TYPES['xlsx'], $mimes);
+	}
+
+	public function testGetOpenableMimeTypesAreTheServersSpellings(): void {
+		$mimes = $this->mimesAfterFetching($this->fixture('discovery-euro-office.xml'));
+
+		foreach (['docm', 'xlsm', 'vsdx', 'fodt', 'txt', 'md'] as $extension) {
+			$this->assertContains(self::NEXTCLOUD_TYPES[$extension], $mimes, $extension);
+		}
+		$this->assertNotContains(self::NEXTCLOUD_TYPES['fb2'], $mimes);
+	}
+
+	public function testGetOpenableMimeTypesLeaveOutTheTypeOfAnyFileWhatsoever(): void {
+		$this->mimeTypes['hwp'] = 'application/octet-stream';
+
+		$this->assertNotContains('application/octet-stream', $this->mimesAfterFetching($this->fixture('discovery-euro-office.xml')));
 	}
 
 	public function testGetOpenableMimeTypesReturnsMimeTypesForCollaboraStyleDiscovery(): void {
@@ -749,7 +801,7 @@ final class DiscoveryServiceTest extends TestCase {
 		$first = $this->createMock(IResponse::class);
 		$first->method('getBody')->willReturn(self::stream($this->fixture('discovery-collabora.xml')));
 		$second = $this->createMock(IResponse::class);
-		$second->method('getBody')->willReturn(self::stream('<wopi-discovery><net-zone><app name="text/plain"/></net-zone></wopi-discovery>'));
+		$second->method('getBody')->willReturn(self::stream('<wopi-discovery><net-zone><app name="Word"><action name="view" ext="txt" urlsrc="http://eo/view?"/></app></net-zone></wopi-discovery>'));
 		$client = $this->createMock(IClient::class);
 		$client->method('get')->willReturnOnConsecutiveCalls($first, $second);
 		$this->clientService->method('newClient')->willReturn($client);
@@ -762,6 +814,121 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertSame(['text/plain'], $this->service->getOpenableMimeTypes());
 
 		$this->service->resetCache();
+		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
+	}
+
+	// --- getOpenableExtensions() ---
+
+	/** @return list<string> */
+	private function extensionsAfterFetching(string $xml): array {
+		$this->config['wopi_url'] = 'http://eo';
+		$this->mockFetchReturns($xml);
+		$this->assertTrue($this->service->refresh());
+		return $this->service->getOpenableExtensions();
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function euroOfficeExtensions(): iterable {
+		foreach (explode(' ', self::EURO_OFFICE_EXTENSIONS) as $extension) {
+			yield $extension => [$extension];
+		}
+	}
+
+	#[DataProvider('euroOfficeExtensions')]
+	public function testEveryTypeEuroOfficeOpensIsOffered(string $extension): void {
+		$offered = $this->extensionsAfterFetching($this->fixture('discovery-euro-office.xml'));
+
+		$this->assertSame(!in_array($extension, self::NOT_OFFERED, true), in_array($extension, $offered, true));
+		// What is offered opens.
+		$this->assertTrue(EditorActionChooser::opens($this->service->getUrlSrcs($extension)));
+	}
+
+	public function testNothingElseIsOfferedForEuroOffice(): void {
+		$offered = $this->extensionsAfterFetching($this->fixture('discovery-euro-office.xml'));
+
+		$this->assertSame([], array_values(array_diff($offered, explode(' ', self::EURO_OFFICE_EXTENSIONS))));
+	}
+
+	public function testGetOpenableExtensionsAreThoseWithAnActionTheEditorOpensFilesWith(): void {
+		$offered = $this->extensionsAfterFetching(<<<XML
+			<wopi-discovery><net-zone name="external-http">
+				<app name="Word">
+					<action name="edit" ext="DOCX" urlsrc="http://eo/edit?"/>
+					<action name="view" ext="docx" urlsrc="http://eo/view?"/>
+					<action name="view_comment" ext="pdf" urlsrc="http://eo/comment?"/>
+					<action name="convert" ext="doc" urlsrc="http://eo/convert?"/>
+					<action name="mobileView" ext="rtf" urlsrc="http://eo/mobile?"/>
+					<action name="view" ext="7" urlsrc="http://eo/view?"/>
+					<action name="view" ext="no/such" urlsrc="http://eo/view?"/>
+					<action name="getinfo" ext="" urlsrc="http://eo/capabilities"/>
+				</app>
+			</net-zone></wopi-discovery>
+			XML);
+
+		$this->assertSame(['docx', 'pdf', '7'], $offered);
+	}
+
+	public function testGetOpenableExtensionsFallsBackWithoutFetchingWhileNothingIsStored(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->clientService->expects($this->never())->method('newClient');
+
+		$this->assertSame(self::FALLBACK_EXTENSIONS, $this->service->getOpenableExtensions());
+		$this->assertNotContains('discovery', $this->readKeys);
+	}
+
+	public function testGetOpenableExtensionsIsEmptyWithoutAnEditor(): void {
+		$this->mockAppConfig([]);
+
+		$this->assertSame([], $this->service->getOpenableExtensions());
+	}
+
+	/**
+	 * What an installation has stored before the update: the document, and next to it the types
+	 * the app names gave, without extensions.
+	 */
+	private function storedBeforeTheUpdate(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml($this->fixture('discovery-euro-office.xml'));
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain'], 'editable' => ['docx']], lazy: false);
+		$this->clientService->expects($this->never())->method('newClient');
+	}
+
+	public function testAnUpdatedInstallationOffersWhatItsStoredDocumentOpens(): void {
+		$this->storedBeforeTheUpdate();
+
+		$offered = $this->service->getOpenableExtensions();
+
+		foreach (['txt', 'pdf', 'docm', 'vsdx'] as $extension) {
+			$this->assertContains($extension, $offered);
+		}
+		$this->assertContains(self::NEXTCLOUD_TYPES['docm'], $this->service->getOpenableMimeTypes());
+	}
+
+	public function testTheStoredDocumentIsReadOnceForIt(): void {
+		$this->storedBeforeTheUpdate();
+		$this->service->getOpenableExtensions();
+		$this->readKeys = [];
+
+		$this->assertContains('docm', $this->service->getOpenableExtensions());
+		$this->service->getOpenableMimeTypes();
+
+		$this->assertNotContains('discovery', $this->readKeys);
+	}
+
+	public function testAnUpdatedInstallationOffersItEvenIfItCannotBeStored(): void {
+		// A read-only database, say: every page works, none fails.
+		$this->storedBeforeTheUpdate();
+		$this->stopBeforeWriting = 'supported_mimes';
+
+		$this->assertContains('docm', $this->service->getOpenableExtensions());
+		$this->assertContains(self::NEXTCLOUD_TYPES['docm'], $this->service->getOpenableMimeTypes());
+	}
+
+	public function testAListWithoutExtensionsAndNoDocumentFallsBack(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain']], lazy: false);
+
+		$this->assertSame(self::FALLBACK_EXTENSIONS, $this->service->getOpenableExtensions());
 		$this->assertSame(self::FALLBACK_MIMES, $this->service->getOpenableMimeTypes());
 	}
 
@@ -920,7 +1087,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	public function testGetOpenableMimeTypesUsesTheStoredList(): void {
 		$this->config['wopi_url'] = 'http://eo';
-		$this->mockFetchReturns('<wopi-discovery><net-zone><app name="text/plain"/></net-zone></wopi-discovery>');
+		$this->mockFetchReturns('<wopi-discovery><net-zone><app name="Word"><action name="view" ext="txt" urlsrc="http://eo/view?"/></app></net-zone></wopi-discovery>');
 		$this->assertTrue($this->service->refresh());
 		$this->readKeys = [];
 
@@ -943,6 +1110,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->windowClaims,
 			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
+			$this->detector(),
 		);
 
 		try {
@@ -970,6 +1138,7 @@ final class DiscoveryServiceTest extends TestCase {
 			$this->logger,
 			$this->windowClaims,
 			new DiscoveryFetchLog($appConfig, $this->createMock(ITimeFactory::class), $this->createMock(LoggerInterface::class)),
+			$this->detector(),
 		);
 
 		try {
@@ -1612,7 +1781,7 @@ final class DiscoveryServiceTest extends TestCase {
 
 	/** A request on one web server: caches, config, clock and claims shared with the others. */
 	private function request(): DiscoveryService {
-		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)));
+		return new DiscoveryService(new EditorServerClient($this->clientService, $this->appConfig, $this->createMock(LoggerInterface::class)), $this->cacheFactory, $this->appConfig, $this->logger, $this->windowClaims, new DiscoveryFetchLog($this->appConfig, $this->time, $this->createMock(LoggerInterface::class)), $this->detector());
 	}
 
 	/** A save in another process while the old address was being read. */

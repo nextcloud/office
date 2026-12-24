@@ -1,0 +1,615 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Euro-Office DocumentServer 9.3.8, captured, reduced to the app names, action names and extensions; addresses replaced. -->
+<wopi-discovery>
+	<net-zone name="external-http">
+		<app name="Word">
+			<action name="view" ext="doc" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="doc" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="doc" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="doc" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="dot" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="dot" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="dot" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="dot" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="fodt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="fodt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="fodt" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="fodt" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="gdoc" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="gdoc" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="gdoc" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="gdoc" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="hml" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="hml" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="hml" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="hml" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="htm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="htm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="htm" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="htm" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="hwp" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="hwp" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="hwp" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="hwp" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="hwpx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="hwpx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="hwpx" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="hwpx" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="md" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="md" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="md" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="md" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="mht" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="mht" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="mht" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="mht" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="mhtml" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="mhtml" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="mhtml" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="mhtml" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="pages" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="pages" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="pages" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="pages" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="stw" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="stw" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="stw" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="stw" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="sxw" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="sxw" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="sxw" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="sxw" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="wps" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="wps" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="wps" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="wps" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="wpt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="wpt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="wpt" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="wpt" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="xml" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xml" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xml" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="xml" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="docm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="docm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="docm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="docm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="docm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="docx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="docx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="docx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="docx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="docx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="docx" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="dotm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="dotm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="dotm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="dotm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="dotm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="dotx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="dotx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="dotx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="dotx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="dotx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="epub" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="epub" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="epub" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="epub" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="epub" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="fb2" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="fb2" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="fb2" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="fb2" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="fb2" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="html" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="html" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="html" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="html" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="html" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="odt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="odt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="odt" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="odt" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="odt" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="ott" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ott" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ott" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="ott" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="ott" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="rtf" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="rtf" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="rtf" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="rtf" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="rtf" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="txt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="txt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="txt" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="txt" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="txt" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="Excel">
+			<action name="view" ext="et" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="et" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="et" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="et" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="ett" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ett" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ett" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="ett" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="fods" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="fods" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="fods" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="fods" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="gsheet" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="gsheet" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="gsheet" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="gsheet" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="numbers" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="numbers" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="numbers" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="numbers" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="sxc" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="sxc" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="sxc" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="sxc" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="xls" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xls" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xls" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="xls" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="xlt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xlt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xlt" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="xlt" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="csv" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="csv" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="csv" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="csv" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="csv" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="ods" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ods" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ods" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="ods" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="ods" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="ots" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ots" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ots" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="ots" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="ots" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="tsv" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="tsv" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="tsv" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="tsv" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="tsv" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="xlsb" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xlsb" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xlsb" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="xlsb" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="xlsb" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="xlsm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xlsm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xlsm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="xlsm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="xlsm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="xlsx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xlsx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xlsx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="xlsx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="xlsx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="xlsx" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="xltm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xltm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xltm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="xltm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="xltm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="xltx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xltx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xltx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="xltx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="xltx" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="PowerPoint">
+			<action name="view" ext="dps" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="dps" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="dps" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="dps" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="dpt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="dpt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="dpt" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="dpt" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="fodp" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="fodp" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="fodp" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="fodp" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="gslides" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="gslides" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="gslides" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="gslides" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="key" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="key" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="key" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="key" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="odg" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="odg" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="odg" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="odg" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="pot" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="pot" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="pot" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="pot" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="pps" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="pps" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="pps" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="pps" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="ppt" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ppt" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ppt" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="ppt" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="sxi" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="sxi" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="sxi" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="sxi" urlsrc="http://eo/convert?"/>
+			<action name="view" ext="odp" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="odp" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="odp" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="odp" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="odp" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="otp" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="otp" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="otp" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="otp" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="otp" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="potm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="potm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="potm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="potm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="potm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="potx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="potx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="potx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="potx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="potx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="ppsm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ppsm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ppsm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="ppsm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="ppsm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="ppsx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="ppsx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="ppsx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="ppsx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="ppsx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="pptm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="pptm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="pptm" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="pptm" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="pptm" urlsrc="http://eo/mobileEdit?"/>
+			<action name="view" ext="pptx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="pptx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="pptx" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="pptx" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="pptx" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="pptx" urlsrc="http://eo/editnew?"/>
+		</app>
+		<app name="Pdf">
+			<action name="view" ext="djvu" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="djvu" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="djvu" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="docxf" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="docxf" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="docxf" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="oform" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="oform" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="oform" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="oxps" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="oxps" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="oxps" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="xps" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="xps" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="xps" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="pdf" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="pdf" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="pdf" urlsrc="http://eo/mobileView?"/>
+			<action name="edit" ext="pdf" urlsrc="http://eo/edit?"/>
+			<action name="formsubmit" ext="pdf" urlsrc="http://eo/formsubmit?"/>
+			<action name="mobileEdit" ext="pdf" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="pdf" urlsrc="http://eo/editnew?"/>
+		</app>
+		<app name="Visio">
+			<action name="view" ext="vsdx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="vsdx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="vsdx" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="vsdm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="vsdm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="vsdm" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="vssm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="vssm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="vssm" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="vssx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="vssx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="vssx" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="vstm" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="vstm" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="vstm" urlsrc="http://eo/mobileView?"/>
+			<action name="view" ext="vstx" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="vstx" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="vstx" urlsrc="http://eo/mobileView?"/>
+		</app>
+		<app name="application/msword">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.google-apps.document">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="text/html">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="text/markdown">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.apple.pages">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/x-iwork-pages-sffpages">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.sun.xml.writer.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.sun.xml.writer">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.ms-works">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/xml">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="text/xml">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.ms-word.document.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
+		</app>
+		<app name="application/vnd.ms-word.template.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.template">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/epub+zip">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="text/html">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text-template">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/rtf">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="text/rtf">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="text/plain">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.google-apps.spreadsheet">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.apple.numbers">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/x-iwork-numbers-sffnumbers">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.sun.xml.calc">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.ms-excel">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="text/csv">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.spreadsheet">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.spreadsheet-template">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="text/tab-separated-values">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.ms-excel.sheet.binary.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.ms-excel.sheet.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
+		</app>
+		<app name="application/vnd.ms-excel.template.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.spreadsheetml.template">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.google-apps.presentation">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.apple.keynote">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/x-iwork-keynote-sffkey">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.graphics">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.sun.xml.impress">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+			<action name="convert" ext="" urlsrc="http://eo/convert?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.presentation">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.presentation-template">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint.template.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.presentationml.template">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint.slideshow.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.presentationml.slideshow">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint.presentation.macroenabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.presentationml.presentation">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
+		</app>
+		<app name="image/vnd.djvu">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+		</app>
+		<app name="application/oxps">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+		</app>
+		<app name="application/vnd.ms-xpsdocument">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+		</app>
+		<app name="application/pdf">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="formsubmit" ext="" urlsrc="http://eo/formsubmit?"/>
+			<action name="mobileEdit" ext="" urlsrc="http://eo/mobileEdit?"/>
+			<action name="editnew" ext="" urlsrc="http://eo/editnew?"/>
+		</app>
+		<app name="application/vnd.visio2013">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+			<action name="embedview" ext="" urlsrc="http://eo/embedview?"/>
+			<action name="mobileView" ext="" urlsrc="http://eo/mobileView?"/>
+		</app>
+		<app name="Capabilities">
+			<action name="getinfo" ext="" urlsrc="http://eo/getinfo?"/>
+		</app>
+	</net-zone>
+</wopi-discovery>
