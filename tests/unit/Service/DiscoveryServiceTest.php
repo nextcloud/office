@@ -1022,6 +1022,28 @@ final class DiscoveryServiceTest extends TestCase {
 		$this->assertNotContains('fb2', $offered);
 	}
 
+	public function testFb2IsNotOfferedWhereOnlyADesktopWouldEditIt(): void {
+		$offered = $this->extensionsAfterFetching(<<<XML
+			<wopi-discovery><net-zone name="external-http">
+				<app name="Word">
+					<action name="view" ext="fb2" urlsrc="http://eo/view?"/>
+					<action name="edit" ext="fb2" urlsrc="http://eo/edit?"/>
+				</app>
+			</net-zone></wopi-discovery>
+			XML);
+
+		$this->assertNotContains('fb2', $offered);
+	}
+
+	public function testTypesStoredForAnotherAddressMeanwhileAreNotTaken(): void {
+		$this->mockAppConfig(['wopi_url' => 'http://eo']);
+		$this->withDiscoveryXml('<wopi-discovery');
+		$this->write('supported_mimes', ['url' => 'http://eo', 'mimes' => ['text/plain']], lazy: false);
+		$this->writtenElsewhere = ['supported_mimes' => ['url' => 'http://other-eo', 'mimes' => [], 'editable' => ['odg'], 'openable' => ['docm']]];
+
+		$this->assertSame(self::FALLBACK_EXTENSIONS, $this->service->getOpenableExtensions());
+	}
+
 	// --- the record of fetches, for the setup checks ---
 
 	private function fetchState(): ?DiscoveryFetchState {
