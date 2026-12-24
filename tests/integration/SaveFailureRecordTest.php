@@ -74,7 +74,7 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 		$this->assertStatus(403, $editor->putFile(self::fixture('template.ods'), lockFirst: false), 'read-only PutFile');
 
 		$this->assertRecorded(403, $sent);
-		$this->assertSame(self::fixture('template.odt'), $file->getContent(), 'the owner\'s file is unchanged');
+		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/owner-folder/read-only.odt'), 'the owner\'s file is unchanged');
 	}
 
 	public function testASaveRefusedForAnotherSessionsLockIsRecorded(): void {
@@ -126,7 +126,7 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 		$this->assertStatus(500, $recipient->through(self::unsignedClient())->putFile(self::fixture('template.ods')), 'unsigned PutFile with a live token');
 
 		$this->assertSame([], $this->record());
-		$this->assertSame(self::fixture('template.odt'), $file->getContent(), 'the owner\'s file is unchanged');
+		$this->assertSame(self::fixture('template.odt'), $this->davContent($this->u1, '/owner-folder/unsigned-live.odt'), 'the owner\'s file is unchanged');
 	}
 
 	private static function unsignedClient(): Client {
@@ -153,7 +153,7 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 		$this->assertStatus(200, $recipient->putFile(self::fixture('template.ods')), 'recipient PutFile');
 
 		$this->assertSame([], $this->record());
-		$this->assertSame(self::fixture('template.ods'), $file->getContent());
+		$this->assertSame(self::fixture('template.ods'), $this->davContent($this->u1, '/owner-folder/saved.odt'));
 	}
 
 	/** @return array<string, array{bool}> */
@@ -178,7 +178,7 @@ final class SaveFailureRecordTest extends ScenarioTestCase {
 		if ($sentAgain) {
 			sleep(1);
 			$this->assertStatus(200, $recipient->putFile('new', lockFirst: false), 'the same PutFile again');
-			$this->assertSame('new', $file->getContent());
+			$this->assertSame('new', $this->davContent($this->u1, '/owner-folder/postponed.odt'));
 		} else {
 			$this->assertStatus(200, $recipient->unlock(), 'UNLOCK');
 			$deleted = static::$http->delete('/remote.php/dav/files/' . $this->u1 . '/owner-folder/postponed.odt', ['auth' => [$this->u1, self::PASSWORD]]);

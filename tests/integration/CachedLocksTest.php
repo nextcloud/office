@@ -11,6 +11,7 @@ namespace OCA\Office\Tests\Integration;
 
 use OC\Files\Node\LazyRoot;
 use OC\Files\Node\Node;
+use OC\Files\SetupManager;
 use OC\Lock\DBLockingProvider;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Service\ReaderWait;
@@ -74,6 +75,8 @@ final class CachedLocksTest extends ScenarioTestCase {
 		$this->upload($this->u1, 'template.odt', '/reports/owner-name.odt');
 		if ($shared !== null) {
 			$this->share($this->u1, ['path' => $shared, 'shareType' => 0, 'shareWith' => $this->u2, 'permissions' => $shared === '/reports' ? 31 : 19]);
+			// Per-user encryption stores a key for each new user, so this process has already looked for u2's shares.
+			Server::get(SetupManager::class)->tearDown();
 		}
 		$this->ours = $this->locks(cached: true);
 		$this->useLocks($this->ours);

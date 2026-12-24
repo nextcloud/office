@@ -427,7 +427,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	}
 
 	private function contentOf(int $fileId): string {
-		return $this->fileById($fileId)->getContent();
+		return $this->withKeysOf(static::TEST_USER, static::TEST_PASSWORD, fn (): string => $this->fileById($fileId)->getContent());
 	}
 
 	private function fileById(int $fileId): \OCP\Files\File {

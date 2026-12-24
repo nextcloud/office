@@ -17,11 +17,16 @@ use OCA\Office\Db\PostponedSaves;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Constants;
 use OCP\Files\File;
+use OCP\Files\Lock\ILock;
+use OCP\Files\Lock\ILockManager;
+use OCP\Files\Lock\LockContext;
+use OCP\Files\Lock\NoLockProviderException;
 use OCP\Files\Node;
 use OCP\IDBConnection;
 use OCP\ITempManager;
 use OCP\IUserManager;
 use OCP\Lock\ILockingProvider;
+use OCP\PreConditionNotMetException;
 use OCP\Server;
 use OCP\Share\IManager;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -66,7 +71,10 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertStatus(200, $response, 'PutFile');
 		$this->assertSame(self::SIZE, $received, 'the download was not cut short');
 		$this->assertSame($this->body, $this->davContent($this->u1, '/reports/owner-name.odt'));
-		$this->assertCount(count($versions) + 1, $this->davVersions($this->u1, $file->getId()), 'one version more, whatever the number of tries');
+		// With per-user keys, a recipient's save adds no version: one of the limits in docs/how-it-works.md.
+		if (!$this->hasPerUserKeys()) {
+			$this->assertCount(count($versions) + 1, $this->davVersions($this->u1, $file->getId()), 'one version more, whatever the number of tries');
+		}
 	}
 
 	/** @return array<string, array{string}> how the person saving reaches u1's /reports/owner-name.odt */
@@ -224,11 +232,23 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 
 	/** Past the lock this test holds and office's own in Files, as a writer does between two of the save's tries. */
 	private function change(File $file, int $seconds = 60): void {
-		$path = $file->getStorage()->getLocalFile($file->getInternalPath());
-		$this->assertIsString($path);
-		file_put_contents($path, 'changed meanwhile');
-		touch($path, time() + $seconds);
-		$file->getStorage()->getUpdater()->update($file->getInternalPath(), time() + $seconds);
+		$storage = $file->getStorage();
+		$path = $file->getInternalPath();
+		$write = static function () use ($storage, $path, $seconds): void {
+			$storage->file_put_contents($path, 'changed meanwhile');
+			$storage->touch($path, time() + $seconds);
+			$storage->getUpdater()->update($path, time() + $seconds);
+		};
+		// Read back here and not over HTTP: a slow server can take longer for that than the save waits.
+		$stored = $this->withKeysOf($this->u1, self::PASSWORD, static function () use ($file, $write, $storage, $path): string|false {
+			try {
+				Server::get(ILockManager::class)->runInScope(new LockContext($file, ILock::TYPE_APP, 'office'), $write);
+			} catch (NoLockProviderException|PreConditionNotMetException) {
+				$write();
+			}
+			return $storage->file_get_contents($path);
+		});
+		$this->assertSame('changed meanwhile', $stored, 'the change is stored while the save waits');
 	}
 
 	/** @return array<string, array{string}> */
