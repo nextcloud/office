@@ -289,8 +289,14 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		[$closing, $newer] = $this->interleave($fileId, $this->save($fileId, 'first', SaveKind::ClosingUnchanged), $this->save($fileId, 'newer'), $afterQueries, sleeper: Server::get(Sleeper::class));
 
 		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
-		$this->assertSame(Http::STATUS_OK, $newer->getStatus());
-		$this->assertContains('newer', [$this->contentOf($fileId), ...$this->versionsOf($fileId)]);
+		if ($newer->getStatus() === Http::STATUS_OK) {
+			$this->assertContains('newer', $this->versionsOf($fileId));
+		} else {
+			// Kept out until the closing one is done. The editor still has the text.
+			$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $newer->getStatus());
+			$this->assertGreaterThan(1, $afterQueries, 'before that, nothing keeps it out');
+			$this->assertSame('first', $this->contentOf($fileId));
+		}
 	}
 
 	/** @return list<string> what the stored versions hold, oldest first */

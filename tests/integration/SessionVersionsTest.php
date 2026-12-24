@@ -160,9 +160,10 @@ final class SessionVersionsTest extends ScenarioTestCase {
 			$qb->delete('files_lock')->where($qb->expr()->eq('file_id', $qb->createNamedParameter($file->getId())))->executeStatement();
 		}
 		$this->uploadOver($file, 'uploaded', time());
-		$this->save($editor, 'two', 'three');
+		$this->save($editor, 'two', 'three', 'four');
 
-		$this->assertSame(['before', 'one', 'uploaded'], $this->restorable($file));
+		// 'two' didn't start from what it replaced, so it doesn't count as the session's own last save.
+		$this->assertSame(['before', 'one', 'uploaded', 'two'], $this->restorable($file));
 	}
 
 	public function testANamedVersionKeepsItsContent(): void {
@@ -277,7 +278,10 @@ final class SessionVersionsTest extends ScenarioTestCase {
 
 		$time = $this->mtime($file) - $seconds;
 		$storage = $file->getStorage();
-		$this->assertTrue($storage->touch($file->getInternalPath(), $time));
+		// On the disk itself: files_lock refuses it here while the document is open.
+		$path = $storage->getLocalFile($file->getInternalPath());
+		$this->assertIsString($path);
+		$this->assertTrue(touch($path, $time));
 		$storage->getCache()->update($file->getId(), ['mtime' => $time, 'storage_mtime' => $time]);
 		$qb = $db->getQueryBuilder();
 		$lastSave = $qb->select('last_save')->from('office_wopi_locks')->where($qb->expr()->eq('fileid', $qb->createNamedParameter($file->getId())))->executeQuery()->fetchOne();
