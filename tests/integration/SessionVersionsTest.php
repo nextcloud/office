@@ -81,6 +81,19 @@ final class SessionVersionsTest extends ScenarioTestCase {
 		$this->assertSame(['before', 'one', 'two'], $this->restorable($file));
 	}
 
+	/** It isn't remembered as the session's last save either, so the next timed save leaves one too. */
+	public function testTheSaveButtonLeavesAVersion(): void {
+		$file = $this->document(1800);
+		$editor = $this->openAs('owner', $file);
+
+		$this->save($editor, 'one', 'two');
+		$this->assertStatus(200, $editor->putFile('pressed', kind: SaveKind::SaveButton), 'the Save button');
+		$this->assertSame(['before', 'two'], $this->restorable($file));
+
+		$this->save($editor, 'three', 'four');
+		$this->assertSame(['before', 'two', 'pressed'], $this->restorable($file));
+	}
+
 	/** @return array<string, array{SaveKind, list<string>, list<string>}> what can be restored after closing, and after reopening and saving once */
 	public static function closings(): array {
 		return [
