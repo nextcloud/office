@@ -97,7 +97,7 @@ PutFile works in this order:
 If timed saves are switched on in Euro-Office, each of them would leave a version. The versions app thins those out, and the one from before the session can be gone after little more than an hour (calculated from the server's rule). So a timed save makes no version of what it replaces if all of this is true:
 
 - The editor started from what is in the file: the save has the file's timestamp.
-- That content is the last save of the same session, which lasts for as long as its lock does: until the UNLOCK or, if there is none, for 30 minutes after the editor last took or refreshed it. `office_wopi_locks` holds the file's Version after that save.
+- That content is the last timed save of the same session, which lasts for as long as its lock does: until the UNLOCK or, if there is none, for 30 minutes after the editor last took or refreshed it. `office_wopi_locks` holds the file's Version after that save.
 - The newest version before it is less than an hour older.
 - It is in the version list, and nobody has given it a name.
 - If the save has no acting user, the list names no author for it. The new content takes over its entry, and would otherwise go under someone else's name.
