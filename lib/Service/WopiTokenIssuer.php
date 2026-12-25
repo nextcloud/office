@@ -48,6 +48,16 @@ class WopiTokenIssuer {
 	}
 
 	/**
+	 * The path forUser() would open the session through, which decides the file's name and whether the
+	 * user may write: the same file can reach a user along several paths.
+	 *
+	 * @throws NotPermittedException if the file is unreadable or the user has no access
+	 */
+	public function fileForUser(int $fileId): File {
+		return self::preferred($this->nodesFor((string)$this->userId, $fileId));
+	}
+
+	/**
 	 * Open a session on a file a session just created from its document (PutRelativeFile), for the same
 	 * editor. It has the editor's own rights on the copy, as if opened from Files, and ends no later
 	 * than the session that created it. Its address is that session's: the request at hand is the editor
@@ -65,12 +75,8 @@ class WopiTokenIssuer {
 	 */
 	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator): IssuedToken {
 		$serverHost = $creator?->getServerHost() ?? '';
-		$nodes = $this->rootFolder->getUserFolder($editorUid)->getById($fileId);
-
-		$file = PreferredFileNode::among($nodes);
-		if ($file === null) {
-			throw new NotPermittedException();
-		}
+		$nodes = $this->nodesFor($editorUid, $fileId);
+		$file = self::preferred($nodes);
 
 		$ceiling = self::ceiling($file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
 
@@ -89,6 +95,19 @@ class WopiTokenIssuer {
 			serverHost: $serverHost !== '' ? $serverHost : $this->urlGenerator->getAbsoluteURL('/'),
 			expiresBy: $creator?->getExpiry(),
 		);
+	}
+
+	/** @return Node[] every path the file reaches $uid along */
+	private function nodesFor(string $uid, int $fileId): array {
+		return $this->rootFolder->getUserFolder($uid)->getById($fileId);
+	}
+
+	/**
+	 * @param Node[] $nodes
+	 * @throws NotPermittedException if none of them can be read
+	 */
+	private static function preferred(array $nodes): File {
+		return PreferredFileNode::among($nodes) ?? throw new NotPermittedException();
 	}
 
 	/**

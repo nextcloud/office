@@ -45,6 +45,8 @@ final class EditorControllerTest extends TestCase {
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
 	private bool $phone = false;
+	/** The path the session would be issued through, where it isn't the first one. */
+	private ?File $sessionFile = null;
 	/** auto_logout as stored, or null for unset. */
 	private mixed $autoLogout = null;
 	/** @var array<string, string> */
@@ -78,6 +80,7 @@ final class EditorControllerTest extends TestCase {
 
 		$this->tokenIssuer = $tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 		$this->editing = EditingState::on();
+		$tokenIssuer->method('fileForUser')->with(82)->willReturnCallback(fn (): File => $this->sessionFile ?? $file);
 		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
@@ -169,6 +172,18 @@ final class EditorControllerTest extends TestCase {
 
 		$this->assertTrue($this->initialState['editor']['loggedIn']);
 		$this->assertSame('true', $this->initialState['editor']['autoLogout']);
+	}
+
+	/** The same file can reach a user along several paths, under different names. */
+	public function testNamesTheFileAsThePathTheSessionIsIssuedThroughDoes(): void {
+		$this->sessionFile = $this->createMock(File::class);
+		$this->sessionFile->method('getName')->willReturn('renamed by the recipient.docx');
+		$this->discoveryService->method('buildEditorUrl')
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
+
+		$this->controller->open(82);
+
+		$this->assertSame('renamed by the recipient.docx', $this->initialState['editor']['fileName']);
 	}
 
 	public function testTheEditorIsGivenTheFilesAddressOnThisServer(): void {

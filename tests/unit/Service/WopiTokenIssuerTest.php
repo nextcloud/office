@@ -206,6 +206,21 @@ final class WopiTokenIssuerTest extends TestCase {
 		$this->issuer()->forUser(82);
 	}
 
+	public function testFileForUserIsTheWritablePathTheSessionWouldOpen(): void {
+		$writable = $this->fileMock(['updateable' => true]);
+		$this->userFolderReturning($this->fileMock(['updateable' => false]), 'admin', [$writable]);
+		$this->wopiMapper->expects($this->never())->method('generateFileToken');
+
+		$this->assertSame($writable, $this->issuer()->fileForUser(82));
+	}
+
+	public function testFileForUserThrowsWhenNoPathCanBeRead(): void {
+		$this->userFolderReturning($this->fileMock(['readable' => false]));
+		$this->expectException(NotPermittedException::class);
+
+		$this->issuer()->fileForUser(82);
+	}
+
 	public function testForUserSkipsAPathTheUserCannotRead(): void {
 		$this->userFolderReturning($this->fileMock(['readable' => false, 'updateable' => true]), 'admin', [$this->fileMock(['updateable' => false])]);
 

@@ -70,11 +70,13 @@ final class EditorController extends Controller {
 
 		try {
 			$userFolder = $this->rootFolder->getUserFolder((string)$this->userId);
-			$file = $userFolder->getFirstNodeById($fileId);
 
-			if (!$file instanceof File) {
+			if (!$userFolder->getFirstNodeById($fileId) instanceof File) {
 				return new JSONResponse(['error' => 'File not found'], \OCP\AppFramework\Http::STATUS_NOT_FOUND);
 			}
+
+			// The path the session is issued through: its name and permissions are the ones that count.
+			$file = $this->tokenIssuer->fileForUser($fileId);
 
 			if (!$this->discoveryService->ensureAvailable()) {
 				return new JSONResponse(['error' => 'Editor server unavailable'], \OCP\AppFramework\Http::STATUS_SERVICE_UNAVAILABLE);
