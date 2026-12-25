@@ -20,6 +20,8 @@ Files offers to open a file by the extension of its name, which is also what the
 
 `EditorController` opens a file for a user and `ShareController` for a link visitor. A logged-in visitor who already has the file in their own folders gets a normal session, and anyone else gets one bound to the link. A changed link password ends the link's sessions.
 
+Before a session that could write is issued for a `dbf`, `dotm`, `epub`, `fb2`, `potm`, `ppsm`, `slk`, `xlsb` or `xltm` file that the editor would edit, both controllers show a page asking whether to open it read-only or to edit it anyway (`EditWarning`). Whether it could write goes by the user's own path to the file where they have one, and otherwise by the link's permission, even if the file itself is read-only. Unless the address already carries an answer, the page comes instead of the editor page at every such opening, so there is no session and no token until then. The answer is the address's `mode`: `view` issues a session without the write right, `edit` one with the person's own rights. The editor page takes `mode=edit` out of its address once it has loaded, so reloading or passing on the address asks again, while `mode=view` stays. A link visitor meets the page after the link password, and a warned opening takes two of the 30 requests a minute that an anonymous address has for link openings. The `Url` that PutRelativeFile returns carries a token and so doesn't pass the page; its `HostEditUrl` does.
+
 `WopiTokenIssuer` creates the session, a row in `office_wopi`, which lasts 10 hours. The session also has a field for the editor connection, which nothing reads yet.
 
 The file's WOPI address ends in `{fileid}_{instanceid}` (Euro-Office 9.3 tells documents apart by that last part, read). Two servers sharing an editor never give a file the same address as long as their instance ids differ; a test server cloned from another is the usual exception. The gate takes only the exact address of the token's file.
@@ -191,6 +193,7 @@ These come on top of the gaps in the table above, and the list isn't complete.
 - Some types are offered for editing although a save damages them (measured with an Excel macro project in the test files):
   - Euro-Office 9.3.10 saves `dotm`, `potm`, `ppsm` and `xltm` as another type under the same name, a document, presentation or workbook, and keeps the macros. It removes the macros from `xlsb`.
   - Collabora Online 26.04.6 saves `dotm`, `potm` and `xltm` as plain templates without their macros. It also drops a macro's keyboard shortcut from `xlsm` and turns `007` into `7` in `tsv`. `xlsb` opened only for viewing. A `slk` file in Windows-1252 loses its non-ASCII letters (a UTF-8 one keeps them), and `dbf` loses the code-page byte in its header. An `odm` file didn't finish loading. Tests with `dif` were inconclusive.
+  - Opening [asks first](#opening) for `dbf`, `dotm`, `epub`, `fb2`, `potm`, `ppsm`, `slk`, `xlsb` and `xltm`, but not for `xlsm`, `tsv`, `dif` or `odm`.
 
 ### Depending on others
 
