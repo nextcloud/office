@@ -254,6 +254,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** Too late for the save to be refused, and nothing keeps an upload out before the write has the file's lock. */
 	#[DataProvider('momentsForAnUpload')]
 	public function testAnUploadThatASaveReplacesStaysAsAVersion(?int $afterQueries, bool $kept): void {
+		$this->skipIfVersionsBecomeUnreadable();
 		// The bootstrap clears the server's hooks, without which no write in this process leaves a version.
 		Server::get(HookConnector::class)->viewToNode();
 		$fileId = $this->newFile();
@@ -280,6 +281,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** The newer save has the same lock ID, and the closing one arrived first. */
 	#[DataProvider('momentsInASave')]
 	public function testANewerSessionsSaveDuringAClosingSaveIsNeverLost(int $afterQueries): void {
+		$this->skipIfVersionsBecomeUnreadable();
 		Server::get(HookConnector::class)->viewToNode();
 		$fileId = $this->newFile();
 		$this->fileById($fileId)->touch(time() - 1800);

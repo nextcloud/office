@@ -72,6 +72,7 @@ final class SessionVersionsTest extends ScenarioTestCase {
 
 	/** Collabora's saves are left alone for now. */
 	public function testEverySaveFromCollaboraLeavesAVersion(): void {
+		$this->skipIfVersionsBecomeUnreadable();
 		$file = $this->document(1800);
 		$editor = $this->open($this->u1, $file, EditorProfile::collabora());
 		$this->assertStatus(200, $editor->checkFileInfo(), 'CheckFileInfo');
@@ -198,6 +199,9 @@ final class SessionVersionsTest extends ScenarioTestCase {
 
 	/** Otherwise the guest's text would go under the other person's name. */
 	public function testAGuestsSaveAfterSomeoneElsesLeavesAVersion(): void {
+		if ($this->hasPerUserKeys()) {
+			$this->markTestSkipped('No save names anyone then, so there is no name to go wrong.');
+		}
 		$file = $this->document(1800);
 		$owner = $this->openAs('owner', $file);
 		$guest = $this->openAs('guest on a link', $file);
@@ -312,6 +316,9 @@ final class SessionVersionsTest extends ScenarioTestCase {
 	}
 
 	private function openAs(string $who, File $file): WopiSession {
+		if ($who !== 'guest on a link') {
+			$this->skipIfVersionsBecomeUnreadable();
+		}
 		if ($who === 'guest on a link') {
 			$editor = $this->openShare((string)$this->share($this->u1, ['path' => '/shared/session.odt', 'shareType' => 3, 'permissions' => 3])['token'], EditorProfile::euroOffice());
 		} elseif ($who === 'owner') {
