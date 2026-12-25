@@ -403,8 +403,7 @@ class DiscoveryService {
 		foreach ($actions as $key => $urlsrcs) {
 			/** @var array-key $key PHP makes a key of digits an int. */
 			$extension = (string)$key;
-			// A phone with write access takes mobileEdit.
-			$lossyEdit = (isset($urlsrcs['edit']) || isset($urlsrcs['mobileEdit'])) && in_array($extension, self::LOSSY_TO_EDIT_EXTENSIONS, true);
+			$lossyEdit = EditorActionChooser::edits($urlsrcs) && in_array($extension, self::LOSSY_TO_EDIT_EXTENSIONS, true);
 			if (EditorActionChooser::opens($urlsrcs) && !$lossyEdit) {
 				$openable[] = $extension;
 			}

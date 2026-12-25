@@ -45,6 +45,15 @@ final class EditorActionChooser {
 	}
 
 	/**
+	 * Whether a session that may write edits the file with these actions; a phone takes mobileEdit.
+	 *
+	 * @param array<string, string> $urlsrcs discovery's urlsrc by action, for the file's extension
+	 */
+	public static function edits(array $urlsrcs): bool {
+		return isset($urlsrcs['edit']) || isset($urlsrcs['mobileEdit']);
+	}
+
+	/**
 	 * The urlsrc of the first offered action in the order that fits the session. Each order has
 	 * both modes, so a session gets an editor whenever discovery offers one: an editor opened for
 	 * edit without write falls back to view itself. view_comment comes last in every order, used
