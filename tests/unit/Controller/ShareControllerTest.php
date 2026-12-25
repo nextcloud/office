@@ -22,6 +22,7 @@ use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\PublicShareController;
@@ -57,6 +58,8 @@ final class ShareControllerTest extends TestCase {
 	private bool $discoveryAvailable = true;
 	private string $fileName = 'report.docx';
 	private bool $updateable = false;
+	/** The type the editor's actions were looked up for. */
+	private ?string $askedExtension = null;
 	private bool $phone = false;
 	/** auto_logout as stored, or null for unset. */
 	private mixed $autoLogout = true;
@@ -109,14 +112,15 @@ final class ShareControllerTest extends TestCase {
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
 		// One discovery read per open serves the support check and the choice of action.
-		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(
-			fn (): array => $this->urlsrc === null ? [] : [
+		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(function (string $extension): array {
+			$this->askedExtension = $extension;
+			return $this->urlsrc === null ? [] : [
 				'edit' => $this->urlsrc,
 				'view' => str_replace('/edit?', '/view?', $this->urlsrc),
 				'mobileEdit' => str_replace('/edit?', '/edit?mobile=1&', $this->urlsrc),
 				'mobileView' => str_replace('/edit?', '/view?mobile=1&', $this->urlsrc),
-			],
-		);
+			];
+		});
 
 		$this->controller = new ShareController(
 			'office',
@@ -227,6 +231,46 @@ final class ShareControllerTest extends TestCase {
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
 		$this->assertSame([], $this->initialState);
+	}
+
+	/** A recipient can rename what was shared with them. Their session is issued through their path. */
+	public function testNamesTheFileAsTheVisitorsOwnPathDoes(): void {
+		$this->loggedInAs('Bob');
+		$this->ownAccess(true, 'renamed by bob.odt');
+		$this->tokenIssuer->method('forUser')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->controller->openShare('shareTok');
+
+		$this->assertSame('odt', $this->askedExtension);
+		$this->assertSame('renamed by bob.odt', $this->initialState['editor']['fileName']);
+	}
+
+	/** @return array<string, array{bool, class-string}> */
+	public static function failedOwnLookups(): array {
+		return [
+			'no password' => [false, JSONResponse::class],
+			'password pending' => [true, RedirectResponse::class],
+		];
+	}
+
+	/** @param class-string $answer */
+	#[\PHPUnit\Framework\Attributes\DataProvider('failedOwnLookups')]
+	public function testAFailedLookupOfTheVisitorsOwnPathDoesNotFallBackToTheLink(bool $passwordPending, string $answer): void {
+		$this->loggedInAs('Bob');
+		if ($passwordPending) {
+			$this->passwordProtected();
+		}
+		$this->tokenIssuer->method('fileForUser')->willThrowException(new \RuntimeException('storage gone'));
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+
+		$response = $this->controller->openShare('shareTok');
+
+		$this->assertInstanceOf($answer, $response);
+		if (!$passwordPending) {
+			$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
+		}
 	}
 
 	/** Their session is their own, so their own rights decide, not the link's. */
@@ -492,6 +536,7 @@ final class ShareControllerTest extends TestCase {
 	public function testPendingPasswordHidesTheFileType(): void {
 		$this->loggedInAs('Bob');
 		$this->passwordProtected();
+		$this->withoutOwnAccess();
 		$this->urlsrc = null;
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));

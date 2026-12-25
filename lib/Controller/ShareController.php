@@ -131,11 +131,23 @@ final class ShareController extends Controller {
 			return $this->refuse($passwordPending, $shareToken, new JSONResponse(['error' => 'Access denied'], Http::STATUS_FORBIDDEN));
 		}
 
+		// A logged-in visitor who has the file too gets a session through their own path, so the name and
+		// type that count are that path's: it can differ from the name in the link.
+		$user = $this->userSession->getUser();
+		try {
+			$ownFile = $user === null ? null : $this->ownFile($file->getId());
+		} catch (\Throwable $e) {
+			// Not a reason to fall back to the link's access instead of their own.
+			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			return $this->refuse($passwordPending, $shareToken, new JSONResponse(['error' => 'Internal error'], Http::STATUS_INTERNAL_SERVER_ERROR));
+		}
+		$opened = $ownFile ?? $file;
+
 		if (!$this->discoveryService->ensureAvailable()) {
 			return $this->refuse($passwordPending, $shareToken, new JSONResponse(['error' => 'Editor server unavailable'], Http::STATUS_SERVICE_UNAVAILABLE));
 		}
 
-		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
+		$extension = pathinfo($opened->getName(), PATHINFO_EXTENSION);
 		// Whether the editor opens this type at all: the action is chosen once the session is issued.
 		$urlsrcs = $this->discoveryService->getUrlSrcs($extension);
 		if (!EditorActionChooser::opens($urlsrcs)) {
@@ -149,8 +161,6 @@ final class ShareController extends Controller {
 		$ownerUid = $share->getShareOwner();
 
 		try {
-			$user = $this->userSession->getUser();
-			$ownFile = $user === null ? null : $this->ownFile($file->getId());
 			if ($ownFile === null && $passwordPending) {
 				return $this->passwordChallenge($shareToken);
 			}
@@ -158,7 +168,7 @@ final class ShareController extends Controller {
 			// Whether the session issued below could ever write: a link session goes by the share's permission,
 			// whatever the file allows at this moment.
 			$mayWrite = $ownFile === null ? $canWrite : $ownFile->isUpdateable();
-			$warning = $this->editWarning->ifDue(($ownFile ?? $file)->getName(), $urlsrcs, $mayWrite, $mode);
+			$warning = $this->editWarning->ifDue($opened->getName(), $urlsrcs, $mayWrite, $mode);
 			if ($warning !== null) {
 				return $warning;
 			}
@@ -218,7 +228,7 @@ final class ShareController extends Controller {
 			'accessTokenTtl' => $issued->session->getExpiry() * 1000,
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
 			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
-			'fileName' => $file->getName(),
+			'fileName' => $opened->getName(),
 			// The page's base layout puts no user in its head, so the page can't tell from core whether anyone
 			// is logged in. auto_logout goes with it as stored, for the page to read the way core does.
 			'loggedIn' => $this->userSession->getUser() !== null,
