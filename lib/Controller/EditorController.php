@@ -13,10 +13,12 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Http\EditorPagePolicy;
+use OCA\Office\Http\EditWarningResponder;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCA\Office\Service\EditWarning;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -51,6 +53,7 @@ final class EditorController extends Controller {
 		private ?string $userId,
 		private EditorActionChooser $actionChooser,
 		private IConfig $config,
+		private EditWarningResponder $editWarning,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -63,7 +66,7 @@ final class EditorController extends Controller {
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/open')]
-	public function open(int $fileId): TemplateResponse|JSONResponse|RedirectResponse {
+	public function open(int $fileId, ?string $mode = null): TemplateResponse|JSONResponse|RedirectResponse {
 		if (!$this->availability->isActive()) {
 			return $this->editingOff->forFile($fileId);
 		}
@@ -92,7 +95,12 @@ final class EditorController extends Controller {
 				);
 			}
 
-			$issued = $this->tokenIssuer->forUser($fileId);
+			$warning = $this->editWarning->ifDue($file->getName(), $urlsrcs, $file->isUpdateable(), $mode);
+			if ($warning !== null) {
+				return $warning;
+			}
+
+			$issued = $this->tokenIssuer->forUser($fileId, EditWarning::asksForReadOnly($mode));
 			$urlsrc = $this->actionChooser->choose($urlsrcs, $issued->session->ceiling());
 
 			$wopiSrc = $this->address->url($fileId);

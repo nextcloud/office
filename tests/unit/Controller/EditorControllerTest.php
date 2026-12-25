@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Controller;
 use OCA\Office\Controller\EditorController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Http\EditWarningResponder;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
@@ -44,9 +45,13 @@ final class EditorControllerTest extends TestCase {
 	private array $initialState = [];
 	private DiscoveryService&MockObject $discoveryService;
 	private bool $discoveryAvailable = true;
-	private bool $phone = false;
+	private string $fileName = 'report.docx';
+	private bool $updateable = true;
 	/** The path the session would be issued through, where it isn't the first one. */
 	private ?File $sessionFile = null;
+	/** @var list<array{int, bool}> The sessions issued: file and whether read-only was asked for. */
+	private array $issued = [];
+	private bool $phone = false;
 	/** auto_logout as stored, or null for unset. */
 	private mixed $autoLogout = null;
 	/** @var array<string, string> */
@@ -65,7 +70,8 @@ final class EditorControllerTest extends TestCase {
 
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
-		$file->method('getName')->willReturn('report.docx');
+		$file->method('getName')->willReturnCallback(fn (): string => $this->fileName);
+		$file->method('isUpdateable')->willReturnCallback(fn (): bool => $this->updateable);
 
 		$userFolder = $this->createMock(Folder::class);
 		$userFolder->method('getFirstNodeById')->with(82)->willReturn($file);
@@ -81,7 +87,10 @@ final class EditorControllerTest extends TestCase {
 		$this->tokenIssuer = $tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 		$this->editing = EditingState::on();
 		$tokenIssuer->method('fileForUser')->with(82)->willReturnCallback(fn (): File => $this->sessionFile ?? $file);
-		$tokenIssuer->method('forUser')->with(82)->willReturn(new IssuedToken($wopi, 'tok123'));
+		$tokenIssuer->method('forUser')->willReturnCallback(function (int $fileId, bool $readOnly = false) use ($wopi): IssuedToken {
+			$this->issued[] = [$fileId, $readOnly];
+			return new IssuedToken($wopi, 'tok123');
+		});
 
 		$urlGenerator = $this->createMock(IURLGenerator::class);
 		$urlGenerator->method('linkToRouteAbsolute')->willReturnCallback(function (string $route, array $params): string {
@@ -109,6 +118,7 @@ final class EditorControllerTest extends TestCase {
 			'alice',
 			new EditorActionChooser($this->request()),
 			$this->systemConfig(),
+			new EditWarningResponder($this->initialStateRecorder()),
 		);
 	}
 
@@ -174,10 +184,60 @@ final class EditorControllerTest extends TestCase {
 		$this->assertSame('true', $this->initialState['editor']['autoLogout']);
 	}
 
+	/** Nothing is opened before the answer: no session, so no token and no editor address. */
+	public function testAsksBeforeEditingATypeSavingCanDamageAndIssuesNothing(): void {
+		$this->fileName = 'letter.DOTM';
+		$this->discoveryService->expects($this->never())->method('buildEditorUrl');
+
+		$response = $this->controller->open(82);
+
+		$this->assertInstanceOf(TemplateResponse::class, $response);
+		$this->assertSame('edit-warning', $response->getTemplateName());
+		$this->assertSame(TemplateResponse::RENDER_AS_GUEST, $response->getRenderAs());
+		$this->assertSame([], $response->getParams());
+		$this->assertSame(['edit-warning' => ['fileName' => 'letter.DOTM']], $this->initialState);
+		$this->assertSame([], $this->issued);
+	}
+
+	/** @return array<string, array{string, ?string, bool}> */
+	public static function answeredOrNeverAsked(): array {
+		return [
+			'read-only chosen' => ['letter.dotm', 'view', true],
+			'edit chosen' => ['letter.dotm', 'edit', false],
+			'read-only asked for any type' => ['report.docx', 'view', true],
+			'another type' => ['report.docx', null, false],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('answeredOrNeverAsked')]
+	public function testOpensWithTheAnswerGiven(string $fileName, ?string $mode, bool $readOnly): void {
+		$this->fileName = $fileName;
+		$this->discoveryService->method('buildEditorUrl')
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->open(82, $mode));
+
+		$this->assertSame([[82, $readOnly]], $this->issued);
+		$this->assertArrayHasKey('editor', $this->initialState);
+	}
+
+	public function testDoesNotAskSomeoneWhoCannotWrite(): void {
+		$this->fileName = 'letter.dotm';
+		$this->updateable = false;
+		$this->discoveryService->method('buildEditorUrl')
+			->willReturn('https://office.example.com:8443/hosting/wopi/word/view?wopisrc=x&access_token=tok123');
+
+		$this->controller->open(82);
+
+		$this->assertSame([[82, false]], $this->issued);
+		$this->assertArrayHasKey('editor', $this->initialState);
+	}
+
 	/** The same file can reach a user along several paths, under different names. */
 	public function testNamesTheFileAsThePathTheSessionIsIssuedThroughDoes(): void {
 		$this->sessionFile = $this->createMock(File::class);
 		$this->sessionFile->method('getName')->willReturn('renamed by the recipient.docx');
+		$this->sessionFile->method('isUpdateable')->willReturn(true);
 		$this->discoveryService->method('buildEditorUrl')
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');
 

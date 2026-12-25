@@ -179,6 +179,29 @@ describe('Editor', () => {
 		})
 	})
 
+	it.each([
+		['edit', '?fileId=82'],
+		['view', '?fileId=82&mode=view'],
+	])('leaves the address after mode=%s as %s, so that only read-only holds over a reload', (mode, search) => {
+		setEditorData({
+			editorUrl: 'http://eo/hosting/wopi/word/edit?wopisrc=x&access_token=secret-token',
+			fileName: 'test.docm',
+		})
+		vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+		window.history.replaceState(null, '', `/apps/office/open?fileId=82&mode=${mode}`)
+		const entries = window.history.length
+
+		const wrapper = mount(Editor)
+
+		// A new entry would make closing go back to this same page.
+		expect(window.history.length).toBe(entries)
+
+		expect(window.location.pathname).toBe('/apps/office/open')
+		expect(window.location.search).toBe(search)
+
+		wrapper.unmount()
+	})
+
 	afterEach(() => {
 		vi.useRealTimers()
 		vi.restoreAllMocks()

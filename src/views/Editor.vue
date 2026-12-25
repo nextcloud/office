@@ -5,6 +5,7 @@ import { generateUrl } from '@nextcloud/router'
 import { useEditorActivity } from '../composables/useEditorActivity.ts'
 import { useEditorMessages } from '../composables/useEditorMessages.ts'
 import { needsEditorActivity } from '../utils/sessionActivity.ts'
+import { withoutEditMode } from '../utils/openingMode.ts'
 import type { EditorSession } from '../utils/sessionActivity.ts'
 
 interface EditorData extends EditorSession {
@@ -65,6 +66,8 @@ useEditorActivity(messages, {
 
 onMounted(() => {
 	formRef.value?.submit()
+	// The answer to the warning holds for this opening only
+	window.history.replaceState(window.history.state, '', withoutEditMode(window.location.href))
 })
 </script>
 

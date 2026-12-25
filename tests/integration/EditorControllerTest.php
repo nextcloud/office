@@ -86,6 +86,44 @@ class EditorControllerTest extends IntegrationTestCase {
 		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?', $this->editorUrlFrom($response));
 	}
 
+	public function testOpenAsksBeforeEditingATypeSavingCanDamageAndIssuesNoSession(): void {
+		$file = $this->createTestFile('editor-macros.dotm');
+
+		$response = static::$http->get('/index.php/apps/office/open?fileId=' . $file->getId(), [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+		]);
+
+		$this->assertAsksBeforeEditing('editor-macros.dotm', $response);
+		$this->assertSame(0, $this->sessionsOn($file->getId()));
+	}
+
+	public function testOpenReadOnlyAfterTheWarningCannotChangeTheFile(): void {
+		$file = $this->createTestFile('editor-macros-view.dotm', 'as it was');
+
+		$response = static::$http->get('/index.php/apps/office/open?fileId=' . $file->getId() . '&mode=view', [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+		]);
+
+		$this->assertSame(200, $response->getStatusCode());
+		$editorUrl = $this->editorUrlFrom($response);
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/view?', $editorUrl);
+		$this->assertCannotWrite($file->getId(), $editorUrl);
+		$this->assertSame('as it was', static::$userFolder->get('editor-macros-view.dotm')->getContent());
+	}
+
+	public function testOpenEditsAfterTheWarningWhenAsked(): void {
+		$file = $this->createTestFile('editor-macros-edit.dotm');
+
+		$response = static::$http->get('/index.php/apps/office/open?fileId=' . $file->getId() . '&mode=edit', [
+			'auth' => [static::TEST_USER, static::TEST_PASSWORD],
+		]);
+
+		$this->assertSame(200, $response->getStatusCode());
+		$editorUrl = $this->editorUrlFrom($response);
+		$this->assertStringStartsWith(static::$editor->url . '/hosting/wopi/word/edit?', $editorUrl);
+		$this->assertTrue(json_decode((string)$this->checkFileInfoFromEditorUrl($editorUrl)->getBody(), true)['UserCanWrite']);
+	}
+
 	public function testOpenReturns415ForAFileTypeTheEditorDoesNotHandle(): void {
 		$file = $this->createTestFile('editor-open.txt');
 

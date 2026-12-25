@@ -13,10 +13,12 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Http\EditorPagePolicy;
+use OCA\Office\Http\EditWarningResponder;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCA\Office\Service\EditWarning;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -64,6 +66,7 @@ final class ShareController extends Controller {
 		private IConfig $config,
 		private EditingAvailability $availability,
 		private EditingOffResponder $editingOff,
+		private EditWarningResponder $editWarning,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -87,6 +90,7 @@ final class ShareController extends Controller {
 		?int $fileId = null,
 		?string $path = null,
 		?string $guestName = null,
+		?string $mode = null,
 	): TemplateResponse|JSONResponse|RedirectResponse {
 		// Before the share is looked up: says nothing about the token, issues no session.
 		if (!$this->availability->isActive()) {
@@ -145,26 +149,30 @@ final class ShareController extends Controller {
 		$ownerUid = $share->getShareOwner();
 
 		try {
-			$issued = null;
 			$user = $this->userSession->getUser();
-			if ($user !== null) {
+			$ownFile = $user === null ? null : $this->ownFile($file->getId());
+			if ($ownFile === null && $passwordPending) {
+				return $this->passwordChallenge($shareToken);
+			}
+
+			// Whether the session issued below could ever write: a link session goes by the share's permission,
+			// whatever the file allows at this moment.
+			$mayWrite = $ownFile === null ? $canWrite : $ownFile->isUpdateable();
+			$warning = $this->editWarning->ifDue(($ownFile ?? $file)->getName(), $urlsrcs, $mayWrite, $mode);
+			if ($warning !== null) {
+				return $warning;
+			}
+			$readOnly = EditWarning::asksForReadOnly($mode);
+
+			if ($ownFile !== null) {
 				// Authenticated user visiting a share link: issue a full user token via their
 				// own folder. hideDownload is intentionally not applied — the share's download
 				// restriction targets unauthenticated third parties, not collaborators with
 				// direct NC access.
-				try {
-					$issued = $this->tokenIssuer->forUser($file->getId());
-				} catch (NotPermittedException) {
-					// The file isn't in their own folder: the link is their only access, so they
-					// get the same share-scoped token as a guest, under their own name.
-				}
-			}
-
-			if ($issued === null) {
-				if ($passwordPending) {
-					return $this->passwordChallenge($shareToken);
-				}
-
+				$issued = $this->tokenIssuer->forUser($file->getId(), $readOnly);
+			} else {
+				// The link is their only access: a guest, or a logged-in visitor under their own
+				// name, gets a share-scoped token.
 				$hideDownload = $share->getHideDownload();
 
 				// Sanitize guestName: strip control chars, cap at 64 chars, default to 'Guest'.
@@ -179,7 +187,7 @@ final class ShareController extends Controller {
 					shareToken: $share->getToken(),
 					editorUid: $user?->getUID(),
 					guestName: $displayName,
-					canWrite: $canWrite,
+					canWrite: $canWrite && !$readOnly,
 					hideDownload: $hideDownload,
 					sharePassword: $share->getPassword(),
 				);
@@ -219,6 +227,15 @@ final class ShareController extends Controller {
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
 		$response->setContentSecurityPolicy($policy);
 		return $response;
+	}
+
+	/** The path a visitor's own session would be issued through, or null where the link is their only access. */
+	private function ownFile(int $fileId): ?File {
+		try {
+			return $this->tokenIssuer->fileForUser($fileId);
+		} catch (NotPermittedException) {
+			return null;
+		}
 	}
 
 	/**

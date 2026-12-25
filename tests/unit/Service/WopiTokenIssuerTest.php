@@ -206,6 +206,17 @@ final class WopiTokenIssuerTest extends TestCase {
 		$this->issuer()->forUser(82);
 	}
 
+	public function testAReadOnlySessionOnAWritableFileCannotChangeIt(): void {
+		$this->userFolderReturning($this->fileMock(['updateable' => true]));
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingIs('Read,Download,Print,Copy,Export,WriteRelative'), $this->anything())
+			->willReturn(self::stored());
+
+		$this->issuer()->forUser(82, readOnly: true);
+	}
+
 	public function testFileForUserIsTheWritablePathTheSessionWouldOpen(): void {
 		$writable = $this->fileMock(['updateable' => true]);
 		$this->userFolderReturning($this->fileMock(['updateable' => false]), 'admin', [$writable]);

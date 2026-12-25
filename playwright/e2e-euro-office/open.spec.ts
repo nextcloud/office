@@ -39,6 +39,26 @@ for (const fileName of ['report.docx', 'spreadsheet.xlsx', 'presentation.pptx'])
 	})
 }
 
+test('asks before editing a macro-enabled template, at every opening', async ({ page, upload }) => {
+	// Two page loads, one of them the editor.
+	test.slow()
+	// The extension alone decides whether the page asks.
+	await upload('report.docx', 'template.dotm')
+	await openFromFiles(page, 'template.dotm')
+	const question = page.getByRole('heading', { name: 'Saving may change this file' })
+	await expect(question).toBeVisible(LOADED)
+	await page.getByRole('button', { name: 'Edit anyway' }).click()
+
+	// Not the tab's title: the warning page carries the file's name too.
+	await expect(editor(page).locator('#id_viewer_overlay')).toBeVisible(LOADED)
+	const fileInfo = await page.frameLocator('iframe[name="office-editor-frame"]').locator('#fileInfoJsonData').getAttribute('data-json')
+	expect(JSON.parse(fileInfo ?? 'null')).toMatchObject({ UserCanWrite: true })
+	await expect(page).not.toHaveURL(/mode=/)
+
+	await page.reload()
+	await expect(question).toBeVisible(LOADED)
+})
+
 test('saves an edit back to Nextcloud', async ({ page, upload, account }) => {
 	// Loading, saving and the write-back each get their own wait below.
 	test.slow()

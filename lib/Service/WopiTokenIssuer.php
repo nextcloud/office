@@ -40,11 +40,12 @@ class WopiTokenIssuer {
 	 * Open a session for the logged-in user on a file they can read.
 	 *
 	 * @param int $fileId NC file ID
+	 * @param bool $readOnly the user asked not to change the file: the session gets no write right
 	 * @throws NotPermittedException if the file is unreadable or the user has no access
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
-	public function forUser(int $fileId): IssuedToken {
-		return $this->openForUser((string)$this->userId, $fileId, null);
+	public function forUser(int $fileId, bool $readOnly = false): IssuedToken {
+		return $this->openForUser((string)$this->userId, $fileId, null, $readOnly);
 	}
 
 	/**
@@ -66,19 +67,19 @@ class WopiTokenIssuer {
 	 * @throws NotPermittedException if the editor can't reach the new file
 	 */
 	public function forCopy(Wopi $creator, File $copy): IssuedToken {
-		return $this->openForUser((string)$creator->getEditorUid(), $copy->getId(), $creator);
+		return $this->openForUser((string)$creator->getEditorUid(), $copy->getId(), $creator, false);
 	}
 
 	/**
 	 * @param ?Wopi $creator the session this one must end no later than and takes its address from, if any
 	 * @throws NotPermittedException
 	 */
-	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator): IssuedToken {
+	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator, bool $readOnly): IssuedToken {
 		$serverHost = $creator?->getServerHost() ?? '';
 		$nodes = $this->nodesFor($editorUid, $fileId);
 		$file = self::preferred($nodes);
 
-		$ceiling = self::ceiling($file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
+		$ceiling = self::ceiling(!$readOnly && $file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
 
 		$owner = $file->getOwner();
 		$ownerUid = $owner !== null ? $owner->getUID() : $editorUid;

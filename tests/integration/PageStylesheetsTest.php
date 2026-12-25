@@ -49,8 +49,17 @@ final class PageStylesheetsTest extends TestCase {
 		$this->assertContains('office/css/office-settings-admin', \OC_Util::$styles);
 	}
 
+	/** Its entry point is checked for the same id by src/edit-warning.spec.ts. */
+	public function testTheEditWarningPageAddsItsStylesheetScriptAndMountPoint(): void {
+		$page = $this->render('edit-warning', []);
+
+		$this->assertContains('office/css/office-edit-warning', \OC_Util::$styles);
+		$this->assertContains('office/js/office-edit-warning', \OCP\Util::getScripts());
+		$this->assertStringContainsString('<div id="office-edit-warning"></div>', $page);
+	}
+
 	/** @param array<string, mixed> $params */
-	private function render(string $template, array $params): void {
-		(new TemplateResponse(Application::APP_ID, $template, $params, TemplateResponse::RENDER_AS_BLANK))->render();
+	private function render(string $template, array $params): string {
+		return (new TemplateResponse(Application::APP_ID, $template, $params, TemplateResponse::RENDER_AS_BLANK))->render();
 	}
 }
