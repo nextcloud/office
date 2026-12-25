@@ -1,0 +1,490 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Collabora Online 26.04.6.2.1, the discovery file of the image, reduced to the app names, action names and extensions; addresses replaced. -->
+<wopi-discovery>
+	<net-zone name="external-http">
+		<app name="writer">
+			<action name="view" ext="sxw" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="odt" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="odt" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="odt" urlsrc="http://eo/editnew?"/>
+			<action name="interactivepreview" ext="odt" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="fodt" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="fodt" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="fodt" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="stw" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="ott" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="ott" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="ott" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="doc" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="doc" urlsrc="http://eo/view?"/>
+			<action name="interactivepreview" ext="doc" urlsrc="http://eo/interactivepreview?"/>
+			<action name="view" ext="dot" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="docx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="docx" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="docx" urlsrc="http://eo/editnew?"/>
+			<action name="interactivepreview" ext="docx" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="docm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="docm" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="dotx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="dotx" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="dotx" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="dotm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="dotm" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wpd" urlsrc="http://eo/view?"/>
+			<action name="view" ext="pdb" urlsrc="http://eo/view?"/>
+			<action name="view" ext="hwp" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wps" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wri" urlsrc="http://eo/view?"/>
+			<action name="view" ext="lrf" urlsrc="http://eo/view?"/>
+			<action name="view" ext="mw" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="rtf" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="rtf" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="rtf" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="md" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="md" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="md" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="txt" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="txt" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="txt" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="fb2" urlsrc="http://eo/view?"/>
+			<action name="view" ext="cwk" urlsrc="http://eo/view?"/>
+			<action name="view" ext="pages" urlsrc="http://eo/view?"/>
+			<action name="view" ext="abw" urlsrc="http://eo/view?"/>
+			<action name="view" ext="602" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="writer-global">
+			<action name="view" ext="sxg" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="odm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="odm" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="odm" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="otm" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="writer-web">
+			<action name="edit" ext="oth" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="oth" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="calc">
+			<action name="view" ext="sxc" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="ods" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="ods" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="ods" urlsrc="http://eo/editnew?"/>
+			<action name="interactivepreview" ext="ods" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="fods" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="fods" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="fods" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="stc" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="ots" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="ots" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="ots" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="xls" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xls" urlsrc="http://eo/view?"/>
+			<action name="interactivepreview" ext="xls" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="xla" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xla" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="xltx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xltx" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="xltm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xltm" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="xlsx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xlsx" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="xlsx" urlsrc="http://eo/editnew?"/>
+			<action name="interactivepreview" ext="xlsx" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="xlsb" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xlsb" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="xlsm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="xlsm" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="dif" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="dif" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="slk" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="slk" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="csv" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="csv" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="csv" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="tsv" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="tsv" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="dbf" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="dbf" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wk1" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wks" urlsrc="http://eo/view?"/>
+			<action name="view" ext="xlr" urlsrc="http://eo/view?"/>
+			<action name="view" ext="123" urlsrc="http://eo/view?"/>
+			<action name="view" ext="qpw" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wb1" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wq1" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wq2" urlsrc="http://eo/view?"/>
+			<action name="view" ext="gnumeric" urlsrc="http://eo/view?"/>
+			<action name="view" ext="numbers" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="impress">
+			<action name="view" ext="sxi" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="odp" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="odp" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="odp" urlsrc="http://eo/editnew?"/>
+			<action name="interactivepreview" ext="odp" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="fodp" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="fodp" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="fodp" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="sti" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="otp" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="otp" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="otp" urlsrc="http://eo/editnew?"/>
+			<action name="edit" ext="ppt" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="ppt" urlsrc="http://eo/view?"/>
+			<action name="interactivepreview" ext="ppt" urlsrc="http://eo/interactivepreview?"/>
+			<action name="view" ext="pot" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="pptx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="pptx" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="pptx" urlsrc="http://eo/editnew?"/>
+			<action name="interactivepreview" ext="pptx" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="pptm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="pptm" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="potx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="potx" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="potm" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="potm" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="ppsx" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="ppsx" urlsrc="http://eo/view?"/>
+			<action name="view" ext="cgm" urlsrc="http://eo/view?"/>
+			<action name="view" ext="key" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="draw">
+			<action name="view" ext="sxd" urlsrc="http://eo/view?"/>
+			<action name="edit" ext="odg" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="odg" urlsrc="http://eo/view?"/>
+			<action name="interactivepreview" ext="odg" urlsrc="http://eo/interactivepreview?"/>
+			<action name="edit" ext="fodg" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="fodg" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="fodg" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="std" urlsrc="http://eo/view?"/>
+			<action name="view" ext="otg" urlsrc="http://eo/view?"/>
+			<action name="editnew" ext="otg" urlsrc="http://eo/editnew?"/>
+			<action name="view" ext="svg" urlsrc="http://eo/view?"/>
+			<action name="view" ext="dxf" urlsrc="http://eo/view?"/>
+			<action name="view" ext="emf" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wmf" urlsrc="http://eo/view?"/>
+			<action name="view" ext="cdr" urlsrc="http://eo/view?"/>
+			<action name="view" ext="vsd" urlsrc="http://eo/view?"/>
+			<action name="view" ext="vsdx" urlsrc="http://eo/view?"/>
+			<action name="view" ext="vss" urlsrc="http://eo/view?"/>
+			<action name="view" ext="pub" urlsrc="http://eo/view?"/>
+			<action name="view" ext="p65" urlsrc="http://eo/view?"/>
+			<action name="view" ext="wpg" urlsrc="http://eo/view?"/>
+			<action name="view" ext="fh" urlsrc="http://eo/view?"/>
+			<action name="view" ext="bmp" urlsrc="http://eo/view?"/>
+			<action name="view" ext="png" urlsrc="http://eo/view?"/>
+			<action name="view" ext="gif" urlsrc="http://eo/view?"/>
+			<action name="view" ext="tiff" urlsrc="http://eo/view?"/>
+			<action name="view" ext="jpg" urlsrc="http://eo/view?"/>
+			<action name="view" ext="jpeg" urlsrc="http://eo/view?"/>
+			<action name="view_comment" ext="pdf" urlsrc="http://eo/view_comment?"/>
+		</app>
+		<app name="image/svg+xml">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-excel">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.writer">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text-flat-xml">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.calc">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.spreadsheet">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.spreadsheet-flat-xml">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.impress">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.presentation">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.presentation-flat-xml">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.draw">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.graphics">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.graphics-flat-xml">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.chart">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.writer.global">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text-master">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.writer.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text-template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text-master-template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.calc.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.spreadsheet-template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.impress.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.presentation-template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.draw.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.graphics-template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/msword">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/msword">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-excel">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-word.document.macroEnabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.wordprocessingml.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-word.template.macroEnabled.12">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.spreadsheetml.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-excel.template.macroEnabled.12">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-excel.sheet.binary.macroEnabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-excel.sheet.macroEnabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.presentationml.presentation">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint.presentation.macroEnabled.12">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.presentationml.template">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-powerpoint.template.macroEnabled.12">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.wordperfect">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-aportisdoc">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-hwp">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-works">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-office">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-mswrite">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-dif-document">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+		</app>
+		<app name="text/spreadsheet">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="text/csv">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-dbase">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.lotus-1-2-3">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/cgm">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/vnd.dxf">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/x-emf">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/x-wmf">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/coreldraw">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.visio2013">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.visio">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.ms-visio.drawing">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-mspublisher">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-sony-bbeb">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-gnumeric">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/macwriteii">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-iwork-numbers-sffnumbers">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.oasis.opendocument.text-web">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-pagemaker">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="text/rtf">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="text/markdown">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="text/plain">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-fictionbook+xml">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/clarisworks">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/x-wpg">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-iwork-pages-sffpages">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.openxmlformats-officedocument.presentationml.slideshow">
+			<action name="edit" ext="" urlsrc="http://eo/edit?"/>
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-iwork-keynote-sffkey">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-abiword">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/x-freehand">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/vnd.sun.xml.chart">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/x-t602">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/bmp">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/png">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/gif">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/tiff">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/jpg">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="image/jpeg">
+			<action name="view" ext="" urlsrc="http://eo/view?"/>
+		</app>
+		<app name="application/pdf">
+			<action name="view_comment" ext="" urlsrc="http://eo/view_comment?"/>
+		</app>
+		<app name="Settings">
+			<action name="iframe" ext="" urlsrc="http://eo/iframe?"/>
+		</app>
+		<app name="Capabilities">
+			<action name="getinfo" ext="" urlsrc="http://eo/getinfo?"/>
+		</app>
+	</net-zone>
+</wopi-discovery>

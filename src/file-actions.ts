@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { DefaultType, Permission, registerFileAction } from '@nextcloud/files'
+import { DefaultType, FileType, Permission, registerFileAction } from '@nextcloud/files'
 import { loadState } from '@nextcloud/initial-state'
 import { generateUrl } from '@nextcloud/router'
 import { getSharingToken, isPublicShare } from '@nextcloud/sharing/public'
+import { hasOpenableExtension } from './utils/openableName.ts'
 
-const supportedMimes: string[] = loadState('office', 'supported-mimes', [])
+const supportedExtensions: string[] = loadState('office', 'supported-extensions', [])
 
 registerFileAction({
 	id: 'office-open',
@@ -29,7 +30,14 @@ registerFileAction({
 		if ((node.permissions & Permission.READ) === 0) {
 			return false
 		}
-		return supportedMimes.includes(node.mime ?? '')
+		// Folders can be named like files, and deleted files keep their names in the trash,
+		// whose nodes aren't under /files.
+		if (node.type !== FileType.File || !node.root?.startsWith('/files')) {
+			return false
+		}
+		// Not node.extension, which comes from the address: for a link to a single file that ends
+		// in the link's token.
+		return hasOpenableExtension(node.displayname ?? '', supportedExtensions)
 	},
 
 	exec: async ({ nodes }) => {

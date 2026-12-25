@@ -16,6 +16,7 @@ use OCA\Office\Service\DiscoveryFetchLog;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorServerClient;
 use OCA\Office\Service\EditorSettingsWriter;
+use OCP\Files\IMimeTypeDetector;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
@@ -186,6 +187,7 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 			Server::get(LoggerInterface::class),
 			Server::get(WindowClaims::class),
 			Server::get(DiscoveryFetchLog::class),
+			Server::get(IMimeTypeDetector::class),
 		);
 
 		$this->assertFalse($discovery->refresh(force: true));
@@ -226,6 +228,7 @@ class WopiUnknownEditorTest extends IntegrationTestCase {
 			Server::get(LoggerInterface::class),
 			Server::get(WindowClaims::class),
 			Server::get(DiscoveryFetchLog::class),
+			Server::get(IMimeTypeDetector::class),
 		);
 		$this->assertTrue($request->isAvailable());
 		$keys = $request->getProofKeys();
