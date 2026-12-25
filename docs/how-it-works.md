@@ -112,11 +112,14 @@ In any doubt a version is made, also if something can't be read. Collabora's sav
 
 What this doesn't do (read):
 
+- Text that is typed, saved by the timer and deleted again within the hour is in no version. That is the price of one version an hour.
 - The version from before a session can still go early if named people and link visitors take turns saving for more than an hour, or if someone also changes the file outside the editor. The versions app also thins out versions without timed saves.
 - It can also go if the document stays open for more than an hour without a change and something is typed right before closing. The save on closing then leaves a version, and the versions app keeps only one an hour of those older than an hour (calculated).
 - An edit about a day later can cost it too: the versions app keeps only one a day of those older than a day, and that can be one from during the session (calculated).
 - In a file shared from another Nextcloud server, every save still leaves a version.
-- If a timed save breaks off while it is written, the newest version can be up to an hour old. The editor server still has the text, and the session's next save writes it. If the save on closing breaks off and has left no version, there is no next one: what was typed since the newest version can be lost.
+- If a timed save breaks off while it is written, the newest version can be up to an hour older than the last save, and after a pause much older by the clock. The editor server still has the text, and the session's next save writes it. If the save on closing breaks off and has left no version, there is no next one: what was typed since the newest version can be lost.
+- If the closing save of an old session reaches us late, after a newer session has saved, it can carry the newer save's time and replace it without a version. The newer session's own closing save brings the text back, unless that fails too (never seen).
+- A change made on the storage itself, past Nextcloud, is replaced without a version if the file has kept its time.
 - If someone names the current version at the very moment a save is written, the name can end up on the new content.
 - If someone opens the version list at the very moment such a save is written, the current content can be listed without the name of who saved it.
 
