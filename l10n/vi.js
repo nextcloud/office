@@ -6,6 +6,7 @@ OC.L10N.register(
     "Presentations" : "Bản trình chiếu",
     "Office" : "Văn phòng",
     "Shared" : "Đã chia sẻ",
+    "Shared by {owner}" : "Được chia sẻ bởi {owner}",
     "Create new" : "Tạo mới",
     "Blank" : "Trống",
     "Search {category}" : "Tìm kiếm {category}",

@@ -11,6 +11,8 @@ OC.L10N.register(
     "Retry" : "ניסיון חוזר",
     "All" : "הכול",
     "Starred" : "מסומן בכוכב",
+    "Switch to grid view" : "מעבר לתצוגת רשת",
+    "Switch to list view" : "מעבר לתצוגת רשימה",
     "No {category} found" : "לא נמצא {category}",
     "Create" : "יצירה",
     "Filename" : "שם קובץ",
