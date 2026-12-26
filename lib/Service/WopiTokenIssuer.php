@@ -41,21 +41,18 @@ class WopiTokenIssuer {
 	 *
 	 * @param int $fileId NC file ID
 	 * @param bool $readOnly the user asked not to change the file: the session gets no write right
+	 * @param ?Node[] $nodes what nodesForUser() gave, so that a caller who already decided something
+	 *                       from them gets a session on those same paths, without looking the file up again
 	 * @throws NotPermittedException if the file is unreadable or the user has no access
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
-	public function forUser(int $fileId, bool $readOnly = false): IssuedToken {
-		return $this->openForUser((string)$this->userId, $fileId, null, $readOnly);
+	public function forUser(int $fileId, bool $readOnly = false, ?array $nodes = null): IssuedToken {
+		return $this->openForUser((string)$this->userId, $fileId, null, $readOnly, $nodes ?? $this->nodesForUser($fileId));
 	}
 
-	/**
-	 * The path forUser() would open the session through, which decides the file's name and whether the
-	 * user may write: the same file can reach a user along several paths.
-	 *
-	 * @throws NotPermittedException if the file is unreadable or the user has no access
-	 */
-	public function fileForUser(int $fileId): File {
-		return self::preferred($this->nodesFor((string)$this->userId, $fileId));
+	/** @return Node[] every path the file reaches the logged-in user along */
+	public function nodesForUser(int $fileId): array {
+		return $this->nodesFor((string)$this->userId, $fileId);
 	}
 
 	/**
@@ -67,16 +64,17 @@ class WopiTokenIssuer {
 	 * @throws NotPermittedException if the editor can't reach the new file
 	 */
 	public function forCopy(Wopi $creator, File $copy): IssuedToken {
-		return $this->openForUser((string)$creator->getEditorUid(), $copy->getId(), $creator, false);
+		$editorUid = (string)$creator->getEditorUid();
+		return $this->openForUser($editorUid, $copy->getId(), $creator, false, $this->nodesFor($editorUid, $copy->getId()));
 	}
 
 	/**
 	 * @param ?Wopi $creator the session this one must end no later than and takes its address from, if any
+	 * @param Node[] $nodes every path the file reaches the editor along
 	 * @throws NotPermittedException
 	 */
-	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator, bool $readOnly): IssuedToken {
+	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator, bool $readOnly, array $nodes): IssuedToken {
 		$serverHost = $creator?->getServerHost() ?? '';
-		$nodes = $this->nodesFor($editorUid, $fileId);
 		$file = self::preferred($nodes);
 
 		$ceiling = self::ceiling(!$readOnly && $file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);

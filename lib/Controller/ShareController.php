@@ -19,6 +19,7 @@ use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\EditWarning;
+use OCA\Office\Service\PreferredFileNode;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -36,6 +37,7 @@ use OCP\AppFramework\PublicShareController;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IConfig;
@@ -135,7 +137,8 @@ final class ShareController extends Controller {
 		// type that count are that path's: it can differ from the name in the link.
 		$user = $this->userSession->getUser();
 		try {
-			$ownFile = $user === null ? null : $this->ownFile($file->getId());
+			$ownNodes = $user === null ? [] : $this->ownNodes($file->getId());
+			$ownFile = PreferredFileNode::among($ownNodes);
 		} catch (\Throwable $e) {
 			// Not a reason to fall back to the link's access instead of their own.
 			$this->logger->error($e->getMessage(), ['exception' => $e]);
@@ -179,7 +182,7 @@ final class ShareController extends Controller {
 				// own folder. hideDownload is intentionally not applied — the share's download
 				// restriction targets unauthenticated third parties, not collaborators with
 				// direct NC access.
-				$issued = $this->tokenIssuer->forUser($file->getId(), $readOnly);
+				$issued = $this->tokenIssuer->forUser($file->getId(), $readOnly, $ownNodes);
 			} else {
 				// The link is their only access: a guest, or a logged-in visitor under their own
 				// name, gets a share-scoped token.
@@ -239,12 +242,12 @@ final class ShareController extends Controller {
 		return $response;
 	}
 
-	/** The path a visitor's own session would be issued through, or null where the link is their only access. */
-	private function ownFile(int $fileId): ?File {
+	/** @return Node[] the logged-in visitor's own paths to the file, none where the link is their only access */
+	private function ownNodes(int $fileId): array {
 		try {
-			return $this->tokenIssuer->fileForUser($fileId);
+			return $this->tokenIssuer->nodesForUser($fileId);
 		} catch (NotPermittedException) {
-			return null;
+			return [];
 		}
 	}
 

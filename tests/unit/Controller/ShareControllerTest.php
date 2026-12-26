@@ -145,7 +145,7 @@ final class ShareControllerTest extends TestCase {
 
 	/** A logged-in visitor whose own folder doesn't hold the file. */
 	private function withoutOwnAccess(): void {
-		$this->tokenIssuer->method('fileForUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->method('nodesForUser')->willReturn([]);
 		$this->tokenIssuer->expects($this->never())->method('forUser');
 	}
 
@@ -154,7 +154,8 @@ final class ShareControllerTest extends TestCase {
 		$own = $this->createMock(File::class);
 		$own->method('getName')->willReturn($name);
 		$own->method('isUpdateable')->willReturn($updateable);
-		$this->tokenIssuer->method('fileForUser')->with(82)->willReturn($own);
+		$own->method('isReadable')->willReturn(true);
+		$this->tokenIssuer->method('nodesForUser')->with(82)->willReturn([$own]);
 	}
 
 	/** A link that allows editing, to a file its owner can write. */
@@ -261,7 +262,7 @@ final class ShareControllerTest extends TestCase {
 		if ($passwordPending) {
 			$this->passwordProtected();
 		}
-		$this->tokenIssuer->method('fileForUser')->willThrowException(new \RuntimeException('storage gone'));
+		$this->tokenIssuer->method('nodesForUser')->willThrowException(new \RuntimeException('storage gone'));
 		$this->tokenIssuer->expects($this->never())->method('forUser');
 		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 
@@ -271,6 +272,30 @@ final class ShareControllerTest extends TestCase {
 		if (!$passwordPending) {
 			$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
 		}
+	}
+
+	/** A visitor whose own files can't be reached at all has the link only, like a guest. */
+	public function testAVisitorWhoseOwnLookupIsNotPermittedGetsTheLinksSession(): void {
+		$this->loggedInAs('Bob');
+		$this->tokenIssuer->method('nodesForUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+		$this->tokenIssuer->expects($this->once())->method('forShareLink')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	public function testTheVisitorsSessionIsIssuedFromTheOneLookupTheWarningWasDecidedOn(): void {
+		$this->loggedInAs('Bob');
+		$own = $this->createMock(File::class);
+		$own->method('getName')->willReturn('letter.odt');
+		$own->method('isReadable')->willReturn(true);
+		$own->method('isUpdateable')->willReturn(true);
+		$this->tokenIssuer->expects($this->once())->method('nodesForUser')->with(82)->willReturn([$own]);
+		$this->tokenIssuer->expects($this->once())->method('forUser')->with(82, false, [$own])->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->controller->openShare('shareTok');
 	}
 
 	/** Their session is their own, so their own rights decide, not the link's. */

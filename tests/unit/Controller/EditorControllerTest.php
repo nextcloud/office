@@ -49,6 +49,9 @@ final class EditorControllerTest extends TestCase {
 	private bool $updateable = true;
 	/** The path the session would be issued through, where it isn't the first one. */
 	private ?File $sessionFile = null;
+	private int $lookups = 0;
+	/** @var ?array<mixed> the paths the session was issued from */
+	private ?array $issuedFrom = null;
 	/** @var list<array{int, bool}> The sessions issued: file and whether read-only was asked for. */
 	private array $issued = [];
 	private bool $phone = false;
@@ -71,6 +74,7 @@ final class EditorControllerTest extends TestCase {
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
 		$file->method('getName')->willReturnCallback(fn (): string => $this->fileName);
+		$file->method('isReadable')->willReturn(true);
 		$file->method('isUpdateable')->willReturnCallback(fn (): bool => $this->updateable);
 
 		$userFolder = $this->createMock(Folder::class);
@@ -86,9 +90,13 @@ final class EditorControllerTest extends TestCase {
 
 		$this->tokenIssuer = $tokenIssuer = $this->createMock(WopiTokenIssuer::class);
 		$this->editing = EditingState::on();
-		$tokenIssuer->method('fileForUser')->with(82)->willReturnCallback(fn (): File => $this->sessionFile ?? $file);
-		$tokenIssuer->method('forUser')->willReturnCallback(function (int $fileId, bool $readOnly = false) use ($wopi): IssuedToken {
+		$tokenIssuer->method('nodesForUser')->with(82)->willReturnCallback(function () use ($file): array {
+			$this->lookups++;
+			return [$this->sessionFile ?? $file];
+		});
+		$tokenIssuer->method('forUser')->willReturnCallback(function (int $fileId, bool $readOnly = false, ?array $nodes = null) use ($wopi): IssuedToken {
 			$this->issued[] = [$fileId, $readOnly];
+			$this->issuedFrom = $nodes;
 			return new IssuedToken($wopi, 'tok123');
 		});
 
@@ -154,6 +162,18 @@ final class EditorControllerTest extends TestCase {
 			'read only, phone' => [false, true, 'view?mobile=1&'],
 			'can write, phone' => [true, true, 'edit?mobile=1&'],
 		];
+	}
+
+	public function testTheSessionIsIssuedFromTheOneLookupTheWarningWasDecidedOn(): void {
+		$this->sessionFile = $this->createMock(File::class);
+		$this->sessionFile->method('getName')->willReturn('letter.docx');
+		$this->sessionFile->method('isReadable')->willReturn(true);
+		$this->sessionFile->method('isUpdateable')->willReturn(true);
+
+		$this->controller->open(82);
+
+		$this->assertSame(1, $this->lookups);
+		$this->assertSame([$this->sessionFile], $this->issuedFrom);
 	}
 
 	/** A session that can't write opens the editor's view action, and a phone its mobile editor. */
@@ -237,6 +257,7 @@ final class EditorControllerTest extends TestCase {
 	public function testNamesTheFileAsThePathTheSessionIsIssuedThroughDoes(): void {
 		$this->sessionFile = $this->createMock(File::class);
 		$this->sessionFile->method('getName')->willReturn('renamed by the recipient.docx');
+		$this->sessionFile->method('isReadable')->willReturn(true);
 		$this->sessionFile->method('isUpdateable')->willReturn(true);
 		$this->discoveryService->method('buildEditorUrl')
 			->willReturn('https://office.example.com:8443/hosting/wopi/word/edit?wopisrc=x&access_token=tok123');

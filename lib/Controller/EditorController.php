@@ -19,6 +19,7 @@ use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
 use OCA\Office\Service\EditWarning;
+use OCA\Office\Service\PreferredFileNode;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -78,8 +79,10 @@ final class EditorController extends Controller {
 				return new JSONResponse(['error' => 'File not found'], \OCP\AppFramework\Http::STATUS_NOT_FOUND);
 			}
 
-			// The path the session is issued through: its name and permissions are the ones that count.
-			$file = $this->tokenIssuer->fileForUser($fileId);
+			// The path the session is issued through: its name and permissions are the ones that count. Looked
+			// up once, so the warning below is decided on the paths the session is issued from.
+			$nodes = $this->tokenIssuer->nodesForUser($fileId);
+			$file = PreferredFileNode::among($nodes) ?? throw new NotPermittedException();
 
 			if (!$this->discoveryService->ensureAvailable()) {
 				return new JSONResponse(['error' => 'Editor server unavailable'], \OCP\AppFramework\Http::STATUS_SERVICE_UNAVAILABLE);
@@ -100,7 +103,7 @@ final class EditorController extends Controller {
 				return $warning;
 			}
 
-			$issued = $this->tokenIssuer->forUser($fileId, EditWarning::asksForReadOnly($mode));
+			$issued = $this->tokenIssuer->forUser($fileId, EditWarning::asksForReadOnly($mode), $nodes);
 			$urlsrc = $this->actionChooser->choose($urlsrcs, $issued->session->ceiling());
 
 			$wopiSrc = $this->address->url($fileId);
