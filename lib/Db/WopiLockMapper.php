@@ -55,12 +55,15 @@ class WopiLockMapper extends QBMapper {
 
 	/**
 	 * LOCK: take the file's lock for $lockId, or extend it when $lockId already holds it.
-	 * An expired lock counts as none.
+	 * An expired lock counts as none, and what was saved under it isn't the new session's.
 	 */
 	public function lock(int $fileId, string $lockId, int $seconds = self::LOCK_TTL): ?string {
 		$now = $this->timeFactory->getTime();
 		$qb = $this->db->getQueryBuilder();
+		$expired = $qb->getColumnName('expiry') . ' < ' . (string)$qb->createNamedParameter($now, IQueryBuilder::PARAM_INT);
 		$qb->update('office_wopi_locks')
+			// Set before expiry: MySQL works from left to right and would already see the new one.
+			->set('last_save', $qb->createFunction('CASE WHEN ' . $expired . ' THEN NULL ELSE ' . $qb->getColumnName('last_save') . ' END'))
 			->set('lock_id', $qb->createNamedParameter($lockId))
 			->set('expiry', $qb->createNamedParameter($now + $seconds, IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('fileid', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
@@ -110,12 +113,31 @@ class WopiLockMapper extends QBMapper {
 	}
 
 	/**
+	 * Notes the file's Version after a save under this lock. Does nothing if $lockId no longer holds it:
+	 * whoever does now hasn't made that save.
+	 */
+	public function rememberSave(int $fileId, string $lockId, string $version): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update('office_wopi_locks')
+			->set('last_save', $qb->createNamedParameter($version))
+			->where($this->heldBy($qb, $fileId, $lockId, $this->timeFactory->getTime()));
+		$qb->executeStatement();
+	}
+
+	/** What rememberSave() last noted in the time $lockId has held the lock, or null. */
+	public function lastSave(int $fileId, string $lockId): ?string {
+		$lock = $this->findByFileId($fileId);
+		return $lock !== null && !$lock->isExpired() && $lock->getLockId() === $lockId ? $lock->getLastSave() : null;
+	}
+
+	/**
 	 * UnlockAndRelock: replace the lock with $newLockId while $oldLockId holds it.
 	 */
 	public function relock(int $fileId, string $oldLockId, string $newLockId): ?string {
 		$now = $this->timeFactory->getTime();
 		$qb = $this->db->getQueryBuilder();
 		$qb->update('office_wopi_locks')
+			->set('last_save', $qb->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
 			->set('lock_id', $qb->createNamedParameter($newLockId))
 			->set('expiry', $qb->createNamedParameter($now + self::LOCK_TTL, IQueryBuilder::PARAM_INT))
 			->where($this->heldBy($qb, $fileId, $oldLockId, $now));

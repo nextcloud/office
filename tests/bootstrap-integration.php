@@ -58,6 +58,7 @@ require_once $nextcloudRoot . '/tests/bootstrap.php';
  */
 require_once __DIR__ . '/integration/StubEditor.php';
 require_once __DIR__ . '/integration/IntegrationTestCase.php';
+require_once __DIR__ . '/integration/SaveKind.php';
 require_once __DIR__ . '/integration/EditorProfile.php';
 require_once __DIR__ . '/integration/WopiSession.php';
 require_once __DIR__ . '/integration/ScenarioTestCase.php';

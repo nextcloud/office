@@ -10,10 +10,30 @@
 namespace OCA\Files_Versions\Versions {
 	interface IVersion {
 		public function getSourceFile(): \OCP\Files\FileInfo;
+
+		public function getTimestamp(): int;
+	}
+
+	/** Not an IVersion by its declaration, but what the version manager returns is both. */
+	interface IMetadataVersion {
+		public function getMetadataValue(string $key): ?string;
+	}
+
+	interface IVersionManager {
+		/** @return IVersion[] */
+		public function getVersionsForFile(\OCP\IUser $user, \OCP\Files\FileInfo $file): array;
 	}
 }
 
 namespace OCA\Files_Versions\Events {
+	class CreateVersionEvent extends \OCP\EventDispatcher\Event {
+		public function getNode(): \OCP\Files\Node {
+		}
+
+		public function disableVersions(): void {
+		}
+	}
+
 	class VersionRestoredEvent extends \OCP\EventDispatcher\Event {
 		public function getVersion(): \OCA\Files_Versions\Versions\IVersion {
 		}

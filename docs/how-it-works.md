@@ -90,7 +90,39 @@ PutFile works in this order:
    - after it arrived, while it waited or its body was copied: the save gets 409 and the change stays. The closing save is written all the same.
 
    This keeps an older save from replacing a newer one: Euro-Office sends the closing save without waiting for the answer to an earlier one (read, 9.3.10). The closing save contains all the earlier ones of its session, so it also brings the text of a save that got 409. It can't be told apart from a save of a session opened while it waited ([limit](#the-limits-that-matter-most)).
-6. It writes in the scope of our own Files lock, so that lock doesn't block it. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
+6. It writes in the scope of our own Files lock, so that lock doesn't block it. The save before it only becomes [a version](#versions-during-a-session) if it needs one. `EncryptionKeyLoader` works around a [server fault](#depending-on-others) with encrypted files.
+
+### Versions during a session
+
+If timed saves are switched on in Euro-Office, each of them would leave a version. The versions app thins those out, and the one from before the session can be gone after little more than an hour (calculated from the server's rule). So a timed save makes no version of what it replaces if all of this is true:
+
+- The editor started from what is in the file: the save has the file's timestamp.
+- That content is the last timed save of the same session, which lasts for as long as its lock does: until the UNLOCK or, if there is none, for 30 minutes after the editor last took or refreshed it. `office_wopi_locks` holds the file's Version after that save.
+- The newest version before it is less than an hour older.
+- It is in the version list, and nobody has given it a name.
+- If the save has no acting user, the list names no author for it. The new content takes over its entry, and would otherwise go under someone else's name.
+
+Euro-Office marks a timed save with `X-LOOL-WOPI-IsAutosave: true`. It never sends `false`, but leaves the header out (measured, 9.3.10), so a save without that mark leaves a version, such as one from the Save button.
+
+The save on closing follows the same rule if nothing was typed since the last save: `X-LOOL-WOPI-IsModifiedByUser` is then missing, and the document is the same as before (measured, 9.3.10). A change to the file after that save arrived always gets a version. If something was typed, the save always leaves one, because Euro-Office doesn't send it again if its write breaks off. Neither counts as the session's last save: a session opened meanwhile has the same lock ID, and its first save would otherwise replace the text without a version. The same goes for a save written over a change made elsewhere, so the next one leaves one version more.
+
+In any doubt a version is made, also if something can't be read. Collabora's saves aren't covered yet.
+
+`SessionVersions` decides when the versions app asks, with an event of its own (`CreateVersionEvent`). By then the file is locked for the write, so no upload can get in between. That event isn't part of the server's public interface. If it stops coming, every save leaves a version again, and office logs a warning once a day.
+
+What this doesn't do (read):
+
+- Text that is typed, saved by the timer and deleted again within the hour is in no version. That is the price of one version an hour.
+- The version from before a session can still go early if named people and link visitors take turns saving for more than an hour, or if someone also changes the file outside the editor. The versions app also thins out versions without timed saves.
+- It can also go if the document stays open for more than an hour without a change and something is typed right before closing. The save on closing then leaves a version, and the versions app keeps only one an hour of those older than an hour (calculated).
+- An edit about a day later can cost it too: the versions app keeps only one a day of those older than a day, and that can be one from during the session (calculated).
+- In a file shared from another Nextcloud server, every save still leaves a version.
+- Under per-user encryption keys, a save by the owner or by someone the file is shared with makes all earlier versions unreadable, unless the file has a share link. That is the same without this rule (measured, see [the limits](#the-limits-that-matter-most)).
+- If a timed save breaks off while it is written, the newest version can be up to an hour older than the last save, and after a pause much older by the clock. The editor server still has the text, and the session's next save writes it. If the save on closing breaks off and has left no version, there is no next one: what was typed since the newest version can be lost.
+- If the closing save of an old session reaches us late, after a newer session has saved, it can carry the newer save's time and replace it without a version. The newer session's own closing save brings the text back, unless that fails too (never seen).
+- A change made on the storage itself, past Nextcloud, is replaced without a version if the file has kept its time.
+- If someone names the current version at the very moment a save is written, the name can end up on the new content.
+- If someone opens the version list at the very moment such a save is written, the current content can be listed without the name of who saved it.
 
 ### Save As, rename and Version
 
@@ -109,6 +141,7 @@ Sessions end early when the file, share or user is deleted. `CleanupJob` removes
 - `EditorActionChooser`: which action to open.
 - `DiscoveryService`: the shape of the editor's address, including the spelling of the WOPISrc parameter.
 - `editorMessages.ts`: messages between page and editor.
+- `TimedSave`: which saves Euro-Office makes by itself.
 - `ClosingSave`: which save is the last one of its session.
 - `WopiController`: the choice made for an outdated save, which should move out, and flags sent in both editors' spelling. Before the [conflict copy](design.md#decided-not-built) is built, the class will be split into one class per job, without changing behaviour.
 
@@ -150,7 +183,7 @@ These come on top of the gaps in the table above, and the list isn't complete.
 - Saves are refused once the session has expired ([planned change](design.md#decided-not-built)).
 - The editor page doesn't notice when Nextcloud can't be reached ([planned change](design.md#decided-not-built)).
 - After the editor's address changes, open documents can't be saved until discovery has been read from the new address. If a different editor with its own keys answers there, saves from the previous one stay refused.
-- Under per-user encryption keys, a save can lose or damage the earlier version. The setup checks warn about it ([why it's allowed](design.md#other-decisions)).
+- Under per-user encryption keys, a save by the owner or by someone the file is shared with makes all earlier versions unreadable, and a later upload doesn't bring them back (measured). If the file has a share link, they stay readable. With or without a link, a save by someone the file is shared with leaves no version of what it replaces. The setup checks warn about it ([why it's allowed](design.md#other-decisions)).
 - Writes the server doesn't report, such as those made directly on the storage, change Version only through time or size. Euro-Office's viewers ignore Version anyway (read).
 - OpenDocument files open for editing in Euro-Office ([planned change](design.md#decided-not-built)).
 - Restoring a version while the document is open fails, because the versions app allows it only for apps it names (tried once).

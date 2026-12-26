@@ -67,7 +67,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 			'X-WOPI-Override' => 'PUT',
 			'X-WOPI-Lock' => (string)$session->lockId(),
 			'X-LOOL-WOPI-Timestamp' => $info['LastModifiedTime'],
-		]];
+		] + $session->profile->saveHeaders(SaveKind::Timed)];
 		[$received, $response] = $this->whileDownloading($this->u1, '/reports/owner-name.odt', $save);
 
 		$this->assertStatus(200, $response, 'PutFile');
@@ -143,7 +143,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	#[DataProvider('setups')]
 	public function testASaveSentOnClosingIsWrittenAfterANewerOneToo(string $setup): void {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), $setup);
-		$save[1]['X-LOOL-WOPI-IsExitSave'] = 'true';
+		$save = self::onClosing($save);
 
 		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file));
 
@@ -160,8 +160,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	#[DataProvider('arrivals')]
 	public function testOfTwoWaitingSavesTheClosingOneIsWhatStays(float $after): void {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
-		$closing = $save;
-		$closing[1]['X-LOOL-WOPI-IsExitSave'] = 'true';
+		$closing = self::onClosing($save);
 		$closed = null;
 
 		$earlier = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, function () use (&$closed, $closing, $after): void {
@@ -177,7 +176,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 	/** A large file on slow storage. Euro-Office 9.3.10 doesn't send the closing save again (read), and nobody would be told. */
 	public function testTheClosingSaveWaitsLongerThanUsualForAnotherSaveBeingWritten(): void {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
-		$save[1]['X-LOOL-WOPI-IsExitSave'] = 'true';
+		$save = self::onClosing($save);
 
 		$response = $this->whileAnotherSaveIsWritten($file, $save, seconds: 7);
 
@@ -196,7 +195,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
 		$this->assertStatus(409, $this->whileLocked($file, ILockingProvider::LOCK_SHARED, $save, fn () => $this->change($file)), 'the earlier PutFile');
 
-		$closing = static::$http->post($save[0], ['headers' => ['X-LOOL-WOPI-IsExitSave' => 'true'] + $save[1], 'body' => 'all of the text']);
+		$closing = static::$http->post($save[0], ['headers' => self::onClosing($save)[1], 'body' => 'all of the text']);
 
 		$this->assertStatus(200, $closing, 'the closing PutFile');
 		$this->assertSame('all of the text', $this->davContent($this->u1, '/reports/owner-name.odt'));
@@ -214,7 +213,7 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 			$this->markTestSkipped('A save can lose the earlier version then: see the limits in docs/how-it-works.md.');
 		}
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'owner');
-		$closing = [$save[0], ['X-LOOL-WOPI-IsExitSave' => 'true'] + $save[1]];
+		$closing = self::onClosing($save);
 		$locks = $this->sharedLocks();
 		$key = 'office/saving/' . $file->getId();
 		$sameSecond = false;
@@ -376,7 +375,18 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 			'X-WOPI-Override' => 'PUT',
 			'X-WOPI-Lock' => (string)$session->lockId(),
 			$editor->timestampHeader => $info['LastModifiedTime'],
-		]]];
+		] + $editor->saveHeaders(SaveKind::Timed)]];
+	}
+
+	/**
+	 * The same save from Euro-Office, sent on closing.
+	 *
+	 * @param array{string, array<string, string>} $save
+	 * @return array{string, array<string, string>}
+	 */
+	private static function onClosing(array $save): array {
+		$editor = EditorProfile::euroOffice();
+		return [$save[0], $editor->saveHeaders(SaveKind::Closing) + array_diff_key($save[1], $editor->saveHeaders(SaveKind::Timed))];
 	}
 
 	/** As the web server keeps its locks: the server's test bootstrap has this process keep them in memory. */

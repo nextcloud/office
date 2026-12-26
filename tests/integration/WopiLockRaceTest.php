@@ -9,11 +9,14 @@ declare(strict_types=1);
 
 namespace OCA\Office\Tests\Integration;
 
+use OC\Files\Node\HookConnector;
+use OCA\Files_Versions\Events\CreateVersionEvent;
 use OCA\Office\Controller\WopiController;
 use OCA\Office\Db\WopiLockMapper;
 use OCA\Office\Db\WopiMapper;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Listener\CreateVersionListener;
 use OCA\Office\Middleware\WopiGateMiddleware;
 use OCA\Office\Service\EncryptionKeyLoader;
 use OCA\Office\Service\ExpiredLocks;
@@ -24,7 +27,9 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
+use OCA\Office\Service\SessionVersions;
 use OCA\Office\Service\Sleeper;
+use OCA\Office\Service\VersionList;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
@@ -34,6 +39,7 @@ use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Cache\IFileAccess;
 use OCP\Files\IFilenameValidator;
 use OCP\Files\IRootFolder;
@@ -62,6 +68,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	private array $fileIds = [];
 
 	protected function tearDown(): void {
+		\OC_Hook::clear();
 		$this->closeConnections();
 		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
 		$qb->delete('office_wopi_locks')
@@ -212,6 +219,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		return [
 			'before it looks at the file again' => [1],
 			'between its last check and its write' => [2],
+			'after it has read what the session saved last' => [3],
 		];
 	}
 
@@ -221,7 +229,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$fileId = $this->newFile();
 		$this->insertLock($fileId, 'lock-a', time() + 600);
 
-		[$earlier, $closing] = $this->interleave($fileId, self::save('earlier'), self::save('closing', closing: true), $afterQueries);
+		[$earlier, $closing] = $this->interleave($fileId, $this->save($fileId, 'earlier'), $this->save($fileId, 'closing', SaveKind::Closing), $afterQueries);
 
 		if ($closing->getStatus() === Http::STATUS_OK) {
 			$this->assertSame(Http::STATUS_CONFLICT, $earlier->getStatus());
@@ -232,6 +240,84 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			$this->assertSame(Http::STATUS_OK, $earlier->getStatus());
 			$this->assertSame('earlier', $this->contentOf($fileId));
 		}
+	}
+
+	/** @return array<string, array{?int, bool}> after how many of the save's queries on the lock table the upload ends, and whether what the save replaces is kept */
+	public static function momentsForAnUpload(): array {
+		return [
+			// Control: the save replaces only the session's own content.
+			'no upload' => [null, false],
+			'after it has read what the session saved last, and before the versions app asks' => [3, true],
+		];
+	}
+
+	/** Too late for the save to be refused, and nothing keeps an upload out before the write has the file's lock. */
+	#[DataProvider('momentsForAnUpload')]
+	public function testAnUploadThatASaveReplacesStaysAsAVersion(?int $afterQueries, bool $kept): void {
+		$this->skipIfVersionsBecomeUnreadable();
+		// The bootstrap clears the server's hooks, without which no write in this process leaves a version.
+		Server::get(HookConnector::class)->viewToNode();
+		$fileId = $this->newFile();
+		$this->fileById($fileId)->touch(time() - 1800);
+		$this->insertLock($fileId, 'lock-a', time() + 600);
+		$connection = Server::get(IDBConnection::class);
+		$this->assertSame(Http::STATUS_OK, $this->send($connection, $fileId, $this->tokenFor($fileId), $this->save($fileId, 'first'))->getStatus());
+		$this->assertSame(['a document'], $this->versionsOf($fileId));
+		if ($afterQueries !== null) {
+			$connection = $this->appConnectionThen(fn () => $this->fileById($fileId)->putContent('uploaded'), $afterQueries);
+		}
+
+		$save = $this->send($connection, $fileId, $this->tokenFor($fileId), $this->save($fileId, 'second'));
+
+		$this->assertSame(Http::STATUS_OK, $save->getStatus());
+		$this->assertSame('second', $this->contentOf($fileId));
+		$this->assertSame($kept, in_array('uploaded', $this->versionsOf($fileId), true));
+		$this->assertNotContains('second', $this->versionsOf($fileId));
+		if ($afterQueries === null) {
+			$this->assertSame(['a document'], $this->versionsOf($fileId));
+		}
+	}
+
+	/** The newer save has the same lock ID, and the closing one arrived first. */
+	#[DataProvider('momentsInASave')]
+	public function testANewerSessionsSaveDuringAClosingSaveIsNeverLost(int $afterQueries): void {
+		$this->skipIfVersionsBecomeUnreadable();
+		Server::get(HookConnector::class)->viewToNode();
+		$fileId = $this->newFile();
+		$this->fileById($fileId)->touch(time() - 1800);
+		$this->insertLock($fileId, 'lock-a', time() + 600);
+		$this->assertSame(Http::STATUS_OK, $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'first'))->getStatus());
+
+		$newerSave = $this->save($fileId, 'newer');
+		[$closing, $newer] = $this->interleave($fileId, $this->save($fileId, 'first', SaveKind::ClosingUnchanged), $newerSave, $afterQueries, sleeper: Server::get(Sleeper::class));
+
+		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
+		$this->assertNotSame(Server::get(FileVersion::class)->of($this->fileById($fileId)), Server::get(WopiLockMapper::class)->lastSave($fileId, 'lock-a'), "the closing save doesn't pass for the newer session's own");
+		if ($newer->getStatus() === Http::STATUS_OK) {
+			$this->assertContains('newer', $this->versionsOf($fileId));
+		} else {
+			// Kept out until the closing one is done. The editor sends it again, with the time it knew.
+			$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $newer->getStatus());
+			$this->assertGreaterThan(1, $afterQueries, 'before that, nothing keeps it out');
+			$this->assertSame('first', $this->contentOf($fileId));
+			$again = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $newerSave, Server::get(Sleeper::class));
+			$this->assertSame(Http::STATUS_OK, $again->getStatus());
+			$this->assertSame('newer', $this->contentOf($fileId));
+			$this->assertSame(['a document', 'first'], $this->versionsOf($fileId));
+		}
+	}
+
+	/** @return list<string> what the stored versions hold, oldest first */
+	private function versionsOf(int $fileId): array {
+		$name = $this->fileById($fileId)->getName() . '.v';
+		$versions = [];
+		foreach (static::$userFolder->getParent()->get('files_versions')->getDirectoryListing() as $version) {
+			if (str_starts_with($version->getName(), $name)) {
+				$versions[(int)substr($version->getName(), strlen($name))] = $version->getContent();
+			}
+		}
+		ksort($versions);
+		return array_values($versions);
 	}
 
 	/** @return array<string, array{int}> during which of the earlier save's pauses the closing one is written */
@@ -251,11 +337,11 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$sleeper->method('sleep')->willReturnCallback(function () use (&$pauses, &$closing, $pause, $file, $fileId): void {
 			if (++$pauses === $pause) {
 				$file->unlock(ILockingProvider::LOCK_SHARED);
-				$closing = $this->send($this->newConnection(), $fileId, $this->tokenFor($fileId), self::save('closing', closing: true));
+				$closing = $this->send($this->newConnection(), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'closing', SaveKind::Closing));
 			}
 		});
 
-		$earlier = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), self::save('earlier'), $sleeper);
+		$earlier = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'earlier'), $sleeper);
 
 		$this->assertSame(Http::STATUS_OK, $closing?->getStatus());
 		$this->assertSame(Http::STATUS_CONFLICT, $earlier->getStatus());
@@ -281,7 +367,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			}
 		});
 
-		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), self::save('saved'), $sleeper);
+		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'saved'), $sleeper);
 
 		$this->assertSame(Http::STATUS_OK, $save->getStatus());
 		$this->assertSame($newPath, $this->fileById($fileId)->getPath());
@@ -289,9 +375,16 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		$this->assertFalse(static::$userFolder->nodeExists(basename($oldPath)), 'nothing is written under the old name');
 	}
 
-	/** @return array<string, string> the headers of a save from Euro-Office */
-	private static function save(string $body, bool $closing = false): array {
-		return ['X-WOPI-Override' => 'PUT', 'X-WOPI-Lock' => 'lock-a', 'X-LOOL-WOPI-IsExitSave' => $closing ? 'true' : 'false', 'Content-Length' => (string)strlen($body), 'X-Test-Body' => $body];
+	/** @return array<string, string> the headers of a save from Euro-Office that knows the file as it is now */
+	private function save(int $fileId, string $body, SaveKind $kind = SaveKind::Timed): array {
+		$editor = EditorProfile::euroOffice();
+		return [
+			'X-WOPI-Override' => 'PUT',
+			'X-WOPI-Lock' => 'lock-a',
+			$editor->timestampHeader => gmdate('Y-m-d\TH:i:s.000\Z', $this->fileById($fileId)->getMTime()),
+			'Content-Length' => (string)strlen($body),
+			'X-Test-Body' => $body,
+		] + $editor->saveHeaders($kind);
 	}
 
 	/** An editor refused the lock would open the document read-only. */
@@ -456,17 +549,17 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	 * @param ?\Closure(): void $afterB
 	 * @return array{Response, Response}
 	 */
-	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1, ?\Closure $afterB = null): array {
+	private function interleave(int $fileId, array $headersA, array $headersB, int $afterQueries = 1, ?\Closure $afterB = null, ?Sleeper $sleeper = null): array {
 		$file = $this->fileById($fileId);
 		$tokenA = $this->generateToken($file)->token();
 		$tokenB = $this->generateToken($file)->token();
 
 		$responseB = null;
-		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB, $afterB): void {
-			$responseB = $this->send($this->newConnection(), $fileId, $tokenB, $headersB);
+		$sendB = function () use (&$responseB, $fileId, $tokenB, $headersB, $afterB, $sleeper): void {
+			$responseB = $this->send($this->newConnection(), $fileId, $tokenB, $headersB, $sleeper);
 			$afterB?->__invoke();
 		};
-		$responseA = $this->send($this->appConnectionThen($sendB, $afterQueries), $fileId, $tokenA, $headersA);
+		$responseA = $this->send($this->appConnectionThen($sendB, $afterQueries), $fileId, $tokenA, $headersA, $sleeper);
 
 		$this->assertInstanceOf(Response::class, $responseB, "request B didn't run: request A made no query on the lock table");
 		return [$responseA, $responseB];
@@ -484,7 +577,11 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		});
 		$request->method('getHeader')->willReturnCallback(static fn (string $name): string => $headers[$name] ?? '');
 		$locks = new WopiLockMapper($connection, Server::get(ITimeFactory::class));
-		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class)), new ReaderWait(Server::get(ILockingProvider::class), $sleeper ?? $this->createMock(Sleeper::class), Server::get(ITimeFactory::class), Server::get(LoggerInterface::class))) extends WopiController {
+		$sessionVersions = new SessionVersions($locks, Server::get(FileVersion::class), Server::get(VersionList::class), Server::get(IUserSession::class), Server::get(LoggerInterface::class), Server::get(LogThrottle::class));
+		// On a server the listener gets the same object as the controller.
+		$listener = (new CreateVersionListener($sessionVersions))->handle(...);
+		Server::get(IEventDispatcher::class)->addListener(CreateVersionEvent::class, $listener);
+		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class)), new ReaderWait(Server::get(ILockingProvider::class), $sleeper ?? $this->createMock(Sleeper::class), Server::get(ITimeFactory::class), Server::get(LoggerInterface::class)), $sessionVersions) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://temp', 'r+b');
@@ -511,6 +608,8 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 			return $controller->$action($fileId);
 		} catch (WopiRequestRefused $e) {
 			return $gate->afterException($controller, $action, $e);
+		} finally {
+			Server::get(IEventDispatcher::class)->removeListener(CreateVersionEvent::class, $listener);
 		}
 	}
 

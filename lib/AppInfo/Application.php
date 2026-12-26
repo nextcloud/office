@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace OCA\Office\AppInfo;
 
+use OCA\Files_Versions\Events\CreateVersionEvent;
 use OCA\Files_Versions\Events\VersionRestoredEvent;
 use OCA\Office\Capabilities;
 use OCA\Office\Listener\AppDisabledListener;
 use OCA\Office\Listener\AppMenuActionListener;
+use OCA\Office\Listener\CreateVersionListener;
 use OCA\Office\Listener\FileCreatedFromTemplateListener;
 use OCA\Office\Listener\FileWrittenListener;
 use OCA\Office\Listener\LoadAdditionalScriptsListener;
@@ -66,8 +68,9 @@ final class Application extends App implements IBootstrap {
 		$context->registerEventListener(NodeDeletedEvent::class, NodeDeletedListener::class);
 		// Ahead of other apps' listeners: one that fails keeps those after it from running.
 		$context->registerEventListener(NodeWrittenEvent::class, FileWrittenListener::class, 1000);
-		// The event of an app that may not be there; then nothing sends it.
+		// The events of an app that may not be there; then nothing sends them.
 		$context->registerEventListener(VersionRestoredEvent::class, FileWrittenListener::class, 1000);
+		$context->registerEventListener(CreateVersionEvent::class, CreateVersionListener::class);
 		$context->registerEventListener(ShareDeletedEvent::class, ShareDeletedListener::class);
 		$context->registerEventListener(BeforeUserDeletedEvent::class, UserDeletedListener::class);
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);

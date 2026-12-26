@@ -16,6 +16,7 @@ use OCA\Office\Exception\RelativeTargetExistsException;
 use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\ClosingSave;
 use OCA\Office\Http\SpooledBody;
+use OCA\Office\Http\TimedSave;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
@@ -27,6 +28,7 @@ use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\ReaderWait;
 use OCA\Office\Service\RelativeFileCreator;
 use OCA\Office\Service\SaveLock;
+use OCA\Office\Service\SessionVersions;
 use OCA\Office\Service\WopiFileLocation;
 use OCA\Office\Service\WopiSessionAccess;
 use OCA\Office\Wopi\Rights;
@@ -86,6 +88,7 @@ class WopiController extends Controller {
 		private FileVersion $fileVersion,
 		private SaveLock $saveLock,
 		private ReaderWait $readerWait,
+		private SessionVersions $sessionVersions,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -396,10 +399,23 @@ class WopiController extends Controller {
 			$body = $spooled->stream;
 			// The second try of a save writes the whole body too.
 			rewind($body);
-			$this->writeWithLock($file, function () use ($file, $body): void {
-				$this->encryptionKeyLoader->beforeOverwrite($file);
-				$file->putContent($body);
-			});
+			$write = function () use ($file, $body): void {
+				$this->writeWithLock($file, function () use ($file, $body): void {
+					$this->encryptionKeyLoader->beforeOverwrite($file);
+					$file->putContent($body);
+				});
+			};
+			// With any other timestamp, the editor didn't start from what is in the file now.
+			$isCurrent = $loolTimestamp !== '' && $this->isCurrentTimestamp($loolTimestamp, $file);
+			$isTimed = TimedSave::is($this->request);
+			// Unlike a timed save, a closing one isn't refused above if the file changed since it arrived.
+			$isUnchanged = ClosingSave::isUnchanged($this->request) && !$this->changedSince($versionOnArrival, $timeOnArrival, $file);
+			// A document is never empty, so an empty body is no ordinary save.
+			if ($saveLock === null && $spooled->size > 0 && $isCurrent && ($isTimed || $isUnchanged)) {
+				$this->sessionVersions->write($file, $this->request->getHeader('X-WOPI-Lock'), $write, isLast: !$isTimed);
+			} else {
+				$write();
+			}
 			return $file;
 		} finally {
 			if ($saveLock !== null) {

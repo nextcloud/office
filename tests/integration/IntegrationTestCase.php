@@ -130,6 +130,13 @@ abstract class IntegrationTestCase extends TestCase {
 		return Server::get(IEncryptionManager::class)->isEnabled() && !Server::get(IAppConfig::class)->getValueBool('encryption', 'useMasterKey', true);
 	}
 
+	/** For tests that read versions after a save by the owner or by someone the file is shared with, in a file without a share link. */
+	protected function skipIfVersionsBecomeUnreadable(): void {
+		if ($this->hasPerUserKeys()) {
+			$this->markTestSkipped('With per-user encryption keys, no earlier version can be read after such a save: see the limits in docs/how-it-works.md.');
+		}
+	}
+
 	/** What $do returns, run as $uid with that person's key: with per-user encryption, their files can't be read without it. */
 	protected function withKeysOf(string $uid, string $password, \Closure $do): mixed {
 		$session = Server::get(IUserSession::class);

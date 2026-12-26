@@ -21,4 +21,12 @@ final class ClosingSave {
 	public static function is(IRequest $request): bool {
 		return $request->getHeader('X-LOOL-WOPI-IsExitSave') === 'true';
 	}
+
+	/**
+	 * Whether it also brings nothing new: Euro-Office 9.3.10 then leaves IsModifiedByUser out, and sends the
+	 * document of the last save again (measured). Anything else than "false" there counts as something new.
+	 */
+	public static function isUnchanged(IRequest $request): bool {
+		return self::is($request) && in_array($request->getHeader('X-LOOL-WOPI-IsModifiedByUser'), ['', 'false'], true) && !CollaboraSave::is($request);
+	}
 }
