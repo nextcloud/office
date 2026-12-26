@@ -5,6 +5,7 @@ OC.L10N.register(
     "Spreadsheets" : "Hamparan",
     "Presentations" : "Persembahan",
     "Office" : "Pejabat",
+    "Shared by {owner}" : "Dikongsi oleh {owner}",
     "Create new" : "Cipta baharu",
     "Blank" : "Kosong",
     "Search" : "Search",
