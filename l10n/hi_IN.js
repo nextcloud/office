@@ -5,6 +5,7 @@ OC.L10N.register(
     "Spreadsheets" : "स्प्रेडशीट",
     "Presentations" : "प्रस्तुतियाँ",
     "Office" : "ऑफ़िस",
+    "Shared by {owner}" : "{owner} द्वारा साझा किया गया",
     "Create new" : "नया बनाएँ",
     "Blank" : "रिक्त",
     "Search" : "खोजें",
