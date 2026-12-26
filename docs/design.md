@@ -68,6 +68,7 @@ These are on purpose.
 - **An editor without proof keys is accepted, with a warning,** because not every installation has them. If an editor stops publishing its keys at the same address, an administrator has to accept that first.
 - **One active editor for now.** Before the first release, sessions, locks, proof keys and stored editor details will each record which server they belong to, with one server as the default. Choosing between several comes later ([#224](https://github.com/nextcloud/office/issues/224)).
 - **No backup in the browser, for now.** We don't try to recover edits lost in a browser crash.
+- **Before someone who can write opens a file of certain types that saving can damage, a page asks whether to open it read-only.** It asks at every opening unless the address already carries an answer, and no answer gives anyone more rights than they had.
 
 ## Decided, not built
 
