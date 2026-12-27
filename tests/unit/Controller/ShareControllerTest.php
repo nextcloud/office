@@ -12,6 +12,7 @@ namespace OCA\Office\Tests\Unit\Controller;
 use OCA\Office\Controller\ShareController;
 use OCA\Office\Db\Wopi;
 use OCA\Office\Http\AccessTokenReader;
+use OCA\Office\Http\EditWarningResponder;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
@@ -21,6 +22,7 @@ use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\WopiAddresses;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\PublicShareController;
@@ -54,6 +56,10 @@ final class ShareControllerTest extends TestCase {
 	private Node $node;
 	private ?string $urlsrc = 'http://eo-internal/hosting/wopi/word/edit?<rs=DC_LLCC&>';
 	private bool $discoveryAvailable = true;
+	private string $fileName = 'report.docx';
+	private bool $updateable = false;
+	/** The type the editor's actions were looked up for. */
+	private ?string $askedExtension = null;
 	private bool $phone = false;
 	/** auto_logout as stored, or null for unset. */
 	private mixed $autoLogout = true;
@@ -71,7 +77,8 @@ final class ShareControllerTest extends TestCase {
 	protected function setUp(): void {
 		$file = $this->createMock(File::class);
 		$file->method('getId')->willReturn(82);
-		$file->method('getName')->willReturn('report.docx');
+		$file->method('getName')->willReturnCallback(fn (): string => $this->fileName);
+		$file->method('isUpdateable')->willReturnCallback(fn (): bool => $this->updateable);
 		$this->node = $file;
 
 		$this->share = $this->createMock(IShare::class);
@@ -105,14 +112,15 @@ final class ShareControllerTest extends TestCase {
 		$this->discoveryService = $this->createMock(DiscoveryService::class);
 		$this->discoveryService->method('ensureAvailable')->willReturnCallback(fn (): bool => $this->discoveryAvailable);
 		// One discovery read per open serves the support check and the choice of action.
-		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(
-			fn (): array => $this->urlsrc === null ? [] : [
+		$this->discoveryService->expects($this->atMost(1))->method('getUrlSrcs')->willReturnCallback(function (string $extension): array {
+			$this->askedExtension = $extension;
+			return $this->urlsrc === null ? [] : [
 				'edit' => $this->urlsrc,
 				'view' => str_replace('/edit?', '/view?', $this->urlsrc),
 				'mobileEdit' => str_replace('/edit?', '/edit?mobile=1&', $this->urlsrc),
 				'mobileView' => str_replace('/edit?', '/view?mobile=1&', $this->urlsrc),
-			],
-		);
+			];
+		});
 
 		$this->controller = new ShareController(
 			'office',
@@ -131,7 +139,196 @@ final class ShareControllerTest extends TestCase {
 			$this->systemConfig(),
 			$this->editing->availability(),
 			$this->editing->responder(),
+			new EditWarningResponder($this->initialStateRecorder()),
 		);
+	}
+
+	/** A logged-in visitor whose own folder doesn't hold the file. */
+	private function withoutOwnAccess(): void {
+		$this->tokenIssuer->method('nodesForUser')->willReturn([]);
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+	}
+
+	/** A logged-in visitor who reaches the file through their own folder too. */
+	private function ownAccess(bool $updateable, string $name): void {
+		$own = $this->createMock(File::class);
+		$own->method('getName')->willReturn($name);
+		$own->method('isUpdateable')->willReturn($updateable);
+		$own->method('isReadable')->willReturn(true);
+		$this->tokenIssuer->method('nodesForUser')->with(82)->willReturn([$own]);
+	}
+
+	/** A link that allows editing, to a file its owner can write. */
+	private function writableLinkTo(string $name): void {
+		$this->fileName = $name;
+		$this->updateable = true;
+		$this->permissions = \OCP\Constants::PERMISSION_READ | \OCP\Constants::PERMISSION_UPDATE;
+	}
+
+	private function assertAsked(mixed $response, string $fileName): void {
+		$this->assertInstanceOf(TemplateResponse::class, $response);
+		$this->assertSame('edit-warning', $response->getTemplateName());
+		$this->assertSame(['edit-warning' => ['fileName' => $fileName]], $this->initialState);
+	}
+
+	public function testAsksAGuestBeforeEditingATypeSavingCanDamageAndIssuesNothing(): void {
+		$this->writableLinkTo('letter.DOTM');
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+		$this->discoveryService->expects($this->never())->method('buildEditorUrl');
+
+		$this->assertAsked($this->controller->openShare('shareTok'), 'letter.DOTM');
+	}
+
+	/** @return array<string, array{bool, bool, ?string, bool}> */
+	public static function guestOpenings(): array {
+		return [
+			'edit chosen' => [true, 'edit', true],
+			'read-only chosen' => [true, 'view', false],
+			'read-only link' => [false, null, false],
+			'read-only link, edit in the address' => [false, 'edit', false],
+		];
+	}
+
+	/** $canWrite is what forShareLink is given: the share's permission, unless read-only was chosen. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('guestOpenings')]
+	public function testOpensAGuestWithoutAskingAndNeverAddsAWriteRight(bool $linkWrites, ?string $mode, bool $canWrite): void {
+		$this->writableLinkTo('letter.dotm');
+		if (!$linkWrites) {
+			$this->permissions = \OCP\Constants::PERMISSION_READ;
+		}
+		$this->tokenIssuer->expects($this->once())->method('forShareLink')
+			->with(82, 'alice', 'shareTok', null, 'Guest', $canWrite, false)
+			->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok', mode: $mode));
+		$this->assertSame(['editor'], array_keys($this->initialState));
+	}
+
+	/** The session could write as soon as the file can be written again, so it asks now. */
+	public function testAsksAGuestEvenWhileTheFileCannotBeWritten(): void {
+		$this->writableLinkTo('letter.dotm');
+		$this->updateable = false;
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+
+		$this->assertAsked($this->controller->openShare('shareTok'), 'letter.dotm');
+	}
+
+	/** The warning would say that the file exists and what it is. */
+	public function testPendingPasswordComesBeforeTheWarning(): void {
+		$this->writableLinkTo('letter.dotm');
+		$this->passwordProtected();
+
+		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
+		$this->assertSame([], $this->initialState);
+	}
+
+	public function testPendingPasswordComesBeforeTheWarningForALoggedInVisitorWithoutOwnAccess(): void {
+		$this->writableLinkTo('letter.dotm');
+		$this->loggedInAs('Bob');
+		$this->passwordProtected();
+		$this->withoutOwnAccess();
+
+		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
+		$this->assertSame([], $this->initialState);
+	}
+
+	/** A recipient can rename what was shared with them. Their session is issued through their path. */
+	public function testNamesTheFileAsTheVisitorsOwnPathDoes(): void {
+		$this->loggedInAs('Bob');
+		$this->ownAccess(true, 'renamed by bob.odt');
+		$this->tokenIssuer->method('forUser')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->controller->openShare('shareTok');
+
+		$this->assertSame('odt', $this->askedExtension);
+		$this->assertSame('renamed by bob.odt', $this->initialState['editor']['fileName']);
+	}
+
+	/** @return array<string, array{bool, class-string}> */
+	public static function failedOwnLookups(): array {
+		return [
+			'no password' => [false, JSONResponse::class],
+			'password pending' => [true, RedirectResponse::class],
+		];
+	}
+
+	/** @param class-string $answer */
+	#[\PHPUnit\Framework\Attributes\DataProvider('failedOwnLookups')]
+	public function testAFailedLookupOfTheVisitorsOwnPathDoesNotFallBackToTheLink(bool $passwordPending, string $answer): void {
+		$this->loggedInAs('Bob');
+		if ($passwordPending) {
+			$this->passwordProtected();
+		}
+		$this->tokenIssuer->method('nodesForUser')->willThrowException(new \RuntimeException('storage gone'));
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+		$this->tokenIssuer->expects($this->never())->method('forShareLink');
+
+		$response = $this->controller->openShare('shareTok');
+
+		$this->assertInstanceOf($answer, $response);
+		if (!$passwordPending) {
+			$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
+		}
+	}
+
+	/** A visitor whose own files can't be reached at all has the link only, like a guest. */
+	public function testAVisitorWhoseOwnLookupIsNotPermittedGetsTheLinksSession(): void {
+		$this->loggedInAs('Bob');
+		$this->tokenIssuer->method('nodesForUser')->willThrowException(new NotPermittedException());
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+		$this->tokenIssuer->expects($this->once())->method('forShareLink')->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok'));
+	}
+
+	public function testTheVisitorsSessionIsIssuedFromTheOneLookupTheWarningWasDecidedOn(): void {
+		$this->loggedInAs('Bob');
+		$own = $this->createMock(File::class);
+		$own->method('getName')->willReturn('letter.odt');
+		$own->method('isReadable')->willReturn(true);
+		$own->method('isUpdateable')->willReturn(true);
+		$this->tokenIssuer->expects($this->once())->method('nodesForUser')->with(82)->willReturn([$own]);
+		$this->tokenIssuer->expects($this->once())->method('forUser')->with(82, false, [$own])->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->controller->openShare('shareTok');
+	}
+
+	/** Their session is their own, so their own rights decide, not the link's. */
+	public function testAsksAVisitorWhoMayWriteThroughTheirOwnFolderDespiteAReadOnlyLink(): void {
+		$this->writableLinkTo('letter.dotm');
+		$this->permissions = \OCP\Constants::PERMISSION_READ;
+		$this->loggedInAs('Bob');
+		$this->ownAccess(true, 'from alice.dotm');
+		$this->tokenIssuer->expects($this->never())->method('forUser');
+
+		$this->assertAsked($this->controller->openShare('shareTok'), 'from alice.dotm');
+	}
+
+	public function testDoesNotAskAVisitorWhoMayOnlyReadInTheirOwnFolderDespiteAWritableLink(): void {
+		$this->writableLinkTo('letter.dotm');
+		$this->loggedInAs('Bob');
+		$this->ownAccess(false, 'letter.dotm');
+		$this->tokenIssuer->expects($this->once())->method('forUser')->with(82, false)->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->controller->openShare('shareTok');
+
+		$this->assertSame(['editor'], array_keys($this->initialState));
+	}
+
+	public function testReadOnlyChosenReachesAVisitorsOwnSession(): void {
+		$this->writableLinkTo('letter.dotm');
+		$this->loggedInAs('Bob');
+		$this->ownAccess(true, 'letter.dotm');
+		$this->tokenIssuer->expects($this->once())->method('forUser')->with(82, true)->willReturn($this->wopi());
+		$this->editorUrlResolves();
+
+		$this->assertInstanceOf(TemplateResponse::class, $this->controller->openShare('shareTok', mode: 'view'));
 	}
 
 	/** System config whose auto_logout is $this->autoLogout as stored, or the caller's default when unset. */
@@ -272,7 +469,7 @@ final class ShareControllerTest extends TestCase {
 
 	public function testTellsTheSharedPageALoggedInVisitorThroughTheLinkIsLoggedIn(): void {
 		$this->loggedInAs('Bob');
-		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->withoutOwnAccess();
 		$this->tokenIssuer->method('forShareLink')->willReturn($this->wopi());
 		$this->editorUrlResolves();
 
@@ -293,6 +490,7 @@ final class ShareControllerTest extends TestCase {
 
 	public function testLoggedInUserWithOwnAccessGetsTheirOwnToken(): void {
 		$this->loggedInAs('Bob');
+		$this->ownAccess(true, 'report.docx');
 		$this->tokenIssuer->expects($this->once())->method('forUser')->with(82)->willReturn($this->wopi());
 		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 		$this->editorUrlResolves();
@@ -302,7 +500,7 @@ final class ShareControllerTest extends TestCase {
 
 	public function testLoggedInUserWithoutOwnAccessOpensThroughTheLinkUnderTheirName(): void {
 		$this->loggedInAs('Bob');
-		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->withoutOwnAccess();
 		$this->tokenIssuer->expects($this->once())->method('forShareLink')
 			->with(82, 'alice', 'shareTok', 'bob', 'Bob', false, false)
 			->willReturn($this->wopi());
@@ -314,7 +512,7 @@ final class ShareControllerTest extends TestCase {
 	public function testLoggedInUserWithoutOwnAccessKeepsTheLinksDownloadRestriction(): void {
 		$this->loggedInAs('Bob');
 		$this->share->method('getHideDownload')->willReturn(true);
-		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->withoutOwnAccess();
 		$this->tokenIssuer->expects($this->once())->method('forShareLink')
 			->with(82, 'alice', 'shareTok', 'bob', 'Bob', false, true)
 			->willReturn($this->wopi());
@@ -326,7 +524,7 @@ final class ShareControllerTest extends TestCase {
 	public function testLoggedInUserWithoutOwnAccessStillNeedsTheLinkPassword(): void {
 		$this->loggedInAs('Bob');
 		$this->passwordProtected();
-		$this->tokenIssuer->method('forUser')->willThrowException(new NotPermittedException());
+		$this->withoutOwnAccess();
 		$this->tokenIssuer->expects($this->never())->method('forShareLink');
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
@@ -363,6 +561,7 @@ final class ShareControllerTest extends TestCase {
 	public function testPendingPasswordHidesTheFileType(): void {
 		$this->loggedInAs('Bob');
 		$this->passwordProtected();
+		$this->withoutOwnAccess();
 		$this->urlsrc = null;
 
 		$this->assertInstanceOf(RedirectResponse::class, $this->controller->openShare('shareTok'));
@@ -400,6 +599,7 @@ final class ShareControllerTest extends TestCase {
 
 	public function testLoggedInUserWithOwnAccessSkipsTheLinkPassword(): void {
 		$this->loggedInAs('Bob');
+		$this->ownAccess(true, 'report.docx');
 		$this->passwordProtected();
 		$this->tokenIssuer->method('forUser')->willReturn($this->wopi());
 		$this->editorUrlResolves();

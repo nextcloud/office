@@ -40,11 +40,19 @@ class WopiTokenIssuer {
 	 * Open a session for the logged-in user on a file they can read.
 	 *
 	 * @param int $fileId NC file ID
+	 * @param bool $readOnly the user asked not to change the file: the session gets no write right
+	 * @param ?Node[] $nodes what nodesForUser() gave, so that a caller who already decided something
+	 *                       from them gets a session on those same paths, without looking the file up again
 	 * @throws NotPermittedException if the file is unreadable or the user has no access
 	 * @throws \OCP\Files\NotFoundException if the file does not exist
 	 */
-	public function forUser(int $fileId): IssuedToken {
-		return $this->openForUser((string)$this->userId, $fileId, null);
+	public function forUser(int $fileId, bool $readOnly = false, ?array $nodes = null): IssuedToken {
+		return $this->openForUser((string)$this->userId, $fileId, null, $readOnly, $nodes ?? $this->nodesForUser($fileId));
+	}
+
+	/** @return Node[] every path the file reaches the logged-in user along */
+	public function nodesForUser(int $fileId): array {
+		return $this->nodesFor((string)$this->userId, $fileId);
 	}
 
 	/**
@@ -56,23 +64,20 @@ class WopiTokenIssuer {
 	 * @throws NotPermittedException if the editor can't reach the new file
 	 */
 	public function forCopy(Wopi $creator, File $copy): IssuedToken {
-		return $this->openForUser((string)$creator->getEditorUid(), $copy->getId(), $creator);
+		$editorUid = (string)$creator->getEditorUid();
+		return $this->openForUser($editorUid, $copy->getId(), $creator, false, $this->nodesFor($editorUid, $copy->getId()));
 	}
 
 	/**
 	 * @param ?Wopi $creator the session this one must end no later than and takes its address from, if any
+	 * @param Node[] $nodes every path the file reaches the editor along
 	 * @throws NotPermittedException
 	 */
-	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator): IssuedToken {
+	private function openForUser(string $editorUid, int $fileId, ?Wopi $creator, bool $readOnly, array $nodes): IssuedToken {
 		$serverHost = $creator?->getServerHost() ?? '';
-		$nodes = $this->rootFolder->getUserFolder($editorUid)->getById($fileId);
+		$file = self::preferred($nodes);
 
-		$file = PreferredFileNode::among($nodes);
-		if ($file === null) {
-			throw new NotPermittedException();
-		}
-
-		$ceiling = self::ceiling($file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
+		$ceiling = self::ceiling(!$readOnly && $file->isUpdateable(), $this->isDownloadDisabled($nodes), throughLink: false);
 
 		$owner = $file->getOwner();
 		$ownerUid = $owner !== null ? $owner->getUID() : $editorUid;
@@ -89,6 +94,19 @@ class WopiTokenIssuer {
 			serverHost: $serverHost !== '' ? $serverHost : $this->urlGenerator->getAbsoluteURL('/'),
 			expiresBy: $creator?->getExpiry(),
 		);
+	}
+
+	/** @return Node[] every path the file reaches $uid along */
+	private function nodesFor(string $uid, int $fileId): array {
+		return $this->rootFolder->getUserFolder($uid)->getById($fileId);
+	}
+
+	/**
+	 * @param Node[] $nodes
+	 * @throws NotPermittedException if none of them can be read
+	 */
+	private static function preferred(array $nodes): File {
+		return PreferredFileNode::among($nodes) ?? throw new NotPermittedException();
 	}
 
 	/**

@@ -13,10 +13,13 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Http\EditorPagePolicy;
+use OCA\Office\Http\EditWarningResponder;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCA\Office\Service\EditWarning;
+use OCA\Office\Service\PreferredFileNode;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -51,6 +54,7 @@ final class EditorController extends Controller {
 		private ?string $userId,
 		private EditorActionChooser $actionChooser,
 		private IConfig $config,
+		private EditWarningResponder $editWarning,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -63,18 +67,22 @@ final class EditorController extends Controller {
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/open')]
-	public function open(int $fileId): TemplateResponse|JSONResponse|RedirectResponse {
+	public function open(int $fileId, ?string $mode = null): TemplateResponse|JSONResponse|RedirectResponse {
 		if (!$this->availability->isActive()) {
 			return $this->editingOff->forFile($fileId);
 		}
 
 		try {
 			$userFolder = $this->rootFolder->getUserFolder((string)$this->userId);
-			$file = $userFolder->getFirstNodeById($fileId);
 
-			if (!$file instanceof File) {
+			if (!$userFolder->getFirstNodeById($fileId) instanceof File) {
 				return new JSONResponse(['error' => 'File not found'], \OCP\AppFramework\Http::STATUS_NOT_FOUND);
 			}
+
+			// The path the session is issued through: its name and permissions are the ones that count. Looked
+			// up once, so the warning below is decided on the paths the session is issued from.
+			$nodes = $this->tokenIssuer->nodesForUser($fileId);
+			$file = PreferredFileNode::among($nodes) ?? throw new NotPermittedException();
 
 			if (!$this->discoveryService->ensureAvailable()) {
 				return new JSONResponse(['error' => 'Editor server unavailable'], \OCP\AppFramework\Http::STATUS_SERVICE_UNAVAILABLE);
@@ -90,7 +98,12 @@ final class EditorController extends Controller {
 				);
 			}
 
-			$issued = $this->tokenIssuer->forUser($fileId);
+			$warning = $this->editWarning->ifDue($file->getName(), $urlsrcs, $file->isUpdateable(), $mode);
+			if ($warning !== null) {
+				return $warning;
+			}
+
+			$issued = $this->tokenIssuer->forUser($fileId, EditWarning::asksForReadOnly($mode), $nodes);
 			$urlsrc = $this->actionChooser->choose($urlsrcs, $issued->session->ceiling());
 
 			$wopiSrc = $this->address->url($fileId);

@@ -16,9 +16,11 @@ This document was checked against commit `fff339a0782eabcc31f603243639aa4e570fe6
 
 `DiscoveryService` stores the editor's discovery and rereads it in the background. Pages don't wait for it, except that opening a file fetches it if none is stored.
 
-Files offers to open a file by the extension of its name, which is also what the server goes by when it opens it: the extensions for which discovery has an edit, view or comment action, kept next to the stored discovery. `.fb2` is left out where the editor would edit it, because Euro-Office's format list marks editing it as lossy (read, not measured). The capabilities list the server's MIME types for those extensions, so a client that goes by type alone can also offer a file that won't open. A save damages some of the types offered for editing ([limits](#the-limits-that-matter-most)).
+Files offers to open a file by the extension of its name, which is also what the server goes by when it opens it: the extensions for which discovery has an edit, view or comment action, kept next to the stored discovery. `.fb2` is left out where the editor would edit it, because Euro-Office's format list marks editing it as lossy (read; a loss was measured on 9.3.10). The capabilities list the server's MIME types for those extensions, so a client that goes by type alone can also offer a file that won't open. A save damages some of the types offered for editing ([limits](#the-limits-that-matter-most)).
 
 `EditorController` opens a file for a user and `ShareController` for a link visitor. A logged-in visitor who already has the file in their own folders gets a normal session, and anyone else gets one bound to the link. A changed link password ends the link's sessions.
+
+Before a session that could write is issued for a `dbf`, `dotm`, `epub`, `fb2`, `potm`, `ppsm`, `slk`, `xlsb` or `xltm` file that the editor would edit, both controllers show a page asking whether to open it read-only or to edit it anyway (`EditWarning`). Whether it could write goes by the user's own path to the file where they have one, and otherwise by the link's permission, even if the file itself is read-only. Unless the address already carries an answer, the page comes instead of the editor page at every such opening, so there is no session and no token until then. The answer is the address's `mode`: `view` issues a session without the write right, `edit` one with the person's own rights. The editor page takes `mode=edit` out of its address once it has loaded, so reloading or passing on the address asks again, while `mode=view` stays. A link visitor meets the page after the link password, and a warned opening takes two of the 30 requests a minute that an anonymous address has for link openings. The `Url` that PutRelativeFile returns carries a token and so doesn't pass the page; its `HostEditUrl` does.
 
 `WopiTokenIssuer` creates the session, a row in `office_wopi`, which lasts 10 hours. The session also has a field for the editor connection, which nothing reads yet.
 
@@ -191,6 +193,16 @@ These come on top of the gaps in the table above, and the list isn't complete.
 - Some types are offered for editing although a save damages them (measured with an Excel macro project in the test files):
   - Euro-Office 9.3.10 saves `dotm`, `potm`, `ppsm` and `xltm` as another type under the same name, a document, presentation or workbook, and keeps the macros. It removes the macros from `xlsb`.
   - Collabora Online 26.04.6 saves `dotm`, `potm` and `xltm` as plain templates without their macros. It also drops a macro's keyboard shortcut from `xlsm` and turns `007` into `7` in `tsv`. `xlsb` opened only for viewing. A `slk` file in Windows-1252 loses its non-ASCII letters (a UTF-8 one keeps them), and `dbf` loses the code-page byte in its header. An `odm` file didn't finish loading. Tests with `dif` were inconclusive.
+  - Opening [asks first](#opening) for `dbf`, `dotm`, `epub`, `fb2`, `potm`, `ppsm`, `slk`, `xlsb` and `xltm`, but not for `xlsm`, `tsv`, `dif` or `odm`.
+- A save in Euro-Office 9.3.10 also loses parts of the files below (measured with one test file per type, one edit and one save; only some features were looked for). Of these types, opening [asks first](#opening) only for `epub` and `fb2`. An `ots` file lost nothing that was looked for.
+  - `csv`: `007` becomes `7`, `12345678901234567890` becomes `9.2233720368547758e+18` and `=1+1` becomes `2`. A byte order mark is added.
+  - `txt`: an indented line loses its leading tab. A byte order mark is added, LF becomes CRLF and the final line end is dropped.
+  - `rtf`: the comment.
+  - `html`: the title, author, HTML comment, border, the image's alternative text and the spaces between differently formatted words.
+  - `epub`: the picture, the border, the publisher and the spaces between differently formatted words. The table of contents is replaced by a single entry.
+  - `fb2`: the book title, author and annotation. The epigraph, poem and citation keep their text but not their structure. Files doesn't offer `fb2`; opening its direct address asks first.
+  - `ott`: the heading becomes a plain paragraph, and the comment is lost.
+  - `otp`: the slide transition.
 
 ### Depending on others
 

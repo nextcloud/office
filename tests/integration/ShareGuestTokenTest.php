@@ -54,6 +54,20 @@ class ShareGuestTokenTest extends IntegrationTestCase {
 		return $shareManager->createShare($share);
 	}
 
+	public function testOpenShareAsksAGuestBeforeEditingATypeSavingCanDamage(): void {
+		$file = $this->createTestFile('share-macros.dotm', 'as it was');
+		$share = $this->createLinkShare($file, Constants::PERMISSION_READ | Constants::PERMISSION_UPDATE);
+		$url = '/index.php/apps/office/open/share/' . $share->getToken();
+
+		$this->assertAsksBeforeEditing('share-macros.dotm', static::$http->get($url));
+		$this->assertSame(0, $this->sessionsOn($file->getId()));
+
+		$readOnly = static::$http->get($url . '?mode=view');
+		$this->assertSame(200, $readOnly->getStatusCode());
+		$this->assertCannotWrite($file->getId(), $this->editorUrlFrom($readOnly));
+		$this->assertSame('as it was', static::$userFolder->get('share-macros.dotm')->getContent());
+	}
+
 	public function testOpenShareReturns404ForUnknownToken(): void {
 		$response = static::$http->get('/index.php/apps/office/open/share/this-token-does-not-exist', [
 			'allow_redirects' => false,

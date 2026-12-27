@@ -24,12 +24,14 @@ use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\IssuedToken;
 use OCA\Office\Service\WopiTokenIssuer;
+use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\IAppConfig;
 use OCP\IConfig;
+use OCP\IDBConnection;
 use OCP\IUserManager;
 use OCP\IUserSession;
 use OCP\Server;
@@ -187,6 +189,43 @@ abstract class IntegrationTestCase extends TestCase {
 		$this->assertIsString($data['editorUrl']);
 
 		return $data['editorUrl'];
+	}
+
+	/** That $response asks how to open $fileName, and hands out nothing to open it with. */
+	protected function assertAsksBeforeEditing(string $fileName, ResponseInterface $response): void {
+		$this->assertSame(200, $response->getStatusCode());
+		$body = (string)$response->getBody();
+		$this->assertSame(1, preg_match('#<script type="application/json" id="initial-state">(.*?)</script>#s', $body, $match));
+		$this->assertSame(['edit-warning' => ['fileName' => $fileName]], json_decode($match[1], true)['office'] ?? null);
+		$this->assertStringNotContainsString('access_token', $body);
+	}
+
+	/** The sessions ever issued on $fileId. */
+	protected function sessionsOn(int $fileId): int {
+		$qb = Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->select($qb->func()->count('*'))->from('office_wopi')
+			->where($qb->expr()->eq('fileid', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)));
+		$result = $qb->executeQuery();
+		$count = (int)$result->fetchOne();
+		$result->closeCursor();
+
+		return $count;
+	}
+
+	/** That the server refuses every write by the session in $editorUrl, whatever the editor does. */
+	protected function assertCannotWrite(int $fileId, string $editorUrl): void {
+		$checkFileInfo = $this->checkFileInfoFromEditorUrl($editorUrl);
+		$this->assertSame(200, $checkFileInfo->getStatusCode());
+		$this->assertFalse(json_decode((string)$checkFileInfo->getBody(), true)['UserCanWrite']);
+
+		parse_str((string)parse_url($editorUrl, PHP_URL_QUERY), $query);
+		$this->assertIsString($query['access_token'] ?? null);
+		$lock = static::$http->post($this->wopiFilesUrl($fileId, $query['access_token']), [
+			'headers' => ['X-WOPI-Override' => 'LOCK', 'X-WOPI-Lock' => 'read-only'],
+		]);
+		$this->assertSame(403, $lock->getStatusCode());
+		$put = static::$http->post($this->wopiContentsUrl($fileId, $query['access_token']), ['body' => 'changed']);
+		$this->assertSame(403, $put->getStatusCode());
 	}
 
 	/**

@@ -104,6 +104,23 @@ final class EditorActionChooserTest extends TestCase {
 		$this->assertSame($opens, EditorActionChooser::opens(array_fill_keys($offered, 'urlsrc')));
 	}
 
+	/** @return array<string, array{list<string>, bool}> */
+	public static function editOffers(): array {
+		return [
+			'edit' => [['edit', 'view'], true],
+			'mobileEdit only' => [['mobileEdit', 'view'], true],
+			'view only' => [['view', 'mobileView'], false],
+			'view_comment only' => [['view_comment'], false],
+			'nothing' => [[], false],
+		];
+	}
+
+	/** @param list<string> $offered */
+	#[DataProvider('editOffers')]
+	public function testEditsAFileTheEditorHasEditOrMobileEditFor(array $offered, bool $edits): void {
+		$this->assertSame($edits, EditorActionChooser::edits(array_fill_keys($offered, 'urlsrc')));
+	}
+
 	/** Matches as core's Request::isUserAgent does: any of the patterns against the header. */
 	private function request(string $userAgent): IRequest {
 		$request = $this->createMock(IRequest::class);

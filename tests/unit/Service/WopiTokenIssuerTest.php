@@ -206,6 +206,44 @@ final class WopiTokenIssuerTest extends TestCase {
 		$this->issuer()->forUser(82);
 	}
 
+	public function testAReadOnlySessionOnAWritableFileCannotChangeIt(): void {
+		$this->userFolderReturning($this->fileMock(['updateable' => true]));
+
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingIs('Read,Download,Print,Copy,Export,WriteRelative'), $this->anything())
+			->willReturn(self::stored());
+
+		$this->issuer()->forUser(82, readOnly: true);
+	}
+
+	public function testNodesForUserIsEveryPathOfTheFile(): void {
+		$first = $this->fileMock(['updateable' => false]);
+		$second = $this->fileMock(['updateable' => true]);
+		$this->userFolderReturning($first, 'admin', [$second]);
+
+		$this->assertSame([$first, $second], $this->issuer()->nodesForUser(82));
+	}
+
+	/** The caller has decided something from these paths already, so a change in between must not show. */
+	public function testForUserOpensOnThePathsHandedOverWithoutLookingTheFileUpAgain(): void {
+		$this->rootFolder->expects($this->never())->method('getUserFolder');
+		$this->wopiMapper->expects($this->once())
+			->method('generateFileToken')
+			->with($this->anything(), $this->anything(), $this->anything(), $this->anything(), $this->ceilingWrites(false), $this->anything())
+			->willReturn(self::stored());
+
+		$this->issuer()->forUser(82, nodes: [$this->fileMock(['updateable' => false])]);
+	}
+
+	public function testForUserThrowsWhenNoPathCanBeRead(): void {
+		$this->userFolderReturning($this->fileMock(['readable' => false]));
+		$this->wopiMapper->expects($this->never())->method('generateFileToken');
+		$this->expectException(NotPermittedException::class);
+
+		$this->issuer()->forUser(82);
+	}
+
 	public function testForUserSkipsAPathTheUserCannotRead(): void {
 		$this->userFolderReturning($this->fileMock(['readable' => false, 'updateable' => true]), 'admin', [$this->fileMock(['updateable' => false])]);
 

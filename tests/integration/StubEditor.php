@@ -208,6 +208,12 @@ final class StubEditor {
 						<action name="mobileEdit" ext="docx" urlsrc="{$mobileEdit}"/>
 						<action name="mobileView" ext="docx" urlsrc="{$mobileView}"/>
 					</app>
+					<app name="application/vnd.ms-word.template.macroEnabled.12">
+						<action name="edit" ext="dotm" urlsrc="{$urlsrc}"/>
+						<action name="view" ext="dotm" urlsrc="{$view}"/>
+						<action name="mobileEdit" ext="dotm" urlsrc="{$mobileEdit}"/>
+						<action name="mobileView" ext="dotm" urlsrc="{$mobileView}"/>
+					</app>
 					<app name="application/vnd.oasis.opendocument.text">
 						<action name="edit" ext="odt" urlsrc="{$urlsrc}"/>
 					</app>

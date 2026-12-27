@@ -13,10 +13,13 @@ use OCA\Office\AppInfo\Application;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Http\EditingOffResponder;
 use OCA\Office\Http\EditorPagePolicy;
+use OCA\Office\Http\EditWarningResponder;
 use OCA\Office\Service\DiscoveryService;
 use OCA\Office\Service\EditingAvailability;
 use OCA\Office\Service\EditorActionChooser;
 use OCA\Office\Service\EditorLaunchSettingsResolver;
+use OCA\Office\Service\EditWarning;
+use OCA\Office\Service\PreferredFileNode;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiTokenIssuer;
 use OCP\AppFramework\Controller;
@@ -34,6 +37,7 @@ use OCP\AppFramework\PublicShareController;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IConfig;
@@ -64,6 +68,7 @@ final class ShareController extends Controller {
 		private IConfig $config,
 		private EditingAvailability $availability,
 		private EditingOffResponder $editingOff,
+		private EditWarningResponder $editWarning,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -87,6 +92,7 @@ final class ShareController extends Controller {
 		?int $fileId = null,
 		?string $path = null,
 		?string $guestName = null,
+		?string $mode = null,
 	): TemplateResponse|JSONResponse|RedirectResponse {
 		// Before the share is looked up: says nothing about the token, issues no session.
 		if (!$this->availability->isActive()) {
@@ -127,11 +133,24 @@ final class ShareController extends Controller {
 			return $this->refuse($passwordPending, $shareToken, new JSONResponse(['error' => 'Access denied'], Http::STATUS_FORBIDDEN));
 		}
 
+		// A logged-in visitor who has the file too gets a session through their own path, so the name and
+		// type that count are that path's: it can differ from the name in the link.
+		$user = $this->userSession->getUser();
+		try {
+			$ownNodes = $user === null ? [] : $this->ownNodes($file->getId());
+			$ownFile = PreferredFileNode::among($ownNodes);
+		} catch (\Throwable $e) {
+			// Not a reason to fall back to the link's access instead of their own.
+			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			return $this->refuse($passwordPending, $shareToken, new JSONResponse(['error' => 'Internal error'], Http::STATUS_INTERNAL_SERVER_ERROR));
+		}
+		$opened = $ownFile ?? $file;
+
 		if (!$this->discoveryService->ensureAvailable()) {
 			return $this->refuse($passwordPending, $shareToken, new JSONResponse(['error' => 'Editor server unavailable'], Http::STATUS_SERVICE_UNAVAILABLE));
 		}
 
-		$extension = pathinfo($file->getName(), PATHINFO_EXTENSION);
+		$extension = pathinfo($opened->getName(), PATHINFO_EXTENSION);
 		// Whether the editor opens this type at all: the action is chosen once the session is issued.
 		$urlsrcs = $this->discoveryService->getUrlSrcs($extension);
 		if (!EditorActionChooser::opens($urlsrcs)) {
@@ -145,26 +164,28 @@ final class ShareController extends Controller {
 		$ownerUid = $share->getShareOwner();
 
 		try {
-			$issued = null;
-			$user = $this->userSession->getUser();
-			if ($user !== null) {
+			if ($ownFile === null && $passwordPending) {
+				return $this->passwordChallenge($shareToken);
+			}
+
+			// Whether the session issued below could ever write: a link session goes by the share's permission,
+			// whatever the file allows at this moment.
+			$mayWrite = $ownFile === null ? $canWrite : $ownFile->isUpdateable();
+			$warning = $this->editWarning->ifDue($opened->getName(), $urlsrcs, $mayWrite, $mode);
+			if ($warning !== null) {
+				return $warning;
+			}
+			$readOnly = EditWarning::asksForReadOnly($mode);
+
+			if ($ownFile !== null) {
 				// Authenticated user visiting a share link: issue a full user token via their
 				// own folder. hideDownload is intentionally not applied — the share's download
 				// restriction targets unauthenticated third parties, not collaborators with
 				// direct NC access.
-				try {
-					$issued = $this->tokenIssuer->forUser($file->getId());
-				} catch (NotPermittedException) {
-					// The file isn't in their own folder: the link is their only access, so they
-					// get the same share-scoped token as a guest, under their own name.
-				}
-			}
-
-			if ($issued === null) {
-				if ($passwordPending) {
-					return $this->passwordChallenge($shareToken);
-				}
-
+				$issued = $this->tokenIssuer->forUser($file->getId(), $readOnly, $ownNodes);
+			} else {
+				// The link is their only access: a guest, or a logged-in visitor under their own
+				// name, gets a share-scoped token.
 				$hideDownload = $share->getHideDownload();
 
 				// Sanitize guestName: strip control chars, cap at 64 chars, default to 'Guest'.
@@ -179,7 +200,7 @@ final class ShareController extends Controller {
 					shareToken: $share->getToken(),
 					editorUid: $user?->getUID(),
 					guestName: $displayName,
-					canWrite: $canWrite,
+					canWrite: $canWrite && !$readOnly,
 					hideDownload: $hideDownload,
 					sharePassword: $share->getPassword(),
 				);
@@ -210,7 +231,7 @@ final class ShareController extends Controller {
 			'accessTokenTtl' => $issued->session->getExpiry() * 1000,
 			// The header the editor sends the token in instead of WOPI URLs, or null for URL tokens.
 			'accessTokenHeader' => $this->discoveryService->supportsAccessHeader() ? AccessTokenReader::HEADER : null,
-			'fileName' => $file->getName(),
+			'fileName' => $opened->getName(),
 			// The page's base layout puts no user in its head, so the page can't tell from core whether anyone
 			// is logged in. auto_logout goes with it as stored, for the page to read the way core does.
 			'loggedIn' => $this->userSession->getUser() !== null,
@@ -219,6 +240,15 @@ final class ShareController extends Controller {
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [], 'base');
 		$response->setContentSecurityPolicy($policy);
 		return $response;
+	}
+
+	/** @return Node[] the logged-in visitor's own paths to the file, none where the link is their only access */
+	private function ownNodes(int $fileId): array {
+		try {
+			return $this->tokenIssuer->nodesForUser($fileId);
+		} catch (NotPermittedException) {
+			return [];
+		}
 	}
 
 	/**
