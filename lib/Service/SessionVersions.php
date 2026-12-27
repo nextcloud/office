@@ -93,6 +93,18 @@ final class SessionVersions {
 	}
 
 	/**
+	 * Whether $file still has the last timed save remembered for the WOPI lock $lockId. Good enough to word a
+	 * log line, but not to decide about a save, because of what it can't tell:
+	 * - Which session made that save. All sessions of a file use the same lock ID, so it can be a newer one's,
+	 *   and contain an upload that an older session never saw.
+	 * - That any other content comes from outside the editor. Closing saves aren't remembered, nor are saves into
+	 *   an empty file, from the Save button, or with a timestamp that was itself out of date.
+	 */
+	public function isLastTimedSave(File $file, string $lockId): bool {
+		return $this->quietly(fn (): bool => $this->locks->lastSave($file->getId(), $lockId) === $this->fileVersion->of($file)) === true;
+	}
+
+	/**
 	 * Whether the content saved at $time can go: nobody has named it, and there is a version less than an
 	 * hour older.
 	 *

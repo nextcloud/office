@@ -605,14 +605,46 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(['COOLStatusCode' => 1010], $response->getData());
 	}
 
-	public function testPutFileWritesStaleEuroOfficeSaveAndLogsTheOverwrite(): void {
+	/** @return array<string, array{\Closure(): ?string, string}> what looking up the session's last timed save gives, and the warning */
+	public static function overwrittenContents(): array {
+		$fromOutside = 'Save of file {fileId} overwrites a change made outside the editing session';
+		return [
+			'the last timed save' => [static fn (): string => self::MTIME . '-1024-7', 'Save of file {fileId} replaces another save from the editor that it did not know about'],
+			'something written since that save' => [static fn (): string => self::MTIME . '-1024-6', $fromOutside],
+			'no timed save so far' => [static fn (): ?string => null, $fromOutside],
+			'the lookup fails' => [static fn () => throw new \RuntimeException('The database is gone'), $fromOutside],
+		];
+	}
+
+	/** @param \Closure(): ?string $lastSave */
+	#[\PHPUnit\Framework\Attributes\DataProvider('overwrittenContents')]
+	public function testPutFileWritesStaleEuroOfficeSaveAndLogsTheOverwrite(\Closure $lastSave, string $warning): void {
 		// Euro-Office can't recover from a 409 here: it would fail every later save of the session.
 		$this->lockedFileForPut(expectWrite: true);
-		$this->logger->expects($this->once())->method('warning');
+		$this->wopiLockMapper->method('lastSave')->with(82, 'eo-lock')->willReturnCallback($lastSave);
+		// Compared afterwards: a mock that complains during the save only turns it into a 500.
+		$warnings = [];
+		$this->logger->method('warning')->willReturnCallback(static function (string $message) use (&$warnings): void {
+			$warnings[] = $message;
+		});
 
 		$response = $this->putFile(['X-LOOL-WOPI-Timestamp' => self::STALE_ISO]);
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame([$warning], $warnings);
+	}
+
+	public function testAnOverwriteIsStoredAndLoggedWhenWritesCannotBeCounted(): void {
+		$this->lockedFileForPut(expectWrite: true);
+		$this->writeCounts = $this->createMock(WriteCounts::class);
+		$this->writeCounts->method('of')->willThrowException(new \RuntimeException('no database'));
+		$warnings = [];
+		$this->logger->method('warning')->willReturnCallback(static function (string $message) use (&$warnings): void {
+			$warnings[] = $message;
+		});
+
+		$this->assertSame(Http::STATUS_OK, $this->putFile(['X-LOOL-WOPI-Timestamp' => self::STALE_ISO])->getStatus());
+		$this->assertSame(['Save of file {fileId} overwrites a change made outside the editing session'], $warnings);
 	}
 
 	public function testCollaboraTimestampDecidesWhenBothAreSent(): void {
@@ -849,7 +881,7 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame('new content', $this->written);
 	}
 
-	/** @return array<string, array{array<string, string>, int, int}> how often the session's last save is looked up and remembered: whose saves can go without a version of what they replace (SessionVersions) */
+	/** @return array<string, array{array<string, string>, int, int}> how often the session's last save is looked up and remembered: whose saves can go without a version of what they replace (SessionVersions). With an old timestamp it is looked up once, for the log only */
 	public static function savesDuringASession(): array {
 		return [
 			'a timed save' => [self::TIMED_SAVE, 1, 1],
@@ -864,13 +896,13 @@ final class WopiControllerLockTest extends TestCase {
 			'closing, something typed, as a number' => [self::CLOSING_SAVE + ['X-LOOL-WOPI-IsModifiedByUser' => '1'], 0, 0],
 			'closing, something typed, the header sent twice' => [self::CLOSING_SAVE + ['X-LOOL-WOPI-IsModifiedByUser' => 'true, true'], 0, 0],
 			'closing, nothing typed, but the timestamp got lost' => [['X-LOOL-WOPI-IsExitSave' => 'true'], 0, 0],
-			'closing, nothing typed, but the file is newer' => [['X-LOOL-WOPI-Timestamp' => self::STALE_ISO] + self::CLOSING_SAVE, 0, 0],
+			'closing, nothing typed, but the file is newer' => [['X-LOOL-WOPI-Timestamp' => self::STALE_ISO] + self::CLOSING_SAVE, 1, 0],
 			'Collabora closing, sending both kinds' => [self::CLOSING_SAVE + ['X-COOL-WOPI-IsExitSave' => 'true'], 0, 0],
 			'a timed save on closing, which 9.3.10 does not send' => [self::TIMED_SAVE + self::CLOSING_SAVE, 0, 0],
 			'the headers got lost on the way' => [[], 0, 0],
 			'only the timestamp got lost' => [array_diff_key(self::TIMED_SAVE, ['X-LOOL-WOPI-Timestamp' => '']), 0, 0],
-			'the file is newer than the editor thinks' => [['X-LOOL-WOPI-Timestamp' => self::STALE_ISO] + self::TIMED_SAVE, 0, 0],
-			'the timestamp makes no sense' => [['X-LOOL-WOPI-Timestamp' => 'yesterday-ish'] + self::TIMED_SAVE, 0, 0],
+			'the file is newer than the editor thinks' => [['X-LOOL-WOPI-Timestamp' => self::STALE_ISO] + self::TIMED_SAVE, 1, 0],
+			'the timestamp makes no sense' => [['X-LOOL-WOPI-Timestamp' => 'yesterday-ish'] + self::TIMED_SAVE, 1, 0],
 			'Collabora' => [['X-COOL-WOPI-Timestamp' => self::MTIME_ISO, 'X-COOL-WOPI-IsAutosave' => 'true', 'X-COOL-WOPI-IsExitSave' => 'false'], 0, 0],
 			'Collabora sending both kinds' => [self::TIMED_SAVE + ['X-COOL-WOPI-IsExitSave' => 'false'], 0, 0],
 			'Collabora sending both, only its timestamp' => [self::TIMED_SAVE + ['X-COOL-WOPI-Timestamp' => self::MTIME_ISO], 0, 0],

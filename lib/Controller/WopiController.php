@@ -389,7 +389,10 @@ class WopiController extends Controller {
 				return new JSONResponse(['message' => 'File changed'], Http::STATUS_CONFLICT);
 			}
 			if ($coolTimestamp === '' && $loolTimestamp !== '' && !$this->isCurrentTimestamp($loolTimestamp, $file)) {
-				$this->logger->warning('Save of file {fileId} overwrites a change made outside the editing session', [
+				$message = $this->sessionVersions->isLastTimedSave($file, $this->request->getHeader('X-WOPI-Lock'))
+					? 'Save of file {fileId} replaces another save from the editor that it did not know about'
+					: 'Save of file {fileId} overwrites a change made outside the editing session';
+				$this->logger->warning($message, [
 					'fileId' => $fileId,
 					'editorTimestamp' => $loolTimestamp,
 					'fileTimestamp' => $this->toISO8601($file->getMTime()),

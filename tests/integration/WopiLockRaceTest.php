@@ -67,6 +67,9 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 	/** @var list<int> */
 	private array $fileIds = [];
 
+	/** The controller's, if not the server's. */
+	private ?LoggerInterface $logger = null;
+
 	protected function tearDown(): void {
 		\OC_Hook::clear();
 		$this->closeConnections();
@@ -276,6 +279,42 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		if ($afterQueries === null) {
 			$this->assertSame(['a document'], $this->versionsOf($fileId));
 		}
+	}
+
+	/** @return array<string, array{bool, string}> whether someone uploads the file after the timed save, and the warning */
+	public static function whatTheClosingSaveDoesNotKnowAbout(): array {
+		return [
+			'the timed save' => [false, 'Save of file {fileId} replaces another save from the editor that it did not know about'],
+			'an upload after it' => [true, 'Save of file {fileId} overwrites a change made outside the editing session'],
+		];
+	}
+
+	/** Euro-Office sent the closing save before it had the answer to the timed one, so with an old timestamp. */
+	#[DataProvider('whatTheClosingSaveDoesNotKnowAbout')]
+	public function testTheLogSaysWhatTheClosingSaveReplaced(bool $upload, string $warning): void {
+		$this->skipIfVersionsBecomeUnreadable();
+		Server::get(HookConnector::class)->viewToNode();
+		$fileId = $this->newFile();
+		$this->fileById($fileId)->touch(time() - 1800);
+		$this->insertLock($fileId, 'lock-a', time() + 600);
+		$closing = $this->save($fileId, 'closing', SaveKind::Closing);
+		$this->assertSame(Http::STATUS_OK, $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $this->save($fileId, 'timed'))->getStatus());
+		if ($upload) {
+			$this->fileById($fileId)->putContent('uploaded');
+		}
+		$this->logger = $this->createMock(LoggerInterface::class);
+		// Compared afterwards: a mock that complains during the save only turns it into a 500.
+		$warnings = [];
+		$this->logger->method('warning')->willReturnCallback(static function (string $message) use (&$warnings): void {
+			$warnings[] = $message;
+		});
+
+		$save = $this->send(Server::get(IDBConnection::class), $fileId, $this->tokenFor($fileId), $closing, Server::get(Sleeper::class));
+
+		$this->assertSame(Http::STATUS_OK, $save->getStatus());
+		$this->assertSame([$warning], $warnings);
+		$this->assertSame('closing', $this->contentOf($fileId));
+		$this->assertContains($upload ? 'uploaded' : 'timed', $this->versionsOf($fileId), 'what it replaced stays as a version');
 	}
 
 	/** The newer save has the same lock ID, and the closing one arrived first. */
@@ -581,7 +620,7 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		// On a server the listener gets the same object as the controller.
 		$listener = (new CreateVersionListener($sessionVersions))->handle(...);
 		Server::get(IEventDispatcher::class)->addListener(CreateVersionEvent::class, $listener);
-		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class)), new ReaderWait(Server::get(ILockingProvider::class), $sleeper ?? $this->createMock(Sleeper::class), Server::get(ITimeFactory::class), Server::get(LoggerInterface::class)), $sessionVersions) extends WopiController {
+		$controller = new class('office', $request, $locks, Server::get(ILockManager::class), $this->logger ?? Server::get(LoggerInterface::class), Server::get(IFilenameValidator::class), Server::get(WopiSessionAccess::class), Server::get(ITempManager::class), Server::get(LogThrottle::class), Server::get(WopiFileLocation::class), Server::get(RelativeFileCreator::class), Server::get(EncryptionKeyLoader::class), Server::get(FolderLock::class), $this->mirror($locks), Server::get(FileVersion::class), new SaveLock($locks, $sleeper ?? $this->createMock(Sleeper::class), Server::get(LoggerInterface::class)), new ReaderWait(Server::get(ILockingProvider::class), $sleeper ?? $this->createMock(Sleeper::class), Server::get(ITimeFactory::class), Server::get(LoggerInterface::class)), $sessionVersions) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
 				$body = fopen('php://temp', 'r+b');
