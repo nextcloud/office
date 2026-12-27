@@ -18,7 +18,7 @@ final class EditWarning {
 	 * Types that one save in an editor server can strip of content, such as macros, or turn into
 	 * another type. Lower case.
 	 */
-	private const DAMAGED_BY_SAVING = ['dbf', 'dotm', 'epub', 'fb2', 'potm', 'ppsm', 'slk', 'xlsb', 'xltm'];
+	private const DAMAGED_BY_SAVING = ['dbf', 'dotm', 'epub', 'fb2', 'html', 'potm', 'ppsm', 'slk', 'xlsb', 'xltm'];
 
 	/** The answers the warning page puts in the address: to leave the file as it is, or to edit it. */
 	private const READ_ONLY = 'view';

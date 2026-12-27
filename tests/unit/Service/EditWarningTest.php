@@ -23,6 +23,7 @@ final class EditWarningTest extends TestCase {
 			'dotm' => ['dotm'],
 			'epub' => ['epub'],
 			'fb2' => ['fb2'],
+			'html' => ['html'],
 			'potm' => ['potm'],
 			'ppsm' => ['ppsm'],
 			'slk' => ['slk'],
