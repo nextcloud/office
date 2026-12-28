@@ -5,6 +5,7 @@ OC.L10N.register(
     "Shared" : "Paýlaşyldy",
     "Create new" : "Täzesini dörediň",
     "Search" : "Gözlemek",
+    "Retry" : "Retry",
     "Create" : "Dörediň",
     "Filename" : "Faýlyň ady",
     "Filename cannot be empty" : "Faýlyň ady boş bolup bilmez"

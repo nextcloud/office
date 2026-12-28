@@ -4,6 +4,7 @@ OC.L10N.register(
     "Shared" : "Compartite",
     "Shared by {owner}" : "Compartite per {owner}",
     "Search" : "Cercar",
+    "Retry" : "Retry",
     "All" : "Tote",
     "Starred" : "Stellate",
     "Switch to grid view" : "Passa al vista de grillia",
