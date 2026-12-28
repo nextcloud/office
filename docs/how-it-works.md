@@ -1,6 +1,6 @@
 # Editing documents through WOPI: how it works
 
-This document was checked against commit `fff339a0782eabcc31f603243639aa4e570fe620` on `feat/wopi-eo`, which isn't released and needs Nextcloud 36. A pull request that changes behaviour described here updates it.
+This document was checked against commit `75e4d2dbeb84d2768c83203880efacd5e3c488c1` on `feat/wopi-eo`, which isn't released and needs Nextcloud 36. A pull request that changes behaviour described here updates it.
 
 [design.md](design.md) has the rules, decisions and terms, and what "measured" and "read" mean. The [README](../README.md) covers installation and tests.
 
@@ -56,10 +56,11 @@ The gate answers through `WopiRequestRefused`:
 | 401 | The token is unknown or expired |
 | 403 | The session lacks the right |
 | 404 | The token belongs to another file, the address doesn't end in the file's own `{fileid}_{instanceid}`, or the file, share or person is out of reach. A deleted file gives 401 instead, because deleting it ends its sessions |
+| 500 | Something failed unexpectedly while the request was checked |
 | 501 | We don't offer the operation |
 | 503 | The storage is unavailable, the folder for a rename or a copy stays busy, or [a file to be saved stays in use](#saving). Only the last one comes with `Retry-After` |
 
-`WopiController` itself answers lock conflicts (409), bad input (400) and full storage (507). `SaveFailureMiddleware` records refused saves for the administrator. A save that got 503 counts only until a later save of the same file is stored, or the file is deleted (`PostponedSaves`).
+`WopiController` itself answers lock conflicts (409), bad input (400), an empty save without a length (411), a file larger than the editor accepts (412), full storage (507), and 500 if an operation fails unexpectedly. `SaveFailureMiddleware` records refused saves for the administrator. A save that got 503 counts only until a later save of the same file is stored, or the file is deleted (`PostponedSaves`).
 
 ### Rights
 
@@ -84,8 +85,8 @@ With its default settings, Euro-Office writes to Nextcloud only after the last p
 PutFile works in this order:
 
 1. It checks the lock, copies the body to a temporary file and refuses it if it's incomplete or doesn't fit.
-2. It waits up to 5 seconds while someone is using the file, for example downloading it (`ReaderWait`). If that isn't enough, it answers 503. Euro-Office's closing save waits up to 40 seconds more while another save of the file is being written, so that it gets its answer before a web server or proxy gives up, which nginx does after 60 seconds by default. With a very slow database it can wait that long for a download too. Only one save per file waits, plus the one Euro-Office sends on closing; any other gets 503 at once. A file that someone locked in Files gives 409 without a wait, unless it is in use as well: then the save waits first, and gets 503 if that takes too long. That 409 has an empty `X-WOPI-Lock` header, because without one Collabora takes it for a changed document (read, 26.04.4 and later; before that, it takes any 409 for one).
-3. From here to the end of the write, no other save of the file runs. It looks up shares, path, rights, lock and free space again, because all can change while the body arrives or the save waits. A file renamed meanwhile is saved under its new name. If the file was last changed in the current second, the save first waits for the next one and then looks everything up: the versions app tells versions apart by whole seconds, and what the save replaces would no longer be shown as a version, nor download intact (measured). For an empty file it doesn't wait, as the versions app keeps no version of one.
+2. Unless [file locking is switched off](#the-limits-that-matter-most), it waits up to 5 seconds while someone is using the file, for example downloading it (`ReaderWait`). If that isn't enough, it answers 503. Euro-Office's closing save waits up to 40 seconds more while another save of the file is being written, so that it gets its answer before a web server or proxy gives up, which nginx does after 60 seconds by default. With a very slow database it can wait that long for a download too. Only one save per file waits, plus the one Euro-Office sends on closing; any other gets 503 at once. A file that someone locked in Files gives 409 without a wait, unless it is in use as well: then the save waits first, and gets 503 if that takes too long. That 409 has an empty `X-WOPI-Lock` header, because without one Collabora takes it for a changed document (read, 26.04.4 and later; before that, it takes any 409 for one).
+3. From here to the end of the write, no other save of the file runs, with the same exception. It looks up shares, path, rights, lock and free space again, because all can change while the body arrives or the save waits. A file renamed meanwhile is saved under its new name. If the file was last changed in the current second, the save first waits for the next one and then looks everything up: the versions app tells versions apart by whole seconds, and what the save replaces would no longer be shown as a version, nor download intact (measured). For an empty file it doesn't wait, as the versions app keeps no version of one.
 4. It compares the time the editor last knew with the file's. If they differ, or if the file was changed after the save arrived, Collabora gets 409 with `COOLStatusCode` 1010 and asks the person. Euro-Office's save goes on to step 5, and if it is written, that is logged ([why](design.md#departures-from-wopi)).
 5. Without Collabora's timestamp, what counts is when the file was changed, by another save or outside the editor:
    - before the save arrived: the save is written over the change;
@@ -120,7 +121,7 @@ What this doesn't do (read):
 - An edit about a day later can cost it too: the versions app keeps only one a day of those older than a day, and that can be one from during the session (calculated).
 - In a file shared from another Nextcloud server, every save still leaves a version.
 - Under per-user encryption keys, a save by the owner or by someone the file is shared with makes all earlier versions unreadable, unless the file has a share link. That is the same without this rule (measured, see [the limits](#the-limits-that-matter-most)).
-- If a timed save breaks off while it is written, the newest version can be up to an hour older than the last save, and after a pause much older by the clock. The editor server still has the text, and the session's next save writes it. If the save on closing breaks off and has left no version, there is no next one: what was typed since the newest version can be lost.
+- If a timed save breaks off while it is written, the newest version can be up to an hour older than the last save, and after a pause much older by the clock. The editor server still has the text, and the session's next save writes it, unless the PHP worker was killed: then [saves are refused for about an hour](#the-limits-that-matter-most). If the save on closing breaks off and has left no version, there is no next one: what was typed since the newest version can be lost.
 - If the closing save of an old session reaches us late, after a newer session has saved, it can carry the newer save's time and replace it without a version. The newer session's own closing save brings the text back, unless that fails too (never seen).
 - A change made on the storage itself, past Nextcloud, is replaced without a version if the file has kept its time.
 - If someone names the current version at the very moment a save is written, the name can end up on the new content.
@@ -145,6 +146,8 @@ Sessions end early when the file, share or user is deleted. `CleanupJob` removes
 - `editorMessages.ts`: messages between page and editor.
 - `TimedSave`: which saves Euro-Office makes by itself.
 - `ClosingSave`: which save is the last one of its session.
+- `CollaboraSave`: which saves come from Collabora.
+- `EditWarning` and `DiscoveryService`: the file types that a save damages, one list for the question before editing and one for what Files doesn't offer.
 - `WopiController`: the choice made for an outdated save, which should move out, and flags sent in both editors' spelling. Before the [conflict copy](design.md#decided-not-built) is built, the class will be split into one class per job, without changing behaviour.
 
 Collabora downloads the file before it locks it, and renews a lock by repeating LOCK (both measured, 26.04.6). Nothing may rely on LOCK coming first.
@@ -182,6 +185,8 @@ These come on top of the gaps in the table above, and the list isn't complete.
   - If one was, the document opens at once and can be edited, without what the waiting save brings. That text is then only in a version. The new session's text stays on the editor server, which offers it at the next opening (measured once, 9.3.10).
 - What a save replaces can still share a second with it, and is then lost as a version: if the file's time is one second ahead, as with servers whose clocks differ; if an upload brought its own time to an external storage that refuses to set it (SMB, FTP or S3; read); or if an upload ends between the last lookup and the write, which can always happen (not seen).
 - If a PHP worker is killed during a save, for example by a `request_terminate_timeout` below 50 seconds, the locks that save held stay for about an hour. If it was still waiting for the file, other closing saves of the file, or other ordinary ones if it was one of those, get 503 at once while the file is in use, and are stored when it is free. If it was already being written, or waiting for the next second before that, every save of the file gets 503 until then, even when nobody uses it.
+  - If it was already being written, the file can also stay cut off for that long, and after a timed save the newest version can be up to an hour older than what was there. The save on closing is refused too, and Euro-Office 9.3.10 doesn't send it again but keeps the edit on the editor server (read, not run).
+- If file locking is switched off in Nextcloud (`filelocking.enabled`, on by default), saves of a file no longer keep each other out, unless it is empty and not locked, and none waits for a download or another save (run for a save during another one). Of two saves at the same time the older one can then finish last, and the text of the newer one can be missing from the versions too (read). Renames and Save As don't keep each other out either, so one can write over a file that has just taken the name (read).
 - Saves are refused once the session has expired ([planned change](design.md#decided-not-built)).
 - The editor page doesn't notice when Nextcloud can't be reached ([planned change](design.md#decided-not-built)).
 - After the editor's address changes, open documents can't be saved until discovery has been read from the new address. If a different editor with its own keys answers there, saves from the previous one stay refused.
