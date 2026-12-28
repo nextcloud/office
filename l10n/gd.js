@@ -5,6 +5,7 @@ OC.L10N.register(
     "Shared" : "Co-roinnte",
     "Create new" : "Cruthaich fear ùr",
     "Search" : "Lorg",
+    "Retry" : "Retry",
     "Create" : "Cruthaich",
     "Filename" : "Ainm an fhaidhle",
     "Filename cannot be empty" : "Chan fhaod ainm an fhaidhle a bhith bàn"

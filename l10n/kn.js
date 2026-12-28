@@ -3,6 +3,7 @@ OC.L10N.register(
     {
     "Shared" : "﻿ಹಂಚಿಕೆಯ",
     "Search" : "Search",
+    "Retry" : "Retry",
     "All" : "﻿ಎಲ್ಲಾ"
 },
 "nplurals=2; plural=(n > 1);");

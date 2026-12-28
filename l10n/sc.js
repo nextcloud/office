@@ -8,6 +8,7 @@ OC.L10N.register(
     "Blank" : "Isbòidu",
     "Search" : "Chirca",
     "Loading" : "Carrighende",
+    "Retry" : "Retry",
     "All" : "Totu",
     "Shared with me" : "Cumpartzidos cun megus",
     "Starred" : "Preferidos",

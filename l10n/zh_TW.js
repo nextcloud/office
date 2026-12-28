@@ -30,7 +30,7 @@ OC.L10N.register(
     "Shared with me" : "與我分享",
     "Starred" : "星號",
     "Switch to grid view" : "切換到格狀檢視",
-    "Switch to list view" : "切換至列表檢視",
+    "Switch to list view" : "切換至清單檢視",
     "No {category} found" : "找不到 {category}",
     "Switch to \"All\" to see every file you have access to" : "切換至「全部」以檢視您有權存取的每個檔案",
     "Search all in Files" : "在檔案中搜尋全部",
