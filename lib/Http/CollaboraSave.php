@@ -11,7 +11,10 @@ namespace OCA\Office\Http;
 
 use OCP\IRequest;
 
-/** Whether a PutFile is from Collabora, which can send Euro-Office's X-LOOL-WOPI-* headers besides its own (read). */
+/**
+ * Whether a PutFile is from Collabora. It always sends its own X-COOL-WOPI-* headers, and the same under
+ * Euro-Office's names, X-LOOL-WOPI-*, only with storage.wopi.is_legacy_server, off by default (read, 26.04.6).
+ */
 final class CollaboraSave {
 	public static function is(IRequest $request): bool {
 		foreach (['Timestamp', 'IsModifiedByUser', 'IsAutosave', 'IsExitSave'] as $name) {

@@ -190,6 +190,31 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		$this->assertStatus(503, $this->whileAnotherSaveIsWritten($file, $save, seconds: 7), 'PutFile');
 	}
 
+	/** @return array<string, array{EditorProfile}> */
+	public static function collaboras(): array {
+		return ['with its own headers' => [EditorProfile::collabora()], "with Euro-Office's as well" => [EditorProfile::legacyCollabora()]];
+	}
+
+	/** They were asked about an earlier change and chose to overwrite that one: the save then has no timestamp (read). */
+	#[DataProvider('collaboras')]
+	public function testCollaborasSaveOnClosingDoesNotReplaceAChangeNobodyWasAskedAbout(EditorProfile $collabora): void {
+		[$file, , $save] = $this->openIn($collabora, 'file share');
+		[$url, $headers] = self::onClosing($save, $collabora);
+
+		$response = $this->whileLocked($file, ILockingProvider::LOCK_SHARED, [$url, array_diff_key($headers, $collabora->timestamp(''))], fn () => $this->change($file));
+
+		$this->assertStatus(409, $response, 'the closing PutFile');
+		$this->assertSame('changed meanwhile', $this->davContent($this->u1, '/reports/owner-name.odt'));
+	}
+
+	/** It sends the save again, so it needs no longer wait. */
+	#[DataProvider('collaboras')]
+	public function testCollaborasSaveOnClosingWaitsNoLongerThanOthers(EditorProfile $collabora): void {
+		[$file, , $save] = $this->openIn($collabora, 'file share');
+
+		$this->assertStatus(503, $this->whileAnotherSaveIsWritten($file, self::onClosing($save, $collabora), seconds: 7), 'the closing PutFile');
+	}
+
 	/** Refused because the file changed, on a timed save say: the closing save has the same text and an even older time. */
 	public function testTheClosingSaveStoresWhatARefusedOneCouldNot(): void {
 		[$file, , $save] = $this->openIn(EditorProfile::euroOffice(), 'file share');
@@ -374,18 +399,17 @@ final class SaveWhileReadingTest extends ScenarioTestCase {
 		return [$file, $share, [$this->wopiContentsUrl((int)$session->fileId(), $session->token()), [
 			'X-WOPI-Override' => 'PUT',
 			'X-WOPI-Lock' => (string)$session->lockId(),
-			$editor->timestampHeader => $info['LastModifiedTime'],
-		] + $editor->saveHeaders(SaveKind::Timed)]];
+		] + $editor->timestamp($info['LastModifiedTime']) + $editor->saveHeaders(SaveKind::Timed)]];
 	}
 
 	/**
-	 * The same save from Euro-Office, sent on closing.
+	 * The same save, sent on closing: from Euro-Office, unless $editor is another.
 	 *
 	 * @param array{string, array<string, string>} $save
 	 * @return array{string, array<string, string>}
 	 */
-	private static function onClosing(array $save): array {
-		$editor = EditorProfile::euroOffice();
+	private static function onClosing(array $save, ?EditorProfile $editor = null): array {
+		$editor ??= EditorProfile::euroOffice();
 		return [$save[0], $editor->saveHeaders(SaveKind::Closing) + array_diff_key($save[1], $editor->saveHeaders(SaveKind::Timed))];
 	}
 

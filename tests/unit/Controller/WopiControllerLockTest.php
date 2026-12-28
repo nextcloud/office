@@ -44,6 +44,7 @@ use OCA\Office\Tests\Unit\Support\EditingState;
 use OCA\Office\Tests\Unit\Support\FilesLockTable;
 use OCA\Office\Tests\Unit\Support\FullDisk;
 use OCA\Office\Tests\Unit\Support\GatedWopiController;
+use OCA\Office\Tests\Unit\Support\LoggedErrorKind;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RoutedRequest;
 use OCA\Office\Tests\Unit\Support\StoredSession;
@@ -85,6 +86,7 @@ use OCP\Lock\LockedException;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Constraint\Callback;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -812,7 +814,10 @@ final class WopiControllerLockTest extends TestCase {
 		$this->lockedFileForPut(expectWrite: false);
 		$tempManager = $this->createMock(ITempManager::class);
 		$tempManager->method('getTemporaryFile')->willReturn(FullDisk::path());
-		$this->logger->expects($this->once())->method('error')->with($this->stringContains('copy the PutFile body'));
+		$this->logger->expects($this->once())->method('error')->with(
+			'PutFile for file {fileId} failed',
+			$this->callback(static fn (array $context): bool => str_contains($context['exception']->getMessage(), 'copy the PutFile body')),
+		);
 		$controller = $this->controller(['X-WOPI-Lock' => 'eo-lock'], build: fn (IRequest $request): WopiController => new class('office', $request, $this->wopiLockMapper, $this->lockManager, $this->logger, $this->filenameValidator, $this->sessionAccess(), $tempManager, $this->logThrottle, $this->fileLocation(), $this->relativeFiles, $this->keyLoader(), new FolderLock($this->lockingProvider, $this->sleeper), $this->filesLock(), new FileVersion($this->writeCounts), new SaveLock($this->wopiLockMapper, $this->createMock(Sleeper::class), $this->createMock(LoggerInterface::class)), new ReaderWait($this->lockingProvider, $this->sleeper, $this->time, $this->logger), $this->sessionVersions()) extends WopiController {
 			#[\Override]
 			protected function openRequestBody() {
@@ -1092,11 +1097,22 @@ final class WopiControllerLockTest extends TestCase {
 	public function testSavesToAFileLockedInFilesWarnOncePerDay(): void {
 		$this->lockedFileForPut(expectWrite: null);
 		$this->lockedInFiles = fn (): never => throw new OwnerLockedException($this->userLock('bob'));
-		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('locked in Files'));
-		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('locked in Files'));
+		$context = LoggedErrorKind::with(['fileId' => 82], LockedException::class, OwnerLockedException::class);
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('locked in Files'), $context);
+		$this->logger->expects($this->once())->method('debug')->with($this->stringContains('locked in Files'), $context);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
 		$this->assertSame(Http::STATUS_CONFLICT, $this->putFile([])->getStatus());
+	}
+
+	/** Its message can be a path, so it isn't used as ours. */
+	public function testAnUnexpectedFailureOfASaveIsLoggedWithItsTrace(): void {
+		$this->lockedFileForPut(expectWrite: null);
+		$failure = new \RuntimeException('/admin/files/report.docx');
+		$this->lockedInFiles = static fn (): never => throw $failure;
+		$this->logger->expects($this->once())->method('error')->with('PutFile for file {fileId} failed', ['fileId' => 82, 'exception' => $failure]);
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $this->putFile([])->getStatus());
 	}
 
 	public function testASaveIsRefusedWithoutAWriteWhenTheReaderTakesTooLong(): void {
@@ -1262,6 +1278,17 @@ final class WopiControllerLockTest extends TestCase {
 		$closing = $this->putFileWhile(self::CLOSING_SAVE + ['X-LOOL-WOPI-IsModifiedByUser' => 'true'], fn () => $change($this));
 		$this->assertSame(Http::STATUS_OK, $closing->getStatus());
 		$this->assertSame(1, $this->writes);
+	}
+
+	/** @param \Closure(self): void $change */
+	#[\PHPUnit\Framework\Attributes\DataProvider('changesWhileTheBodyIsCopied')]
+	public function testCollaborasClosingSaveIsNotEuroOfficesWhateverHeadersItSends(\Closure $change): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$closing = $this->putFileWhile(['X-COOL-WOPI-IsExitSave' => 'true', 'X-LOOL-WOPI-IsExitSave' => 'true'], fn () => $change($this));
+
+		$this->assertSame(Http::STATUS_CONFLICT, $closing->getStatus());
+		$this->assertSame(0, $this->writes);
 	}
 
 	public function testTheBodyThatArrivedIsWhatIsWritten(): void {
@@ -1460,18 +1487,19 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
 	}
 
-	/** @return iterable<string, array{\Closure(): false}> */
+	/** @return iterable<string, array{\Closure(): false, array<string, int>|Callback<array<string, mixed>>}> and what is logged with it */
 	public static function failedOpens(): iterable {
-		yield 'no stream' => [static fn (): bool => false];
-		yield 'an exception' => [static fn (): never => throw new \RuntimeException('no key')];
+		yield 'no stream' => [static fn (): bool => false, ['fileId' => 82]];
+		yield 'an exception' => [static fn (): never => throw new \RuntimeException('no key for /admin/files/report.docx'), LoggedErrorKind::with(['fileId' => 82], \RuntimeException::class)];
 	}
 
+	/** @param array<string, int>|Callback<array<string, mixed>> $logged */
 	#[DataProvider('failedOpens')]
-	public function testASaveGoesOnWhenTheFileCannotBeOpenedForItsKey(\Closure $open): void {
+	public function testASaveGoesOnWhenTheFileCannotBeOpenedForItsKey(\Closure $open, array|Callback $logged): void {
 		$this->encrypted = true;
 		$file = $this->lockedFileForPut(expectWrite: true);
 		$file->expects($this->once())->method('fopen')->willReturnCallback($open);
-		$this->keyLoaderLogger->expects($this->once())->method('warning');
+		$this->keyLoaderLogger->expects($this->once())->method('warning')->with($this->anything(), $logged);
 
 		$this->assertSame(Http::STATUS_OK, $this->putFile([])->getStatus());
 	}
@@ -2502,12 +2530,27 @@ final class WopiControllerLockTest extends TestCase {
 		$file = $this->fileForRename('Original.docx', $this->emptyFolder());
 		$file->method('move')->willThrowException(new LockedException('/admin/files/Original.docx'));
 		$this->mockFileLookup($file);
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('rename of file {fileId}: locked'), LoggedErrorKind::with(['fileId' => 82], LockedException::class));
 
 		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
 
 		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
 		$this->assertSame('', $this->header($response, 'X-WOPI-Lock'));
 		$this->assertSame('File is locked', $this->header($response, 'X-WOPI-LockFailureReason'));
+	}
+
+	/** Its message can be a path, so it isn't used as ours. */
+	public function testAnUnexpectedFailureOfARenameIsLoggedWithItsTrace(): void {
+		$this->wopiMapper->method('getWopiForToken')->willReturn($this->wopi());
+		$file = $this->fileForRename('Original.docx', $this->emptyFolder());
+		$failure = new \RuntimeException('/admin/files/Original.docx');
+		$file->method('move')->willThrowException($failure);
+		$this->mockFileLookup($file);
+		$this->logger->expects($this->once())->method('error')->with('RenameFile for file {fileId} failed', ['fileId' => 82, 'exception' => $failure]);
+
+		$response = $this->controller(['X-WOPI-Override' => 'RENAME_FILE', 'X-WOPI-RequestedName' => 'Renamed'])->executeOperation(82);
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
 	}
 
 	public function testRenameFileFileNotFoundReturns404(): void {

@@ -46,6 +46,7 @@ use OCA\Office\Service\WopiTokenIssuer;
 use OCA\Office\Service\WopiTokenLookup;
 use OCA\Office\Service\WopiUserScope;
 use OCA\Office\Tests\Unit\Support\EditingState;
+use OCA\Office\Tests\Unit\Support\LoggedErrorKind;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCA\Office\Tests\Unit\Support\RightsList;
 use OCA\Office\Tests\Unit\Support\RoutedRequest;
@@ -434,6 +435,12 @@ final class WopiGateMiddlewareTest extends TestCase {
 		);
 		$this->setUpGateWith($this->rootFolder);
 		$this->token();
+		// Without the exception, which holds paths of users' files.
+		$this->logger->expects($this->once())->method('log')->with(
+			LogLevel::WARNING,
+			$this->anything(),
+			LoggedErrorKind::with(['fileId' => 82, 'status' => 503, 'reason' => 'Storage not available'], StorageNotAvailableException::class),
+		);
 
 		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $this->gateStatus('checkFileInfo'));
 	}

@@ -420,10 +420,9 @@ final class WopiLockRaceTest extends IntegrationTestCase {
 		return [
 			'X-WOPI-Override' => 'PUT',
 			'X-WOPI-Lock' => 'lock-a',
-			$editor->timestampHeader => gmdate('Y-m-d\TH:i:s.000\Z', $this->fileById($fileId)->getMTime()),
 			'Content-Length' => (string)strlen($body),
 			'X-Test-Body' => $body,
-		] + $editor->saveHeaders($kind);
+		] + $editor->timestamp(gmdate('Y-m-d\TH:i:s.000\Z', $this->fileById($fileId)->getMTime())) + $editor->saveHeaders($kind);
 	}
 
 	/** An editor refused the lock would open the document read-only. */

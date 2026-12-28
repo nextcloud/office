@@ -104,7 +104,7 @@ final class FilesLockMirror {
 		} catch (\Throwable $e) {
 			// files_lock refuses a session without Update on the file, with an exception of its own.
 			// The WOPI lock is granted all the same, as it was before Files showed it.
-			$context = ['fileId' => $file->getId(), 'exception' => $e];
+			$context = ['fileId' => $file->getId(), 'error' => ErrorKind::of($e)];
 			// An editor renewing its lock comes here every few minutes.
 			if ($this->logThrottle->allows('files-lock-failed-' . $file->getId(), 86400)) {
 				$this->logger->warning('Could not lock file {fileId} in Files for an editing session (repeats within a day are logged at debug level)', $context);
@@ -132,7 +132,7 @@ final class FilesLockMirror {
 				}
 			}
 		} catch (\Throwable $e) {
-			$this->logger->warning('Could not check the lock on file {fileId} after locking it in Files', ['fileId' => $file->getId(), 'exception' => $e]);
+			$this->logger->warning('Could not check the lock on file {fileId} after locking it in Files', ['fileId' => $file->getId(), 'error' => ErrorKind::of($e)]);
 		}
 		return true;
 	}
@@ -236,7 +236,7 @@ final class FilesLockMirror {
 			return true;
 		} catch (\Throwable $e) {
 			// One file's failure mustn't stop the job or the listener releasing the rest.
-			$context = ['fileId' => $fileId, 'exception' => $e];
+			$context = ['fileId' => $fileId, 'error' => ErrorKind::of($e)];
 			if ($logErrors) {
 				$this->logger->warning('Could not release the Files lock on file {fileId}', $context);
 			} else {

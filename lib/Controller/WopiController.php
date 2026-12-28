@@ -20,6 +20,7 @@ use OCA\Office\Http\TimedSave;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
 use OCA\Office\Service\EncryptionKeyLoader;
+use OCA\Office\Service\ErrorKind;
 use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\FileVersion;
 use OCA\Office\Service\FolderLock;
@@ -300,7 +301,7 @@ class WopiController extends Controller {
 			throw $e;
 		} catch (LockedException $e) {
 			// Someone locked it in Files. A file that is only in use gets 503, from ReaderWait.
-			$context = ['fileId' => $fileId, 'exception' => $e];
+			$context = ['fileId' => $fileId, 'error' => ErrorKind::of($e)];
 			// Collabora sends the save again every few seconds for as long as the lock is there (read).
 			if ($this->logThrottle->allows('wopi-save-locked-in-files-' . $fileId, 86400)) {
 				$this->logger->warning('Rejected save of file {fileId}: locked in Files by another user or app (repeats within a day are logged at debug level)', $context);
@@ -313,7 +314,7 @@ class WopiController extends Controller {
 		} catch (StorageNotAvailableException $e) {
 			throw WopiRequestRefused::unavailable('Storage not available', $e);
 		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			$this->logger->error('PutFile for file {fileId} failed', ['fileId' => $fileId, 'exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 
@@ -855,7 +856,7 @@ class WopiController extends Controller {
 			// The gate answers it, from its status table.
 			throw $e;
 		} catch (\Throwable $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			$this->logger->error('RenameFile for file {fileId} failed', ['fileId' => $fileId, 'exception' => $e]);
 			return new JSONResponse([], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 	}
@@ -919,7 +920,7 @@ class WopiController extends Controller {
 			return $this->lockConflict('', 'File is locked by another user');
 		} catch (LockedException $e) {
 			// By files_lock for a Files lock of someone else's, or by core while the file is in use.
-			$this->logger->warning($e->getMessage(), ['exception' => $e]);
+			$this->logger->warning('Rejected rename of file {fileId}: locked in Files by another user or app, or in use', ['fileId' => $fileId, 'error' => ErrorKind::of($e)]);
 			return $this->lockConflict('', 'File is locked');
 		}
 

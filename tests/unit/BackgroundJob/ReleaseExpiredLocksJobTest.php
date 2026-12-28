@@ -18,6 +18,7 @@ use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Tests\Unit\Support\AppConfigFake;
 use OCA\Office\Tests\Unit\Support\FilesLockTable;
+use OCA\Office\Tests\Unit\Support\LoggedErrorKind;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
@@ -204,7 +205,7 @@ final class ReleaseExpiredLocksJobTest extends TestCase {
 		$this->failing = [70];
 		$causes = 0;
 		$this->mirrorLogger->method('warning')->willReturnCallback(function (string $message, array $context) use (&$causes): void {
-			$this->assertInstanceOf(\RuntimeException::class, $context['exception'] ?? null, 'with its cause');
+			$this->assertThat($context, LoggedErrorKind::with(['fileId' => 70], \RuntimeException::class), 'with its cause');
 			$causes++;
 		});
 		$start = $this->now;

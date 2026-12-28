@@ -16,6 +16,7 @@ use OCA\Office\Exception\WopiRequestRefused;
 use OCA\Office\Http\AccessTokenReader;
 use OCA\Office\Middleware\Attribute\WopiEndpoint;
 use OCA\Office\Middleware\Attribute\WopiOverrideEndpoint;
+use OCA\Office\Service\ErrorKind;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\WopiAddress;
 use OCA\Office\Service\WopiSessionAccess;
@@ -24,6 +25,7 @@ use OCA\Office\Wopi\Rights;
 use OCA\Office\Wopi\WopiOverride;
 use OCA\Office\Wopi\WopiRequestContext;
 use OCA\Office\Wopi\WopiRight;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Middleware;
@@ -150,8 +152,11 @@ final class WopiGateMiddleware extends Middleware {
 
 		// The route's fileId is the caller's text; only its number is logged.
 		$context = ['fileId' => (int)$this->request->getParam('fileId'), 'status' => $exception->status, 'reason' => $exception->getMessage()];
-		if ($exception->status >= 500) {
-			$context['exception'] = $exception->getPrevious();
+		$cause = $exception->getPrevious();
+		if ($exception->status === Http::STATUS_INTERNAL_SERVER_ERROR) {
+			$context['exception'] = $cause;
+		} elseif ($exception->status === Http::STATUS_SERVICE_UNAVAILABLE && $cause !== null) {
+			$context['error'] = ErrorKind::of($cause);
 		}
 		if ($exception->tokenFileId !== null) {
 			$context['tokenFileId'] = $exception->tokenFileId;
