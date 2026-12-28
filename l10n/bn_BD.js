@@ -3,6 +3,7 @@ OC.L10N.register(
     {
     "Shared" : "ভাগাভাগিকৃত",
     "Search" : "Search",
+    "Retry" : "Retry",
     "All" : "সবাই",
     "Starred" : "তারা চিহ্নিত"
 },

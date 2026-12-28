@@ -1,5 +1,6 @@
 { "translations": {
     "Search" : "Buscar",
+    "Retry" : "Retry",
     "All" : "Tot",
     "Create" : "Crear"
 },"pluralForm" :"nplurals=2; plural=(n != 1);"

@@ -5,6 +5,7 @@ OC.L10N.register(
     "Shared by {owner}" : "Podijelio/la {owner}",
     "Search" : "Search",
     "Loading" : "Učitavanje",
+    "Retry" : "Retry",
     "All" : "Sve",
     "Starred" : "Označeno",
     "Switch to grid view" : "Prebaci na prikaz mreže",
