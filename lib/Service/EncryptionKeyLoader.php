@@ -58,7 +58,7 @@ final class EncryptionKeyLoader {
 		} catch (LockedException $e) {
 			throw $e;
 		} catch (\Throwable $e) {
-			$this->logger->warning('Could not open file {fileId} to load its encryption key', ['fileId' => $file->getId(), 'exception' => $e]);
+			$this->logger->warning('Could not open file {fileId} to load its encryption key', ['fileId' => $file->getId(), 'error' => ErrorKind::of($e)]);
 		}
 	}
 }

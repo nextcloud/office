@@ -15,6 +15,7 @@ use OCA\Office\Service\FilesLockMirror;
 use OCA\Office\Service\LogThrottle;
 use OCA\Office\Service\SaveLock;
 use OCA\Office\Service\Sleeper;
+use OCA\Office\Tests\Unit\Support\LoggedErrorKind;
 use OCA\Office\Tests\Unit\Support\MemoryCache;
 use OCP\Files\Cache\IFileAccess;
 use OCP\Files\File;
@@ -195,7 +196,7 @@ final class FilesLockMirrorTest extends TestCase {
 
 	public function testAReleaseThatFailsSaysSo(): void {
 		$this->recordUnlocks(failingFileId: 10);
-		$this->logger->expects($this->once())->method('warning');
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('release'), LoggedErrorKind::with(['fileId' => 10], \Error::class));
 
 		$this->assertFalse($this->mirror()->release(10));
 	}
@@ -334,9 +335,16 @@ final class FilesLockMirrorTest extends TestCase {
 
 	public function testAnErrorInFilesIsLoggedAndTheLockGranted(): void {
 		$this->lockManager->method('lock')->willThrowException(new \Error('Call to a member function getUID() on null'));
-		$this->logger->expects($this->once())->method('warning');
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('lock file'), LoggedErrorKind::with(['fileId' => 10], \Error::class));
 
-		$this->assertTrue($this->mirror()->hold($this->createMock(File::class)));
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
+	}
+
+	public function testAnErrorAfterLockingInFilesIsLoggedAndTheLockGranted(): void {
+		$this->locks->method('findByFileId')->willThrowException(new \RuntimeException('database gone'));
+		$this->logger->expects($this->once())->method('warning')->with($this->stringContains('after locking it in Files'), LoggedErrorKind::with(['fileId' => 10], \RuntimeException::class));
+
+		$this->assertTrue($this->mirror()->hold($this->file(10)));
 	}
 
 	/** An editor renews its lock every few minutes, and each line would carry its access token. */
