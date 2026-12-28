@@ -170,7 +170,7 @@ final class WopiSession {
 	private function withTimestamp(array $headers): array {
 		$timestamp = $this->checkFileInfo['LastModifiedTime'] ?? null;
 		if (is_string($timestamp)) {
-			$headers[$this->profile->timestampHeader] = $timestamp;
+			$headers = $this->profile->timestamp($timestamp) + $headers;
 		}
 		return $headers;
 	}

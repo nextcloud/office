@@ -1264,6 +1264,17 @@ final class WopiControllerLockTest extends TestCase {
 		$this->assertSame(1, $this->writes);
 	}
 
+	/** @param \Closure(self): void $change */
+	#[\PHPUnit\Framework\Attributes\DataProvider('changesWhileTheBodyIsCopied')]
+	public function testCollaborasClosingSaveIsNotEuroOfficesWhateverHeadersItSends(\Closure $change): void {
+		$this->lockedFileForPut(expectWrite: null);
+
+		$closing = $this->putFileWhile(['X-COOL-WOPI-IsExitSave' => 'true', 'X-LOOL-WOPI-IsExitSave' => 'true'], fn () => $change($this));
+
+		$this->assertSame(Http::STATUS_CONFLICT, $closing->getStatus());
+		$this->assertSame(0, $this->writes);
+	}
+
 	public function testTheBodyThatArrivedIsWhatIsWritten(): void {
 		$this->lockedFileForPut(expectWrite: true);
 
