@@ -15,7 +15,7 @@ OC.L10N.register(
     "Scroll right" : "Rulla åt höger",
     "{creator} templates" : "Mallar från {creator}",
     "Blank" : "Tom",
-    "Search {category}" : "Sök {category}",
+    "Search {category}" : "Sök efter {category}",
     "Search" : "Sök",
     "Starred {category}" : "Favoritmarkerade {category}",
     "Recent {category}" : "Senaste {category}",
