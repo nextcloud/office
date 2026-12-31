@@ -13,10 +13,10 @@
     "Scroll right" : "เลื่อนไปทางขวา",
     "{creator} templates" : "แม่แบบจาก {creator}",
     "Blank" : "ว่างเปล่า",
-    "Search {category}" : "ค้นหา{category}",
+    "Search {category}" : "ค้นหา {category}",
     "Search" : "ค้นหา",
-    "Starred {category}" : "{category}ที่ติดดาว",
-    "Recent {category}" : "{category}ล่าสุด",
+    "Starred {category}" : "{category} ที่ติดดาว",
+    "Recent {category}" : "{category} ล่าสุด",
     "Failed to create file" : "สร้างไฟล์ไม่สำเร็จ",
     "Failed to load files" : "โหลดไฟล์ไม่สำเร็จ",
     "Loading" : "กำลังโหลด",
@@ -29,16 +29,16 @@
     "Starred" : "ติดดาว",
     "Switch to grid view" : "สลับเป็นมุมมองตาราง",
     "Switch to list view" : "สลับเป็นมุมมองรายการ",
-    "No {category} found" : "ไม่พบ{category}",
+    "No {category} found" : "ไม่พบ {category}",
     "Switch to \"All\" to see every file you have access to" : "สลับเป็น \"ทั้งหมด\" เพื่อดูไฟล์ทั้งหมดที่คุณเข้าถึงได้",
     "Search all in Files" : "ค้นหาทั้งหมดในแอปไฟล์",
     "Show all in Files" : "แสดงทั้งหมดในแอปไฟล์",
     "Create" : "สร้าง",
     "Filename" : "ชื่อไฟล์",
-    "_%n file found in {category}_::_%n files found in {category}_" : ["พบ %n ไฟล์ใน{category}"],
+    "_%n file found in {category}_::_%n files found in {category}_" : ["พบ %n ไฟล์ใน {category}"],
     "Filename cannot be empty" : "ชื่อไฟล์ต้องไม่ว่างเปล่า",
     "Filename contains invalid characters" : "ชื่อไฟล์มีอักขระที่ไม่ถูกต้อง",
     "{count} {category} found" : "พบ {count} {category}",
-    "{count} found in {category}" : "พบ {count} รายการใน{category}"
+    "{count} found in {category}" : "พบ {count} รายการใน {category}"
 },"pluralForm" :"nplurals=1; plural=0;"
 }

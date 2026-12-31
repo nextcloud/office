@@ -28,7 +28,7 @@ OC.L10N.register(
     "All" : "Alla",
     "Mine" : "Mina",
     "Shared with me" : "Delat med mig",
-    "Starred" : "Stjärnmarkerade",
+    "Starred" : "Favoritmarkerade",
     "Switch to grid view" : "Växla till rutnätsvy",
     "Switch to list view" : "Växla till listvy",
     "No {category} found" : "Inga {category} hittades",
@@ -40,7 +40,7 @@ OC.L10N.register(
     "_%n file found in {category}_::_%n files found in {category}_" : ["%n fil hittades i {category}","%n filer hittades i {category}"],
     "Filename cannot be empty" : "Filnamnet kan inte vara tomt",
     "Filename contains invalid characters" : "Filnamnet innehåller ogiltiga tecken",
-    "{count} {category} found" : "{count} {category} hittades",
+    "{count} {category} found" : "Hittade {count} i {category}",
     "{count} found in {category}" : "{count} hittades i {category}"
 },
 "nplurals=2; plural=(n != 1);");
