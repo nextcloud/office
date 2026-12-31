@@ -18,9 +18,12 @@ vi.mock('@nextcloud/files/dav', () => ({
 
 const { getAllOfficeFiles, invalidateOfficeFilesCache, filterByMimes, SEARCH_RESULT_LIMIT } = await import('./officeFiles.ts')
 
+// Taken here because clearing mocks before a test would drop calls made at import.
+const davPropertiesAtLoad = [...registerDavPropertyMock.mock.calls]
+
 describe('module load', () => {
 	it('registers the oc:share-types DAV property so sharing state is fetched', () => {
-		expect(registerDavPropertyMock).toHaveBeenCalledWith('oc:share-types', { oc: 'http://owncloud.org/ns' })
+		expect(davPropertiesAtLoad).toContainEqual(['oc:share-types', { oc: 'http://owncloud.org/ns' }])
 	})
 })
 
